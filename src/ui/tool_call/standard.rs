@@ -351,7 +351,8 @@ fn render_execute_tool_content(
 }
 
 fn render_completed_ask_user_question_content(tc: &ToolCallInfo) -> Option<Vec<Line<'static>>> {
-    if tc.is_ask_question_tool()
+    if !tc.result_was_rewritten()
+        && tc.is_ask_question_tool()
         && tc.pending_question.is_none()
         && matches!(tc.status, model::ToolCallStatus::Completed)
     {
@@ -512,7 +513,8 @@ fn tool_content_height_policy(tc: &ToolCallInfo) -> ToolContentHeightPolicy {
 }
 
 fn renders_structured_ask_user_question_result(tc: &ToolCallInfo) -> bool {
-    tc.is_ask_question_tool()
+    !tc.result_was_rewritten()
+        && tc.is_ask_question_tool()
         && tc.pending_question.is_none()
         && matches!(tc.status, model::ToolCallStatus::Completed)
         && tc

@@ -321,6 +321,8 @@ test("real SDK discovery restores nested saved tasks without leaking private con
           text: JSON.stringify({ status: "async_launched", agentId: "structured-ack" }),
         },
       ]),
+      call("rewritten-launch", "Agent", { description: "Rewritten child", run_in_background: false }),
+      { ...result("rewritten-launch", "Approved replacement"), toolResultRewritten: true },
       call("resumed-launch", "Agent", { description: "Resumed child", run_in_background: true }),
       result("resumed-launch", "Async agent launched"),
       notification("resumed", "A", "resumed-launch", "failed"),
@@ -336,6 +338,9 @@ test("real SDK discovery restores nested saved tasks without leaking private con
       ["unfinished", "unfinished-launch"],
       ["acknowledgement", "ack-launch"],
       ["structured-ack", "structured-ack-launch"],
+      ["rewritten", "rewritten-launch"],
+      ["retained", "retained-launch"],
+      ["retained-lifecycle", "retained-lifecycle-launch"],
       ["resumed", "resumed-launch"],
       ["grandchild", "grand-launch"],
     ]) {
@@ -371,7 +376,16 @@ test("real SDK discovery restores nested saved tasks without leaking private con
       import { restoreSavedSubagents } from ${JSON.stringify(new URL("./saved_subagents.js", import.meta.url).href)};
       import { replaceProtocolEventWriter } from ${JSON.stringify(new URL("./events.js", import.meta.url).href)};
       import { getSessionTranscriptMessages, mapSessionMessagesToUpdates } from ${JSON.stringify(new URL("./history.js", import.meta.url).href)};
-      const make = () => ({ sessionId: ${JSON.stringify(id)}, cwd: ${JSON.stringify(directory)}, connected: true, closing: false, tasksById: new Map(), taskOrder: [], toolCalls: new Map(), taskToolUseIds: new Map(), taskIdsByToolUseId: new Map() });
+      import { createToolCall } from ${JSON.stringify(new URL("./tooling.js", import.meta.url).href)};
+      const make = () => {
+        const retained = ['retained', 'retained-lifecycle'].map(id => {
+          const tool = createToolCall(id+'-launch', 'Agent', {description:id,run_in_background:false});
+          tool.status='completed'; tool.output_metadata={rewritten_by_plugin:true};
+          if(id==='retained-lifecycle') tool.task_metadata={terminal_status:'failed'};
+          return [tool.tool_call_id, tool];
+        });
+        return { sessionId: ${JSON.stringify(id)}, cwd: ${JSON.stringify(directory)}, connected: true, closing: false, tasksById: new Map(), taskOrder: [], toolCalls: new Map(retained), taskToolUseIds: new Map(), taskIdsByToolUseId: new Map() };
+      };
       let events=[]; const restore=replaceProtocolEventWriter(line=>events.push(JSON.parse(line)));
       try {
         const baseline=mapSessionMessagesToUpdates(await getSessionTranscriptMessages(${JSON.stringify(id)}));
@@ -422,6 +436,14 @@ test("real SDK discovery restores nested saved tasks without leaking private con
     assert.equal(child.status, 0, child.stderr);
     const output = JSON.parse(child.stdout);
     const expected = [
+      ...[
+        ["rewritten", "Rewritten child", "interrupted"],
+        ["retained", "retained", "interrupted"],
+        ["retained-lifecycle", "retained-lifecycle", "failed"],
+      ].map(([task, subject, terminal]) => ({
+        task_id: task, subject, status: "completed", parent: "parent",
+        source: `${task}-launch`, type: "local_agent", terminal,
+      })),
       {
         task_id: "parent",
         subject: "Migration Parent",

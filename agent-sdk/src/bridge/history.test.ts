@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { mapSessionMessagesToEntries, mapSessionMessagesToUpdates } from "./history.js";
 
-test("saved Write results restore confirmed bytes from the separate structured JSONL field", () => {
+for (const rewritten of [false, true]) test(`saved Write results ${rewritten ? "honor plugin-rewritten content" : "restore confirmed structured bytes"} through SDK transcript loading`, () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "claude-rs-write-history-")));
   try {
     const configDir = join(directory, "config");
@@ -50,6 +50,7 @@ test("saved Write results restore confirmed bytes from the separate structured J
         uuid: "write-result",
         parentUuid: "tool-source",
         type: "user",
+        toolResultRewritten: rewritten,
         toolUseResult: {
           type: "update",
           filePath: "actual/saved.ts",
@@ -136,7 +137,12 @@ test("saved Write results restore confirmed bytes from the separate structured J
         .map((patch) => patch.fields),
     );
     assert.equal(target.status, "completed");
-    assert.deepEqual(target.content, [
+    if (rewritten) {
+      assert.equal(target.raw_output, "Readable saved confirmation");
+      assert.deepEqual(target.content, [{ type: "content", content: { type: "text", text: "Readable saved confirmation" } }]);
+      for (const removed of ["SAVED-ORIGINAL-B", "SAVED-CONFIRMED-C", "actual/saved.ts", "saved/repository"])
+        assert.ok(!JSON.stringify(target).includes(removed));
+    } else assert.deepEqual(target.content, [
       {
         type: "diff",
         old_path: "actual/saved.ts",

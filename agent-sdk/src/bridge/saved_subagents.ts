@@ -6,7 +6,7 @@ import type { SessionState } from "./session_lifecycle.js";
 import { asRecordOrNull } from "./shared.js";
 import { restoreSavedSubagentTask, type SavedTaskObservation } from "./tasks.js";
 import { toolNameFromMeta } from "./tool_calls.js";
-import { agentTaskLaunchFields, buildToolResultFields, createToolCall, isAgentLikeToolName, isDeferredAgentResult, resumedAgentTaskIdFromResult, TOOL_RESULT_TYPES } from "./tooling.js";
+import { agentTaskLaunchFields, buildToolResultFields, createToolCall, isAgentLikeToolName, isDeferredAgentResult, parseToolResultMetadata, resumedAgentTaskIdFromResult, TOOL_RESULT_TYPES } from "./tooling.js";
 import { transcriptPresentation } from "./transcript_presentation.js";
 
 function text(value: unknown): string | undefined {
@@ -47,7 +47,9 @@ function savedObservations(taskId: string, toolId: string | undefined, tool: Too
   }];
   // A retained invocation can supply execution evidence when its original
   // record is no longer in the SDK's compacted history projection.
-  const terminal = tool?.task_metadata?.terminal_status ?? (input?.run_in_background !== true ? tool?.status : undefined);
+  const terminal = tool?.task_metadata?.terminal_status ?? (
+    input?.run_in_background !== true && !tool?.output_metadata?.rewritten_by_plugin ? tool?.status : undefined
+  );
   if (terminal === "completed" || terminal === "failed" || terminal === "killed" || terminal === "stopped") {
     observations.push({ subtype: "task_notification", message: { ...fields, tool_use_id: tool?.tool_call_id, status: terminal } });
   }
@@ -57,9 +59,13 @@ function savedObservations(taskId: string, toolId: string | undefined, tool: Too
       observations.push({ subtype: "task_notification", message: { ...fields, ...presentation.notification } });
     }
     if (row.type !== "user") continue;
+    const resultMetadata = parseToolResultMetadata(asRecordOrNull(row)?.tool_result_meta);
     for (const block of blocks(row)) {
       if (!TOOL_RESULT_TYPES.has(String(block.type))) continue;
       const id = text(block.tool_use_id);
+      // Rewritten output does not establish an execution outcome. The task's
+      // saved lifecycle observations above remain authoritative.
+      if (id && resultMetadata.get(id)?.rewrittenByPlugin) continue;
       const call = id === tool?.tool_call_id ? tool : findCall(messages, id);
       const raw = asRecordOrNull(row)?.tool_use_result ?? asRecordOrNull(row)?.toolUseResult ?? block;
       if (!block.is_error && resumedAgentTaskIdFromResult(toolNameFromMeta(call?.meta) ?? "", raw, block.content) === taskId) {

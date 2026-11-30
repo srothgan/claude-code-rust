@@ -30,7 +30,8 @@ import {
   isToolSearchToolName,
   isToolSearchToolResultType,
   isToolUseBlockType,
-  parseToolNonExecutionMetadata,
+  parseToolResultMetadata,
+  type ToolResultMetadata,
 } from "./tooling.js";
 
 /** Load display history across compactions without changing the model's saved context. */
@@ -187,10 +188,7 @@ function pushResumeToolResult(
   toolCalls: Map<string, ToolCall>,
   hiddenToolUseIds: Set<string>,
   block: Record<string, unknown>,
-  nonExecutionByToolUseId: Map<
-    string,
-    import("../types.js").ToolNonExecutionMetadata
-  >,
+  resultMetadataByToolUseId: Map<string, ToolResultMetadata>,
   sourceMessageUuid: string | undefined,
   rawResult: unknown,
   taskToolUseIds: Map<string, string>,
@@ -211,10 +209,11 @@ function pushResumeToolResult(
   }
   const isError = Boolean(block.is_error);
   const base = toolCalls.get(toolUseId);
-  const fields = buildToolResultFields(isError, block.content, base, rawResult ?? block);
-  applyToolNonExecutionMetadata(fields, nonExecutionByToolUseId.get(toolUseId));
+  const resultMetadata = resultMetadataByToolUseId.get(toolUseId);
+  const fields = buildToolResultFields(isError, block.content, base, rawResult ?? block, resultMetadata);
+  applyToolNonExecutionMetadata(fields, resultMetadata?.nonExecution);
   if (!normalizeToolCallUpdateFields(base, fields, "result")) return;
-  const taskId = !isError ? backgroundToolLaunchTaskIdFromResult(
+  const taskId = !isError && !resultMetadata?.rewrittenByPlugin ? backgroundToolLaunchTaskIdFromResult(
     toolNameFromMeta(base?.meta) ?? "", rawResult ?? block, block.content,
   ) : undefined;
   if (taskId) {
@@ -372,7 +371,7 @@ export function mapSessionMessagesToEntries(
       const content = typeof message.content === "string"
         ? [{ type: "text", text: message.content }]
         : Array.isArray(message.content) ? message.content : [];
-      const nonExecutionByToolUseId = parseToolNonExecutionMetadata(
+      const resultMetadataByToolUseId = parseToolResultMetadata(
         Object.hasOwn(entry, "tool_result_meta")
           ? (entry as unknown as Record<string, unknown>).tool_result_meta
           : message.tool_result_meta,
@@ -407,7 +406,7 @@ export function mapSessionMessagesToEntries(
             toolCalls,
             hiddenToolUseIds,
             block,
-            nonExecutionByToolUseId,
+            resultMetadataByToolUseId,
             sourceMessageUuid,
             record?.tool_use_result ?? record?.toolUseResult,
             taskToolUseIds,

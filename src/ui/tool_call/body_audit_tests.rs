@@ -17,6 +17,34 @@ fn text(rows: &[Line<'_>]) -> Vec<String> {
 }
 
 #[test]
+fn rewritten_results_render_only_the_supplied_body_instead_of_input_derived_receipts() {
+    for name in
+        ["CronCreate", "ScheduleWakeup", "PushNotification", "TaskCreate", "AskUserQuestion"]
+    {
+        for replacement in ["Approved result", ""] {
+            let mut tool =
+                named_tool_call_info("rewritten-body", name, model::ToolCallStatus::Completed);
+            tool.raw_input = Some(serde_json::json!({
+                "prompt":"REMOVED-PROMPT", "message":"REMOVED-NOTIFICATION", "subject":"REMOVED-SUBJECT",
+                "question_results":[{"question":"REMOVED-QUESTION", "header":"REMOVED-HEADER", "selected_options":[]}]
+            }));
+            tool.output_metadata =
+                Some(model::ToolOutputMetadata { rewritten_by_plugin: true, ..Default::default() });
+            tool.content = if replacement.is_empty() {
+                vec![]
+            } else {
+                vec![model::ToolCallContent::from(replacement)]
+            };
+            let rendered = text(&body(&tool, 100)).join("\n");
+            assert!(!rendered.contains("REMOVED-"), "{name}: {rendered}");
+            if !replacement.is_empty() {
+                assert!(rendered.contains(replacement), "{name}: {rendered}");
+            }
+        }
+    }
+}
+
+#[test]
 fn completed_question_previews_and_notes_follow_their_own_answers() {
     let mut tool = named_tool_call_info(
         "question-outcomes",

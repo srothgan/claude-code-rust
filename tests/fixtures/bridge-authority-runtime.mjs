@@ -81,6 +81,7 @@ try {
       setPermissionMode: async function (mode) {
         assert.equal(this, query);
         journal.push({ method: "setPermissionMode", mode });
+        return { mode };
       },
       mcpAuthenticate: async () => assert.fail("unexpected authentication"),
       mcpClearAuth: false,

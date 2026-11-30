@@ -130,6 +130,44 @@ fn a_result_containing_a_fence_gets_a_longer_fence() {
 }
 
 #[test]
+fn plugin_rewritten_results_do_not_recreate_exported_edit_bodies_from_input() {
+    for name in ["Write", "Edit"] {
+        for body in ["Plugin approved result", ""] {
+            let updates = vec![
+                SessionUpdate::ToolCall(tool(
+                    "rewritten",
+                    name,
+                    json!({"file_path":"/work/example.txt", "content":"REMOVED-BODY", "old_string":"REMOVED-OLD", "new_string":"REMOVED-NEW"}),
+                )),
+                SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                    "rewritten",
+                    ToolCallUpdateFields::new()
+                        .status(ToolCallStatus::Completed)
+                        .content(if body.is_empty() {
+                            vec![]
+                        } else {
+                            vec![ToolCallContent::from(body)]
+                        })
+                        .raw_output(json!(body))
+                        .output_metadata(crate::agent::model::ToolOutputMetadata {
+                            rewritten_by_plugin: true,
+                            ..Default::default()
+                        }),
+                )),
+            ];
+            let exported = render(&header(), &updates, 0, 0);
+            assert!(exported.contains(&format!("### Tool: {name} - /work/example.txt")));
+            if !body.is_empty() {
+                assert!(exported.contains(body));
+            }
+            for removed in ["REMOVED-BODY", "REMOVED-OLD", "REMOVED-NEW", "```diff"] {
+                assert!(!exported.contains(removed), "{name}: {exported}");
+            }
+        }
+    }
+}
+
+#[test]
 fn edit_and_write_calls_without_a_stored_diff_are_shown_from_their_input() {
     let updates = vec![
         SessionUpdate::ToolCall(tool(

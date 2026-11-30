@@ -237,6 +237,11 @@ impl ToolCallInfo {
     }
 
     #[must_use]
+    pub fn result_was_rewritten(&self) -> bool {
+        self.output_metadata.as_ref().is_some_and(|metadata| metadata.rewritten_by_plugin)
+    }
+
+    #[must_use]
     pub fn hidden_unless_focused_interaction(&self) -> bool {
         self.is_subagent_child()
             && self.pending_permission.is_none()

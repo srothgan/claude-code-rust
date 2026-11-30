@@ -224,12 +224,13 @@ pub(super) fn handle_connection_failure(
     failure: &crate::agent::events::ConnectionFailure,
 ) {
     let message = if let Some(startup) = &failure.startup_failure {
-        let (reason, errors) = startup_failure_diagnostics(startup);
+        let (reason, errors, invalid_config_file) = startup_failure_diagnostics(startup);
         tracing::error!(
             target: crate::logging::targets::APP_SESSION,
             event_name = "sdk_startup_failed",
             startup_failure_reason = %reason,
             startup_failure_errors = ?errors,
+            invalid_config_file = ?invalid_config_file,
             request_id = failure.request_id.as_deref(),
             "Claude Code startup failed",
         );
@@ -242,13 +243,19 @@ pub(super) fn handle_connection_failure(
 
 fn startup_failure_diagnostics(
     startup: &crate::agent::types::StartupFailure,
-) -> (String, Vec<String>) {
+) -> (String, Vec<String>, Option<crate::agent::types::InvalidConfigFile>) {
     let bounded_redacted = |value: &str| {
         crate::cli::redaction::redact_text(value).chars().take(1_024).collect::<String>()
     };
     (
         bounded_redacted(&startup.reason),
         startup.errors.iter().take(8).map(|error| bounded_redacted(error)).collect(),
+        startup.invalid_config_file.as_ref().map(|config| crate::agent::types::InvalidConfigFile {
+            path: bounded_redacted(&config.path),
+            is_global: config.is_global,
+            backup_searched: config.backup_searched,
+            backup_path: config.backup_path.as_deref().map(bounded_redacted),
+        }),
     )
 }
 
@@ -323,6 +330,12 @@ fn startup_failure_message(reason: &str) -> &'static str {
         }
         "managed_settings_not_delivered" => {
             "Required managed settings were not delivered during initialization. Check the host or wrapper script and the SDK guidance in diagnostic logs before starting again."
+        }
+        "initialize_fields_not_delivered" => {
+            "Required launch settings or tool restrictions were not delivered during initialization. Check the host or wrapper script before starting again."
+        }
+        "sideload_flags_disabled" => {
+            "Organization policy disallows the supplied plugins, agents or MCP servers. Remove those launch options or contact your administrator."
         }
         _ => "Claude Code startup failed. Review diagnostic logs for details.",
     }
@@ -767,6 +780,8 @@ mod tests {
             ("initialize_not_first", "initialization"),
             ("config_file_invalid", "JSON"),
             ("managed_settings_not_delivered", "Check the host or wrapper script"),
+            ("initialize_fields_not_delivered", "tool restrictions"),
+            ("sideload_flags_disabled", "Organization policy"),
             ("future_reason", "Claude Code startup failed"),
         ] {
             let mut app = App::test_default();
@@ -784,6 +799,7 @@ mod tests {
                 startup_failure: Some(crate::agent::types::StartupFailure {
                     reason: reason.to_owned(),
                     errors: vec!["original SDK worktree guidance".to_owned()],
+                    invalid_config_file: None,
                 }),
                 request_id: Some("connect-1".to_owned()),
             };
@@ -836,6 +852,14 @@ mod tests {
                         startup_failure: Some(crate::agent::types::StartupFailure {
                             reason: "future_reason ANTHROPIC_API_KEY=reason-secret".into(),
                             errors,
+                            invalid_config_file: Some(crate::agent::types::InvalidConfigFile {
+                                path: "safe-config.json?token=config-private".into(),
+                                is_global: true,
+                                backup_searched: true,
+                                backup_path: Some(
+                                    "safe-backup.json?password=backup-private".into(),
+                                ),
+                            }),
                         }),
                         request_id: Some("connect-diagnostic-owner".into()),
                     },
@@ -856,6 +880,9 @@ mod tests {
         assert!(values.iter().all(|v| v.chars().count() <= 1024));
         assert!(values[1].chars().count() < 1024);
         assert!(record["startup_failure_reason"].as_str().unwrap().chars().count() <= 1024);
+        let config = record["invalid_config_file"].as_str().expect("config diagnostics");
+        assert!(config.contains("safe-config.json"));
+        assert!(config.contains("safe-backup.json"));
         let captured = serde_json::to_string(&records).unwrap();
         for secret in [
             "error-secret",
@@ -864,6 +891,8 @@ mod tests {
             "OMITTED_LONG_TAIL",
             "OMITTED_NINTH_ENTRY",
             "RAW_PRIVATE_DETAIL",
+            "config-private",
+            "backup-private",
         ] {
             assert!(!captured.contains(secret), "private fixture value appeared in diagnostics");
         }

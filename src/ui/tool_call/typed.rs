@@ -97,6 +97,9 @@ const RENDERERS: &[TypedToolRenderer] = &[
 ];
 
 pub(super) fn renderer_for(tc: &ToolCallInfo) -> Option<&'static TypedToolRenderer> {
+    if tc.result_was_rewritten() {
+        return None;
+    }
     RENDERERS.iter().find(|renderer| {
         debug_assert!(!renderer.name.is_empty());
         (renderer.matches)(tc)

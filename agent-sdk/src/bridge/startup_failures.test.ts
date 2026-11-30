@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import test from "node:test";
-import { redactStartupDetail } from "./startup_failures.js";
+import { invalidConfigFileDetails, redactStartupDetail } from "./startup_failures.js";
 
 // Mirrors `redacts_credential_shapes` in src/cli/redaction.rs, the reference.
 const CASES: Array<[string, string]> = [
@@ -59,4 +59,20 @@ for (const [home, input, expected] of HOME_CASES) {
 
 test("the platform home directory is the default", () => {
   assert.equal(redactStartupDetail(`open '${homedir()}/x'`), "open '~/x'");
+});
+
+test("config failure guidance preserves absence, scope and backup search independently while rejecting malformed optional objects", () => {
+  assert.deepEqual(invalidConfigFileDetails({ path: "project/settings.json", is_global: false, backup_searched: false }), {
+    path: "project/settings.json", is_global: false, backup_searched: false,
+  });
+  assert.deepEqual(invalidConfigFileDetails({ path: "global.json", is_global: true, backup_searched: true, backup_path: "global.backup", unused: "private" }), {
+    path: "global.json", is_global: true, backup_searched: true, backup_path: "global.backup",
+  });
+  for (const value of [undefined, null, [], {}, { path: "", is_global: true, backup_searched: true }, { path: "config.json", is_global: "yes", backup_searched: false }])
+    assert.equal(invalidConfigFileDetails(value), undefined);
+  const sanitized = invalidConfigFileDetails({ path: `config.json?token=private-value&${"x".repeat(2_000)}`, is_global: true, backup_searched: true, backup_path: "backup?password=private-backup" });
+  assert.ok(sanitized);
+  assert.ok(sanitized.path.length <= 1_024);
+  assert.ok(!JSON.stringify(sanitized).includes("private-value"));
+  assert.ok(!JSON.stringify(sanitized).includes("private-backup"));
 });

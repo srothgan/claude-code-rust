@@ -202,7 +202,16 @@ export function emitSystemNoticeUpdate(
   message: string,
 ): void {
   const trimmed = message.trim();
-  if (!trimmed) {
+  if (!trimmed || session.startupFailure) {
+    return;
+  }
+  if (!session.connected) {
+    if (session.closing) return;
+    // Rust cannot route session notices until it has received the connection.
+    // All notice producers share this bounded queue, including startup hooks.
+    const pending = session.pendingSystemNotices ?? [];
+    if (pending.length < 20) pending.push({ severity, message: trimmed });
+    session.pendingSystemNotices = pending;
     return;
   }
   emitSessionUpdate(session.sessionId, {
@@ -417,10 +426,10 @@ export function emitConnectEvent(session: SessionState): Promise<void> {
     }
   }
   emitAvailableAgentsSnapshot(session);
-  for (const { severity, message } of session.pendingHookNotices ?? []) {
+  for (const { severity, message } of session.pendingSystemNotices ?? []) {
     emitSystemNoticeUpdate(session, severity, message);
   }
-  session.pendingHookNotices = undefined;
+  session.pendingSystemNotices = undefined;
   const titleRead = emitSessionTitle(session);
   session.resumeUpdates = undefined;
   session.restoredInput = undefined;

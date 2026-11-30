@@ -24,6 +24,15 @@ pub struct StartupFailure {
     pub reason: String,
     #[serde(default)]
     pub errors: Vec<String>,
+    pub invalid_config_file: Option<InvalidConfigFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvalidConfigFile {
+    pub path: String,
+    pub is_global: bool,
+    pub backup_searched: bool,
+    pub backup_path: Option<String>,
 }
 
 pub(crate) fn deserialize_ultracode<'de, D: serde::Deserializer<'de>>(

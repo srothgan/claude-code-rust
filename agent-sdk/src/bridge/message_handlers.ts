@@ -35,7 +35,7 @@ import {
   isToolSearchToolName,
   isToolSearchToolResultType,
   unwrapToolUseResult,
-  parseToolNonExecutionMetadata,
+  parseToolResultMetadata,
   parseDetachedToolNotification,
 } from "./tooling.js";
 import {
@@ -98,7 +98,7 @@ import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 import { emitMcpSnapshotFromStatuses } from "./mcp.js";
 import { appendResourceLinks } from "./resource_links.js";
 import { closeSideQuestions } from "./side_questions.js";
-import { redactStartupDetail, startupFailureDetails } from "./startup_failures.js";
+import { invalidConfigFileDetails, redactStartupDetail, startupFailureDetails } from "./startup_failures.js";
 
 export function textFromPrompt(
   command: Extract<BridgeCommand, { command: "prompt" }>,
@@ -482,8 +482,6 @@ function handleSessionWritesLostMessage(session: SessionState, msg: Record<strin
 
 /** Longest hook output excerpt in a log record or a notice, in characters. */
 const HOOK_OUTPUT_EXCERPT_LIMIT = 240;
-/** Most hook notices held for a session that has not connected yet. */
-const PENDING_HOOK_NOTICE_LIMIT = 20;
 /** The exit code a command hook uses to deliver its decision. */
 const DECISION_EXIT_CODE = 2;
 /**
@@ -513,6 +511,9 @@ type DecisionNotice = "notice" | "none";
 const EXIT_2_DECISIONS: ReadonlyMap<string, DecisionNotice> = new Map<HookEvent, DecisionNotice>([
   // The blocked call's tool result is the hook's output, marked as an error.
   ["PreToolUse", "none"],
+  // SDK 0.3.332 emits a separate informational warning for blocked skill-shell
+  // expansion; its command ID names no tool call in the transcript.
+  ["PreSkillShellCommand", "none"],
   // Only the hook_response carries the output; the tool result is unchanged.
   ["PostToolUse", "notice"],
   ["PostToolUseFailure", "notice"],
@@ -578,17 +579,7 @@ function emitHookNotice(
   if (!shouldEmitInformationalMessage(session, severity, message, hookId)) {
     return;
   }
-  if (session.connected) {
-    emitSystemNoticeUpdate(session, severity, message);
-    return;
-  }
-  // SessionStart hooks finish before the SDK answers its initialize request,
-  // and the app ignores updates for a session it has not been told about.
-  const pending = session.pendingHookNotices ?? [];
-  if (pending.length < PENDING_HOOK_NOTICE_LIMIT) {
-    pending.push({ severity, message });
-  }
-  session.pendingHookNotices = pending;
+  emitSystemNoticeUpdate(session, severity, message);
 }
 
 /**
@@ -1685,7 +1676,7 @@ export function handleUserToolResultBlocks(
   const content = Array.isArray(messageObject.content)
     ? messageObject.content
     : [];
-  const nonExecutionByToolUseId = parseToolNonExecutionMetadata(
+  const resultMetadataByToolUseId = parseToolResultMetadata(
     message.tool_result_meta,
   );
   let handled = false;
@@ -1724,7 +1715,7 @@ export function handleUserToolResultBlocks(
         blockRecord.content,
         messageToolUseResult(message) ?? blockRecord,
         sourceMessageUuid(message),
-        nonExecutionByToolUseId.get(toolUseId),
+        resultMetadataByToolUseId.get(toolUseId),
         message.isReplay === true,
       );
     }
@@ -1745,9 +1736,11 @@ export function handleResultMessage(
     typeof message.startup_failure_reason === "string" &&
     message.startup_failure_reason.length > 0
   ) {
+    const invalidConfigFile = invalidConfigFileDetails(message.invalid_config_file);
     const failure = {
       reason: message.startup_failure_reason,
       errors: startupFailureDetails(message.errors),
+      ...(invalidConfigFile ? { invalid_config_file: invalidConfigFile } : {}),
     };
     session.startupFailure = failure;
     session.initializationReady = false;
@@ -1763,6 +1756,7 @@ export function handleResultMessage(
       fields: {
         startup_failure_reason: redactStartupDetail(failure.reason).slice(0, 1_024),
         startup_failure_errors: failure.errors,
+        invalid_config_file: failure.invalid_config_file,
         errors_valid: Array.isArray(message.errors) && message.errors.every((entry) => typeof entry === "string"),
       },
     });
@@ -2644,15 +2638,18 @@ export function handleSdkMessage(
       if (session.hiddenToolUseIds.has(toolUseId)) {
         return;
       }
+      const metadata = parseToolResultMetadata(msg.tool_result_meta).get(toolUseId);
+      // With no result block there is no post-plugin body to display. A raw
+      // structured result is not a substitute for the missing rewritten body.
       const parsed = unwrapToolUseResult(rawToolUseResult);
       emitToolResultUpdate(
         session,
         toolUseId,
         parsed.isError,
-        parsed.content,
+        metadata?.rewrittenByPlugin ? "" : parsed.content,
         rawToolUseResult,
         sourceMessageUuid(msg),
-        parseToolNonExecutionMetadata(msg.tool_result_meta).get(toolUseId),
+        metadata,
         msg.isReplay === true,
       );
     }
