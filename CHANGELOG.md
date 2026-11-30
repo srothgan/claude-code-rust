@@ -16,9 +16,6 @@ All notable changes to this project will be documented in this file.
 ### CI and Dependencies
 
 - **Agent SDK** (#559, @srothgan): Upgrade Agent SDK from `0.3.323` to `0.3.332`.
-- **Rust dependencies** (#548, #553, #555, #558, @srothgan): Replace `chrono` and `chrono-tz` with `jiff` and update Rust dependencies.
-- **Bridge tooling** (#549, #551, #556, @srothgan): Update Biome, knip, and Node.js types.
-- **GitHub Actions** (#552, #557, @srothgan): Update GitHub Actions dependencies.
 
 ## [0.16.3] - 2026-11-13 [Changes][v0.16.3]
 
