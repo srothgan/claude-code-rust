@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.16.4] - 2026-11-30 [Changes][v0.16.4]
+
+### Features
+
+- **MCP hooks** (#559, @srothgan): Add MCP hook failure-policy settings.
+
+### Fixes
+
+- **Tool results** (#559, @srothgan): Preserve plugin-rewritten output in live sessions, restored history, and Markdown exports.
+- **Session controls and startup** (#559, @srothgan): Show applied permission modes, startup warnings, and actionable initialization failures.
+
+### CI and Dependencies
+
+- **Agent SDK** (#559, @srothgan): Upgrade Agent SDK from `0.3.323` to `0.3.332`.
+- **Rust dependencies** (#548, #553, #555, #558, @srothgan): Replace `chrono` and `chrono-tz` with `jiff` and update Rust dependencies.
+- **Bridge tooling** (#549, #551, #556, @srothgan): Update Biome, knip, and Node.js types.
+- **GitHub Actions** (#552, #557, @srothgan): Update GitHub Actions dependencies.
+
 ## [0.16.3] - 2026-11-13 [Changes][v0.16.3]
 
 ### Features
@@ -1042,6 +1060,7 @@ Performance optimization was a major release theme across recent commits:
   - `PromptResponse.usage` is `None`
 - Session resume (`--resume`) is blocked on an upstream adapter release that contains a Windows path encoding fix
 
+[v0.16.4]: https://github.com/srothgan/claude-code-rust/compare/v0.16.3...v0.16.4
 [v0.16.3]: https://github.com/srothgan/claude-code-rust/compare/v0.16.2...v0.16.3
 [v0.16.2]: https://github.com/srothgan/claude-code-rust/compare/v0.16.1...v0.16.2
 [v0.16.1]: https://github.com/srothgan/claude-code-rust/compare/v0.16.0...v0.16.1
