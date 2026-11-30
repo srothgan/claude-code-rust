@@ -752,6 +752,18 @@
                             "schema": {
                               "type": "boolean"
                             }
+                          },
+                          {
+                            "key": "onFailure",
+                            "label": "Failure policy",
+                            "schema": {
+                              "type": "string",
+                              "options": [
+                                "continue",
+                                "block"
+                              ],
+                              "description": "continue (default) reports a failed hook and lets the action proceed; block treats failure as exit code 2. The SDK ignores this policy for async hooks and Stop, SubagentStop, TaskCompleted and TeammateIdle. Reset removes this handler's override."
+                            }
                           }
                         ]
                       }
@@ -795,7 +807,8 @@
           "CwdChanged",
           "FileChanged",
           "DirectoryAdded",
-          "MessageDisplay"
+          "MessageDisplay",
+          "PreSkillShellCommand"
         ]
       },
       "options": [],

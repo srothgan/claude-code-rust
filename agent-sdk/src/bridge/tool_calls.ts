@@ -16,6 +16,7 @@ import {
   createToolCall,
   isAgentLikeToolName,
   isShellToolName,
+  type ToolResultMetadata,
 } from "./tooling.js";
 import { appendResourceLinks } from "./resource_links.js";
 
@@ -538,23 +539,20 @@ export function emitToolResultUpdate(
   rawContent: unknown,
   rawResult: unknown = rawContent,
   sourceMessageUuid?: string,
-  nonExecutionMetadata?: import("../types.js").ToolNonExecutionMetadata,
+  resultMetadata?: ToolResultMetadata,
   replay = false,
 ): void {
   const base = session.toolCalls.get(toolUseId);
   const baseToolName = toolNameFromMeta(base?.meta) ?? "";
+  const nonExecutionMetadata = resultMetadata?.nonExecution;
   const fields = buildToolResultFields(
     isError,
     rawContent,
     base,
     rawResult,
-    taskTitleContext(
-      session,
-      baseToolName,
-      asRecordOrNull(base?.raw_input) ?? {},
-    ),
+    resultMetadata,
   );
-  const resultRecord = asRecordOrNull(rawResult);
+  const resultRecord = resultMetadata?.rewrittenByPlugin ? null : asRecordOrNull(rawResult);
   const contentWithResourceLinks = appendResourceLinks(
     fields.content,
     resultRecord?.resourceLinks,
@@ -564,7 +562,7 @@ export function emitToolResultUpdate(
   }
   applyToolNonExecutionMetadata(fields, nonExecutionMetadata);
   if (!normalizeToolCallUpdateFields(base, fields, "result")) return;
-  if (!isError && !nonExecutionMetadata) {
+  if (!isError && !nonExecutionMetadata && !resultMetadata?.rewrittenByPlugin) {
     const taskId = backgroundToolLaunchTaskIdFromResult(
       baseToolName,
       rawResult,
@@ -578,11 +576,11 @@ export function emitToolResultUpdate(
     }
   }
   emitToolCallUpdate(session, toolUseId, fields, "result", sourceMessageUuid);
-  if (fields.status === "completed" && !nonExecutionMetadata && base) {
+  if (fields.status === "completed" && !nonExecutionMetadata && !resultMetadata?.rewrittenByPlugin && base) {
     const notification = proactiveNotification(session.sessionId, baseToolName, base, rawResult, rawContent);
     if (notification) emitSessionUpdate(session.sessionId, { type: "notification_update", notification, replay });
   }
-  applyTaskToolResult(
+  if (!resultMetadata?.rewrittenByPlugin) applyTaskToolResult(
     session,
     toolUseId,
     isError || nonExecutionMetadata !== undefined,

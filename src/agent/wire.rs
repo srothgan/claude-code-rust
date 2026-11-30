@@ -469,6 +469,7 @@ pub enum BridgeEvent {
     },
     ConnectionFailed {
         message: String,
+        // Includes optional config/backup guidance; startup reasons stay open.
         #[serde(default)]
         startup_failure: Option<types::StartupFailure>,
     },
@@ -1239,6 +1240,56 @@ mod tests {
                 error: None,
             }
         );
+    }
+
+    #[test]
+    fn startup_config_failure_preserves_file_and_optional_backup_guidance() {
+        for backup_path in [None, Some("~/.claude.json.backup")] {
+            let mut config = serde_json::json!({
+                "path": "~/.claude.json", "is_global": true, "backup_searched": true
+            });
+            if let Some(path) = backup_path {
+                config["backup_path"] = serde_json::json!(path);
+            }
+            let decoded: EventEnvelope = serde_json::from_value(serde_json::json!({
+                "event": "connection_failed", "message": "startup failed",
+                "startup_failure": {"reason":"config_file_invalid", "errors":[], "invalid_config_file":config}
+            })).expect("config failure envelope");
+            let BridgeEvent::ConnectionFailed { startup_failure: Some(failure), .. } =
+                decoded.event
+            else {
+                panic!("startup failure");
+            };
+            let config = failure.invalid_config_file.expect("structured config failure");
+            assert_eq!(config.path, "~/.claude.json");
+            assert!(config.is_global);
+            assert!(config.backup_searched);
+            assert_eq!(config.backup_path.as_deref(), backup_path);
+        }
+    }
+
+    #[test]
+    fn rewritten_result_metadata_survives_wire_decoding_with_an_empty_body() {
+        let decoded: EventEnvelope = serde_json::from_value(serde_json::json!({
+            "event":"session_update", "session_id":"rewritten-session",
+            "update":{"type":"tool_call_update", "tool_call_update":{
+                "tool_call_id":"rewritten-tool", "fields":{
+                    "status":"completed", "raw_output":"", "content":[],
+                    "output_metadata":{"rewritten_by_plugin":true}
+                }
+            }}
+        }))
+        .expect("rewritten result envelope");
+        let BridgeEvent::SessionUpdate {
+            update: types::SessionUpdate::ToolCallUpdate { tool_call_update: update },
+            ..
+        } = decoded.event
+        else {
+            panic!("tool result update");
+        };
+        assert!(update.fields.output_metadata.expect("result metadata").rewritten_by_plugin);
+        assert_eq!(update.fields.raw_output.as_deref(), Some(""));
+        assert_eq!(update.fields.content, Some(vec![]));
     }
 
     #[test]

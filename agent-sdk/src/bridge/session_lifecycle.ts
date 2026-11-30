@@ -209,8 +209,8 @@ export type SessionState = {
   resumeDropsTurn?: string;
   resumeGuardFenceComplete?: boolean;
   deferredBridgeEvents?: Array<{ event: BridgeEvent; requestId?: string }>;
-  /** Hook notices waiting for the connect event, oldest first. */
-  pendingHookNotices?: Array<{ severity: SystemNoticeSeverity; message: string }>;
+  /** Session notices waiting for the connect event, oldest first. */
+  pendingSystemNotices?: Array<{ severity: SystemNoticeSeverity; message: string }>;
   deferredAuthRequired?: { detail?: string };
   input: AsyncQueue<SDKUserMessage>;
   connected: boolean;
@@ -343,6 +343,7 @@ export function updateSessionId(
 export function beginSessionClose(session: SessionState): void {
   resetMainAgentActivity(session);
   session.closing = true;
+  session.pendingSystemNotices = undefined;
   for (const [toolUseId, toolCall] of session.toolCalls) {
     if (toolCall.status === "detached") {
       setToolCallStatus(session, toolUseId, "killed");
@@ -1104,7 +1105,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
     includeHookEvents: true,
     // Proposal tools require native review and lifecycle surfaces that the
     // public headless SDK does not currently expose to this host.
-    disallowedTools: ["ProposeSkills", "ProposeGoal"],
+    disallowedTools: ["ProposeSkills", "SetGoal"],
     executable: "bun" as const,
     ...(params.resume ? {} : { sessionId: params.provisionalSessionId }),
     settings,
@@ -1113,6 +1114,8 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
     ...(params.launchSettings.effort !== undefined ? { effort: params.launchSettings.effort } : {}),
     ...(params.launchSettings.agent !== undefined ? { agent: params.launchSettings.agent } : {}),
     ...buildLaunchQueryOptions(params.launchSettings, params),
+    // External runtimes can predate initialize delivery; the bundled runtime is pinned with the SDK.
+    mcpServersDelivery: params.claudeCodeExecutable ? "argv" as const : "initialize" as const,
     toolConfig: { askUserQuestion: { previewFormat: "markdown" as const } },
     systemPrompt,
     ...(params.claudeCodeExecutable

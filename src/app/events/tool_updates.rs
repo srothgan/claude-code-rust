@@ -179,7 +179,12 @@ fn apply_tool_call_raw_output_update(
     let Some(raw_output) = raw_output else {
         return false;
     };
-    let Some(output) = raw_output_to_terminal_text(raw_output) else {
+    let output = if tc.result_was_rewritten() {
+        raw_output.as_str().map(str::to_owned)
+    } else {
+        raw_output_to_terminal_text(raw_output)
+    };
+    let Some(output) = output else {
         return false;
     };
     if tc.terminal_output.as_deref() == Some(output.as_str()) {
@@ -572,6 +577,50 @@ mod tests {
                 terminal_reason: None,
             },
         );
+    }
+
+    #[test]
+    fn plugin_rewritten_terminal_results_replace_cached_output_in_the_correct_rendered_card() {
+        for replacement in ["Approved command output", ""] {
+            let (mut app, _commands) = crate::app::test_support::app_with_connection();
+            for id in ["rewritten", "neighbor"] {
+                event_tool(&mut app, id, "Bash", "printf test", "");
+                event_patch(
+                    &mut app,
+                    id,
+                    model::ToolCallUpdateFields::new()
+                        .raw_output(serde_json::json!(format!("ORIGINAL-{id}"))),
+                );
+            }
+            let neighbor = rendered_card(&mut app, "neighbor");
+            let _ = rendered_card(&mut app, "rewritten");
+            event_patch(
+                &mut app,
+                "rewritten",
+                model::ToolCallUpdateFields::new()
+                    .status(model::ToolCallStatus::Completed)
+                    .content(if replacement.is_empty() {
+                        vec![]
+                    } else {
+                        vec![model::ToolCallContent::from(replacement)]
+                    })
+                    .raw_output(serde_json::json!(replacement))
+                    .output_metadata(model::ToolOutputMetadata {
+                        rewritten_by_plugin: true,
+                        ..Default::default()
+                    }),
+            );
+            assert_eq!(
+                app.tool_call("rewritten").unwrap().terminal_output.as_deref(),
+                Some(replacement)
+            );
+            let shown = rendered_card(&mut app, "rewritten").join("\n");
+            assert!(!shown.contains("ORIGINAL-rewritten"), "{shown}");
+            if !replacement.is_empty() {
+                assert!(shown.contains(replacement), "{shown}");
+            }
+            assert_eq!(rendered_card(&mut app, "neighbor"), neighbor);
+        }
     }
 
     #[test]

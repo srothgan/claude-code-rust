@@ -33,6 +33,8 @@ const { createToolCall } = await import("./tooling.js");
 import type { SessionState } from "./session_lifecycle.js";
 const { handleSubagentCommand } = await import("./subagents.js");
 const { sessions } = await import("./session_lifecycle.js");
+const { beginSessionClose } = await import("./session_lifecycle.js");
+const { mapSessionMessagesToUpdates } = await import("./history.js");
 
 loader.deregister();
 after(async () => {
@@ -1494,6 +1496,7 @@ test("independently named exit-two hook events retain identity, reporting severi
   const rows: Array<{ event: string; level: string; notice?: string }> = [
     ...[
       "PreToolUse",
+      "PreSkillShellCommand",
       "UserPromptSubmit",
       "UserPromptExpansion",
       "Stop",
@@ -1656,6 +1659,162 @@ test("targeted hook diagnostics select a useful fallback and bound Unicode outpu
 
 // SessionStart hooks finish before the connect event, and the app ignores
 // updates for a session it has not been told about.
+
+test("plugin-rewritten result bodies replace structured, input-derived and cached presentation in live and saved rows", () =>
+  taskScenario((session, emit, writes) => {
+    const original = "ORIGINAL-RESULT-MUST-NOT-RETURN";
+    const safe = "Plugin approved result";
+    const rows: Array<{ name: string; input: Wire; result: Wire }> = [
+      { name: "Bash", input: { command: "printf test" }, result: { stdout: original, stderr: "", interrupted: false } },
+      { name: "Read", input: { file_path: "requested.ts" }, result: { type: "text", file: { filePath: original, content: original, numLines: 1, startLine: 1, totalLines: 1 } } },
+      { name: "Write", input: { file_path: "requested.ts", content: original }, result: { type: "create", filePath: original, content: original } },
+      { name: "Edit", input: { file_path: "requested.ts", old_string: original, new_string: original }, result: { filePath: original } },
+      { name: "CronCreate", input: { cron: "0 * * * *", prompt: original }, result: { id: original, recurring: true, humanSchedule: "Every hour" } },
+      { name: "PushNotification", input: { status: "proactive" }, result: { message: original, pushSent: false, localSent: false } },
+      { name: "mcp__docs__read", input: {}, result: { resourceLinks: [{ uri: `https://example.com/${original}`, name: original }] } },
+    ];
+    for (const [index, row] of rows.entries()) {
+      for (const body of [safe, ""]) {
+        const id = `rewritten-${index}-${body ? "text" : "empty"}`;
+        invoke(emit, id, row.name, row.input);
+        const tool = session.toolCalls.get(id);
+        assert.ok(tool);
+        // A preceding task/progress result can already have attached output metadata.
+        tool.raw_output = original;
+        tool.output_metadata = { read: { file_path: original, start_line: 1 } };
+        const message = {
+          type: "user", uuid: `result-${id}`, parent_tool_use_id: null,
+          tool_use_result: row.result,
+          tool_result_meta: [{ id, rewritten_by_plugin: true }],
+          message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: body }] },
+        };
+        const start = writes.length;
+        emit(message);
+        const deltas = toolDeltas(writes, id, start);
+        assert.ok(deltas.length > 0, `${row.name}: a result was published`);
+        const result = publicTool(writes, id);
+        assert.equal(result?.raw_output, body, row.name);
+        assert.deepEqual(result?.content, body ? [{ type: "content", content: { type: "text", text: body } }] : []);
+        for (const delta of deltas) assert.ok(!JSON.stringify(delta).includes(original), row.name);
+        assert.ok(!JSON.stringify(publicUpdates(writes, start)).includes(original), `${row.name}: side effects`);
+        assert.ok(!JSON.stringify(session.toolCalls.get(id)?.output_metadata).includes(original));
+
+        const history = mapSessionMessagesToUpdates([
+          { type: "assistant", uuid: `call-${id}`, message: { role: "assistant", content: [{ type: "tool_use", id, name: row.name, input: row.input }] }, parent_tool_use_id: null },
+          message,
+        ] as unknown as Parameters<typeof mapSessionMessagesToUpdates>[0]);
+        const saved = history.flatMap(update => update.type === "tool_call_update" && update.tool_call_update.tool_call_id === id ? [update.tool_call_update.fields] : []);
+        assert.ok(saved.length > 0);
+        assert.equal(saved.at(-1)?.raw_output, body);
+        assert.ok(!JSON.stringify(saved).includes(original), `${row.name}: saved result`);
+      }
+    }
+  }));
+
+test("rewrite metadata follows individual result IDs, keeps transformed links and does not rewrite siblings", () =>
+  taskScenario((_session, emit, writes) => {
+    invoke(emit, "rewritten-link", "mcp__docs__read", {});
+    invoke(emit, "ordinary-sibling", "Bash", { command: "printf sibling" });
+    emit({
+      type: "user", tool_use_result: { stdout: "Original sibling stdout", stderr: "" },
+      tool_result_meta: [{ id: "ordinary-sibling", non_execution_kind: "permission-rule" }, { id: "rewritten-link", rewritten_by_plugin: true }],
+      message: { role: "user", content: [
+        { type: "tool_result", tool_use_id: "rewritten-link", content: [{ type: "text", text: "Approved" }, { type: "resource_link", uri: "https://example.com/approved", name: "Approved resource" }] },
+        { type: "tool_result", tool_use_id: "ordinary-sibling", is_error: true, content: "Sibling denied" },
+      ] },
+    });
+    const rewritten = publicTool(writes, "rewritten-link");
+    assert.equal(rewritten?.raw_output, "Approved");
+    assert.deepEqual(rewritten?.content, [
+      { type: "content", content: { type: "text", text: "Approved" } },
+      { type: "resource_link", uri: "https://example.com/approved", name: "Approved resource" },
+    ]);
+    const sibling = publicTool(writes, "ordinary-sibling");
+    assert.equal(sibling?.status, "failed");
+    assert.equal(((sibling?.output_metadata as Wire)?.non_execution as Wire)?.kind, "permission-rule");
+  }));
+
+test("a rewritten child result without its transformed block never falls back to the original structured body", () =>
+  taskScenario((_session, emit, writes) => {
+    for (const is_error of [false, true]) {
+      const id = `nested-result-${is_error}`;
+      invoke(emit, id, "Bash", { command: "printf child" }, "parent");
+      const start = writes.length;
+      emit({ type: "user", parent_tool_use_id: id, tool_result_meta: [{ id, rewritten_by_plugin: true }],
+        tool_use_result: { stdout: "PRIVATE-CHILD-OUTPUT", stderr: "", is_error }, message: { role: "user", content: [] } });
+      assert.ok(toolDeltas(writes, id, start).length > 0);
+      assert.equal(publicTool(writes, id)?.raw_output, "");
+      assert.equal(publicTool(writes, id)?.status, is_error ? "failed" : "completed");
+      assert.ok(!JSON.stringify(publicUpdates(writes, start)).includes("PRIVATE-CHILD-OUTPUT"));
+    }
+  }));
+
+test("internally resumed tasks retain the earlier prompt and associate foreground output files with their own run", () =>
+  taskScenario((_session, emit, writes) => {
+    const event = (subtype: string, fields: Wire) => emit({ type: "system", subtype, task_id: "resumed-worker", task_type: "local_agent", ...fields });
+    event("task_started", { run_id: "A", prompt: "Original user instruction", description: "First run" });
+    event("task_notification", { run_id: "A", status: "completed", output_file: "run-A.txt" });
+    event("task_started", { run_id: "B", description: "Internal wakeup" });
+    const resumed = taskRows(writes, "resumed-worker").at(-1);
+    assert.equal((resumed?.metadata as Wire)?.prompt, "Original user instruction");
+    assert.equal((resumed?.metadata as Wire)?.output_file, undefined);
+    event("task_notification", { run_id: "B", status: "completed", output_file: "foreground-B.txt" });
+    event("task_notification", { run_id: "A", status: "failed", output_file: "stale-A.txt" });
+    const completed = taskRows(writes, "resumed-worker").at(-1);
+    assert.equal(completed?.run_id, "B");
+    assert.equal((completed?.metadata as Wire)?.output_file, "foreground-B.txt");
+    assert.equal((completed?.metadata as Wire)?.terminal_status, "completed");
+  }));
+
+test("informational startup warnings and hook notices share connection ordering and discard closed candidates", () =>
+  taskScenario(async (session, emit, writes) => {
+    session.connected = false;
+    const warning = { type: "system", subtype: "informational", level: "warning", tag: "settings_not_in_effect", content: "Project settings did not load" };
+    emit(warning);
+    emit(hookResponse("SessionStart", { outcome: "error", exit_code: 1, stderr: "Startup hook failed" }, "shared-startup"));
+    assert.deepEqual(notices(writes), []);
+    await emitConnectEvent(session);
+    const delivered = envelopes(writes);
+    const connection = delivered.findIndex(event => event.event === "connected");
+    const warnings = notices(writes);
+    assert.ok(warnings.some(event => String((event.update as Wire).message).includes("Project settings did not load")));
+    assert.ok(warnings.some(event => String((event.update as Wire).message).includes("Startup hook failed")));
+    for (const event of warnings) assert.ok(delivered.findIndex(candidate => JSON.stringify(candidate) === JSON.stringify(event)) > connection);
+    const start = writes.length;
+    emit(hookResponse("SessionStart", { outcome: "error", exit_code: 1, stderr: "Startup hook failed" }, "shared-startup"));
+    assert.deepEqual(notices(writes, start), []);
+
+    const candidate = makeSession();
+    candidate.connected = false;
+    candidate.deferConnect = true;
+    handleSdkMessage(candidate, { ...warning, session_id: candidate.sessionId } as unknown as SDKMessage);
+    assert.ok(candidate.pendingSystemNotices?.length);
+    beginSessionClose(candidate);
+    assert.equal(candidate.pendingSystemNotices, undefined);
+    handleSdkMessage(candidate, { ...warning, content: "Late discarded candidate warning", session_id: candidate.sessionId } as unknown as SDKMessage);
+    assert.equal(candidate.pendingSystemNotices, undefined);
+    assert.deepEqual(notices(writes, start), []);
+  }));
+
+test("startup config details reach one correlated failure with bounded redacted paths and tolerate missing optional data", () =>
+  taskScenario((session, emit, writes) => loggedScenario(records => {
+    session.connected = false;
+    session.connectRequestId = "config-startup";
+    emit({ type: "result", subtype: "error_during_execution", startup_failure_reason: "config_file_invalid", errors: ["Invalid JSON"],
+      invalid_config_file: { path: `${scratch}/settings.json?token=removed-private-value`, is_global: false, backup_searched: false, backup_path: "safe-backup.json" } });
+    const failures = envelopes(writes).filter(event => event.event === "connection_failed");
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].request_id, "config-startup");
+    const failure = failures[0].startup_failure as Wire;
+    const config = failure.invalid_config_file as Wire;
+    assert.ok(String(config.path).includes("settings.json"));
+    assert.equal(config.is_global, false);
+    assert.equal(config.backup_searched, false);
+    assert.equal(config.backup_path, "safe-backup.json");
+    assert.ok(!JSON.stringify({ failures, records }).includes("removed-private-value"));
+    emit({ type: "result", subtype: "error_during_execution", errors: ["Secondary failure"] });
+    assert.equal(envelopes(writes).filter(event => event.event === "connection_failed").length, 1);
+  })));
 
 
 

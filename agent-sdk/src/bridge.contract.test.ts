@@ -1588,7 +1588,7 @@ function ultracodeFixtureBridge(env: NodeJS.ProcessEnv = {}): {
         },
         async supportedCommands() { return bootstrapCommands; },
         async setModel(value) { model = process.env.MODEL_STEP_DOWN_FIXTURE === "1" && value === "opus" ? "sonnet" : value;record({ type: "model", sessionId: options.sessionId ?? options.resume, requested: value, observed: model }); },
-        async setPermissionMode(value) { record({ type: "mode", sessionId: options.sessionId ?? options.resume, value });if (sessionFixture && value === "auto") throw new Error("Cannot set permission mode to auto: account restriction"); },
+        async setPermissionMode(value) { record({ type: "mode", sessionId: options.sessionId ?? options.resume, value });if (sessionFixture && value === "auto") throw new Error("Cannot set permission mode to auto: account restriction"); return { mode: value }; },
         async reinitialize() { record({ type: "fast-read", sessionId: options.sessionId ?? options.resume, fastMode, failed: fastMode && fastReadFails });if (fastMode && fastReadFails) { fastReadFails = false; throw new Error("fixture state read failed"); } return { fast_mode_state: fastMode ? "on" : "off" }; },
         async getSettings() {
           record({ type: "applied-read", sessionId: options.sessionId ?? options.resume, model, requested: state.requested, effort: state.effort });

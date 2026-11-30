@@ -120,7 +120,7 @@ test("independently named hook forms expose optional failure policy only where s
   for (const type of ["command", "http", "prompt", "agent", "mcp_tool"]) {
     const schema: SettingsEditorSchema | undefined = variants[type];
     assert.ok(schema, `missing ${type} hook form`);
-    if (type !== "command" && type !== "http") {
+    if (type !== "command" && type !== "http" && type !== "mcp_tool") {
       assert.equal(
         schema.fields?.find((field) => field.key === "onFailure"),
         undefined,
@@ -132,7 +132,8 @@ test("independently named hook forms expose optional failure policy only where s
     const action: Record<string, Json> =
       type === "command"
         ? { type, command: "unused-command" }
-        : { type, url: "https://example.com/hook" };
+        : type === "http" ? { type, url: "https://example.com/hook" }
+        : { type, server: "configured-server", tool: "inspect" };
     for (const onFailure of [undefined, "continue", "block"])
       await validateSettingValue(setting, {
         PreToolUse: [{ hooks: [{ ...action, ...(onFailure === undefined ? {} : { onFailure }) }] }],
@@ -229,7 +230,7 @@ test("guided hook and sandbox forms expose independently required and optional S
         input: { file: `\${tool_input.file_path}`, count: 2 },
         timeout: 10,
       },
-      optional: { input: "map", timeout: "number" },
+      optional: { input: "map", timeout: "number", onFailure: "string" },
     },
   ];
   for (const { type, required, value, optional } of forms) {

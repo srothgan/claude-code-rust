@@ -60,6 +60,8 @@ bridgeSdkLoader.deregister();
 const bridgeFixtureTimers = { setTimeout, clearTimeout };
 
 const STARTUP_REASONS = {
+  initialize_fields_not_delivered: true,
+  sideload_flags_disabled: true,
   managed_settings_not_delivered: true,
   config_file_invalid: true,
   initialize_not_first: true,
@@ -1503,6 +1505,7 @@ test("published permission choices and actual command admission follow independe
     session.query = {
       setPermissionMode: async (mode: string) => {
         calls.push(mode);
+        return { mode };
       },
     } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
     try {
@@ -1613,6 +1616,7 @@ test("permission-mode capability refusals remove only their own choice while tra
           first = false;
           throw new Error(row.error);
         }
+        return { mode };
       },
     } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
     try {
@@ -1676,6 +1680,7 @@ test("pending mode completions acknowledge newer observations and cannot publish
         calls.push(mode);
         entered.resolve();
         await release.promise;
+        return { mode };
       },
     } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
     let pending: Promise<unknown> | undefined;
@@ -1734,6 +1739,7 @@ test("pending mode completions acknowledge newer observations and cannot publish
             entered.resolve();
             await release.promise;
           }
+          return { mode };
         },
       } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
       let pending: Promise<unknown> | undefined,
@@ -1755,6 +1761,7 @@ test("pending mode completions acknowledge newer observations and cannot publish
           positive.query = {
             setPermissionMode: async (mode: string) => {
               calls.push(`replacement-${mode}`);
+              return { mode };
             },
           } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
         } else
@@ -15909,7 +15916,7 @@ test("query options forward explicit checkpoint overrides and saved defaults whi
       assert.equal(options.includeHookEvents, true);
       assert.equal(options.promptSuggestions, true);
       assert.equal(options.agentProgressSummaries, true);
-      for (const tool of ["ProposeSkills", "ProposeGoal"])
+      for (const tool of ["ProposeSkills", "SetGoal"])
         assert.ok(options.disallowedTools?.includes(tool));
       const settings = options.settings as Record<string, unknown>;
       assert.equal(settings.feedbackDrafts, "off");

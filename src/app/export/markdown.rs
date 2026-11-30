@@ -149,6 +149,9 @@ fn apply_fields(call: &mut ToolCall, fields: &ToolCallUpdateFields) {
     if let Some(raw_output) = &fields.raw_output {
         call.raw_output = Some(raw_output.clone());
     }
+    if let Some(metadata) = &fields.output_metadata {
+        call.output_metadata = Some(metadata.clone());
+    }
 }
 
 fn write_header(out: &mut String, header: &Header<'_>) {
@@ -428,7 +431,10 @@ fn write_tool(out: &mut String, call: &ToolCall) {
             wrote_diff = true;
         }
     }
-    if !wrote_diff && let Some((path, old, new)) = edit_from_input(name, call.raw_input.as_ref()) {
+    if !wrote_diff
+        && !call.output_metadata.as_ref().is_some_and(|metadata| metadata.rewritten_by_plugin)
+        && let Some((path, old, new)) = edit_from_input(name, call.raw_input.as_ref())
+    {
         write_diff(out, Path::new(&path), old.as_deref(), &new);
     }
 

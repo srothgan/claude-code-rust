@@ -281,9 +281,15 @@ async function setMode(
     refreshSupportedModesForSession(session);
     if (!availableModesForSession(session).some(entry => entry.id === mode)) throw new Error("Choose an available permission mode.");
     const current = beginSessionModeRead(session);
-    await session.query.setPermissionMode(mode);
+    const applied = await session.query.setPermissionMode(mode);
     if (session.closing || session.sessionId !== command.session_id) return;
-    if (current()) observeSessionMode(session, mode);
+    if (current()) {
+      if (!observeSessionMode(session, applied?.mode)) {
+        throw new Error("The permission-mode change was accepted, but its applied mode could not be verified.");
+      }
+    } else if (!session.mode) {
+      throw new Error("The permission-mode change was accepted, but its applied mode could not be verified.");
+    }
     refreshSupportedModesForSession(session);
     emitSessionUpdate(session.sessionId, {
       type: "mode_state_update",

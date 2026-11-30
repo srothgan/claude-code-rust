@@ -10,6 +10,12 @@ export type Json =
 export interface StartupFailure {
   reason: string;
   errors: string[];
+  invalid_config_file?: {
+    path: string;
+    is_global: boolean;
+    backup_searched: boolean;
+    backup_path?: string;
+  };
 }
 
 export interface PromptChunk {
@@ -250,6 +256,8 @@ export interface ToolResultPresentation {
 }
 
 export interface ToolOutputMetadata {
+  /** Result content replaced by a plugin; do not synthesize a result from input. */
+  rewritten_by_plugin?: boolean;
   presentation?: ToolResultPresentation;
   timing?: { duration_ms: number; source: "progress" | "task" };
   staged?: boolean;

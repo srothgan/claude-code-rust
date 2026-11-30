@@ -1,5 +1,6 @@
 import type { Json, ToolCall, ToolCallUpdateFields, ToolResultPresentation } from "../types.js";
 import { asRecordOrNull } from "./shared.js";
+import { appendResourceLinks } from "./resource_links.js";
 import {
   isTaskToolName,
   taskCreateResult,
@@ -818,13 +819,16 @@ function extractToolOutputMetadata(
     : undefined;
 }
 
-export function parseToolNonExecutionMetadata(
+/** SDK result provenance is keyed by the result's tool ID, including successful rewrites. */
+export interface ToolResultMetadata {
+  nonExecution?: import("../types.js").ToolNonExecutionMetadata;
+  rewrittenByPlugin?: true;
+}
+
+export function parseToolResultMetadata(
   value: unknown,
-): Map<string, import("../types.js").ToolNonExecutionMetadata> {
-  const byToolUseId = new Map<
-    string,
-    import("../types.js").ToolNonExecutionMetadata
-  >();
+): Map<string, ToolResultMetadata> {
+  const byToolUseId = new Map<string, ToolResultMetadata>();
   if (!Array.isArray(value)) {
     return byToolUseId;
   }
@@ -832,13 +836,14 @@ export function parseToolNonExecutionMetadata(
     const record = asRecordOrNull(entry);
     const id = nonEmptyString(record?.id);
     const kind = nonEmptyString(record?.non_execution_kind);
-    if (!id || !kind || byToolUseId.has(id)) {
+    const rewrittenByPlugin = record?.rewritten_by_plugin === true;
+    if (!id || (!kind && !rewrittenByPlugin) || byToolUseId.has(id)) {
       continue;
     }
     const userFeedback = nonEmptyString(record?.user_feedback);
     byToolUseId.set(id, {
-      kind,
-      ...(userFeedback ? { user_feedback: userFeedback } : {}),
+      ...(kind ? { nonExecution: { kind, ...(userFeedback ? { user_feedback: userFeedback } : {}) } } : {}),
+      ...(rewrittenByPlugin ? { rewrittenByPlugin: true } : {}),
     });
   }
   return byToolUseId;
@@ -3025,8 +3030,23 @@ export function buildToolResultFields(
 	rawContent: unknown,
 	base?: ToolCall,
 	rawResult?: unknown,
-	_context: TaskTitleContext = {},
+	metadata?: ToolResultMetadata,
 ): ToolCallUpdateFields {
+	if (metadata?.rewrittenByPlugin) {
+		// tool_use_result is still the tool's original output. Special renderers,
+		// input-derived diffs and cached output must never reconstruct it here.
+		const text = normalizeToolResultText(rawContent, isError);
+		const content: ToolCall["content"] = text
+			? [{ type: "content", content: { type: "text", text } }]
+			: [];
+		return {
+			status: isError ? "failed" : base?.status === "detached" ? "detached" : "completed",
+			raw_output: text,
+			content: appendResourceLinks(content, Array.isArray(rawContent)
+				? rawContent.filter(block => asRecordOrNull(block)?.type === "resource_link") : []) ?? content,
+			output_metadata: { rewritten_by_plugin: true },
+		};
+	}
 	const toolName = resolveToolName(base);
 	if (
 		!isError &&

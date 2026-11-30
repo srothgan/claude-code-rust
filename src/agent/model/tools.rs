@@ -378,6 +378,9 @@ impl BashOutputMetadata {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ToolOutputMetadata {
+    /// The supplied result replaces any input-derived or cached result presentation.
+    #[serde(default)]
+    pub rewritten_by_plugin: bool,
     pub presentation: Option<Box<ToolResultPresentation>>,
     pub timing: Option<ToolTiming>,
     #[serde(default)]
