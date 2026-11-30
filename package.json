@@ -1,6 +1,6 @@
 {
   "name": "claude-code-rust",
-  "version": "0.16.3",
+  "version": "0.16.4",
   "description": "Claude Code Rust - native Rust terminal interface for Claude Code",
   "keywords": [
     "cli",

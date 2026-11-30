@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "claude-code-rust"
-version = "0.16.3"
+version = "0.16.4"
 dependencies = [
  "anyhow",
  "arboard",
