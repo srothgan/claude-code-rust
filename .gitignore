@@ -42,7 +42,7 @@ node_modules/
 # Local Codex config
 .codex/
 
-# Personal agent instructions imported by AGENTS.md
+# Local personal preferences
 /PERSONAL.md
 
 # Logs for testing

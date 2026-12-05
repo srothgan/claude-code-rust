@@ -22,7 +22,7 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 
 ### Before Starting Work
 
-Read [AGENTS.md](AGENTS.md) and [the architecture documentation](docs/src/architecture.md) before implementing a change.
+Read [the architecture overview](docs/src/architecture.md) before implementing a change.
 
 - **Issue first:** Find or create an issue and discuss the problem and proposed approach there. Opening an issue does not mean the implementation is approved.
 - **Agree on scope:** Wait for explicit maintainer agreement before implementing the change or opening a PR. This applies to draft PRs too.
@@ -82,22 +82,17 @@ Issue templates apply `type:` automatically, Dependabot applies `type: dependenc
 
 ## Coding Standards
 
-- **Formatting**: Use `rustfmt` (configured via `rustfmt.toml`)
-- **Linting**: `cargo clippy` must pass with zero warnings (configured via `clippy.toml` and `Cargo.toml` `[lints.clippy]`)
 - **Naming**: Follow [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/naming.html)
 - **Error handling**: Use `thiserror` for library errors, `anyhow` in main/app
 - **Comments**: Only where the logic isn't self-evident
-- **License headers**: Every new `.rs` file should include `// SPDX-License-Identifier: Apache-2.0`
 
 ## AI Agents
 
-`AGENTS.md` holds the shared instructions for coding agents working in this repository. `CLAUDE.md` only imports it, so Claude Code and other agents follow the same rules.
-
-Keep `AGENTS.md` limited to what applies to every contributor. Put your own tooling and preferences, such as personal MCP servers, skills, or search tools, in a `PERSONAL.md` at the repository root. The file is gitignored and optional. The Personalization section of `AGENTS.md` pulls it in: Claude Code imports it automatically, and other agents are told to read it when it exists.
+Coding agents follow the permissions in [AGENTS.md](AGENTS.md). To check an agent-drafted commit message, run `node .github/scripts/check-agent-message.mjs message.txt`.
 
 ## Architecture
 
-Read the [architecture overview](docs/src/architecture.md) for component boundaries, one prompt's end-to-end flow, and where changes belong. [Subsystem ownership and invariants](docs/src/subsystems.md) records the detailed state, persistence and failure guarantees.
+Read the [architecture overview](docs/src/architecture.md) for component boundaries, one prompt's end-to-end flow, and where changes belong. [Subsystem ownership and invariants](docs/src/subsystems.md) links each concern to its implementation or regression coverage.
 
 ## License
 

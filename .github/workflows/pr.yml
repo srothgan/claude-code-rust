@@ -32,6 +32,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check first-party source and SDK pins
+        run: node .github/scripts/check-source-contracts.mjs
+
+      - name: Test agent draft validation
+        run: node --test .github/scripts/check-agent-message.test.mjs
+
       - name: Detect changed paths
         id: filter
         shell: bash
@@ -57,7 +63,7 @@ jobs:
                 ;;
             esac
             case "$path" in
-              package.json|package-lock.json|agent-sdk/*|tests/fixtures/sdk-*|.github/workflows/_agent-sdk.yml)
+              package.json|package-lock.json|agent-sdk/*|src/agent/*|tests/fixtures/sdk-*|.github/workflows/_agent-sdk.yml)
                 agent_sdk=true
                 ;;
             esac
