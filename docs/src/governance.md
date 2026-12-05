@@ -1,7 +1,6 @@
 # Governance
 
-This page records repository governance rules for maintainers and contributors.
-It describes who stewards the project, how conduct concerns are reported, how the repository is protected, how release authority is gated, how sponsorship is configured, and which GitHub settings are expected to remain in place.
+This page records repository governance rules for maintainers and contributors. It describes who stewards the project, how conduct concerns are reported, how the repository is protected, how release authority is gated, how sponsorship is configured, and which GitHub settings are expected to remain in place.
 
 ## Project Stewardship
 
@@ -62,8 +61,7 @@ Release workflow changes are maintainer-owned because they can affect package co
 
 The `npm-release` environment gates publication jobs. It requires reviewer approval before npm publication or GitHub Release publication can proceed.
 
-npm publication must use Trusted Publishing. The release process must not use a
-checked-in npm token or a long-lived `NPM_TOKEN`.
+npm publication must use Trusted Publishing. The release process must not use a checked-in npm token or a long-lived `NPM_TOKEN`.
 
 ## Funding
 

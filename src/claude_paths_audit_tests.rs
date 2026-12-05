@@ -146,6 +146,14 @@ async fn exact_and_shortened_project_names_select_only_the_requested_session() {
     let long = "A".repeat(201);
     assert!(!paths.session_transcript_saved(&[&long], "chosen").unwrap());
     let projects = profile.join("projects");
+    let neighboring_memory = projects.join(format!("{exact}-other-checkout/memory/MEMORY.md"));
+    std::fs::create_dir_all(neighboring_memory.parent().unwrap()).unwrap();
+    std::fs::write(&neighboring_memory, b"another checkout's memory").unwrap();
+    assert_ne!(
+        paths.default_memory_file(&long),
+        neighboring_memory,
+        "a common prefix alone cannot establish ownership of a memory file"
+    );
     for (name, session, bytes) in [
         (format!("{}-unrelated", "B".repeat(200)), "chosen", "wrong prefix"),
         (format!("{exact}-other"), "other", "wrong session"),
@@ -194,7 +202,10 @@ async fn project_override_admission_selects_both_memory_and_transcript_owners() 
         ("a/b", false),
         (r"a\b", false),
         ("a b", false),
+        ("a.b", false),
+        ("é", false),
         ("con", false),
+        ("com0", false),
         ("COM1", false),
         ("lPt9", false),
         ("nul", false),

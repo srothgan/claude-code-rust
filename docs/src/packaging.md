@@ -35,14 +35,7 @@ Source builds are different: `cargo build` or `cargo install --path .` produce o
 
 ## Artifact invariants
 
-Important invariants:
-
-- The root npm package must not use `postinstall` or install-time binary downloads.
-- The root npm package owns the `claude-rs` bin through `bin/claude-rs.js`.
-- Native binaries and private Bun runtimes live in platform-specific optional npm packages.
-- Platform packages must not expose their own npm `claude-rs` bin; otherwise npm can link the payload package over the root resolver.
-- Platform packages must publish before the root package for a given version.
-- Release artifacts should be generated, verified, packed, and smoke-tested before publication.
+The [package verifier](https://github.com/srothgan/claude-code-rust/blob/main/scripts/npm/verify-npm-packages.mjs) checks the generated command package and platform payloads. The [release workflow](https://github.com/srothgan/claude-code-rust/blob/main/.github/workflows/release.yml) publishes platform packages before the root command package.
 
 ## Validate packaging changes
 
