@@ -102,6 +102,46 @@ async fn event_loop_interval_skips_missed_ticks() {
     assert!(interval.tick().now_or_never().is_some());
 }
 
+#[test]
+fn next_tick_deadline_keeps_cadence_and_adopts_shorter_periods() {
+    let now = tokio::time::Instant::now();
+    let pending = now + Duration::from_millis(10);
+
+    // A pending deadline within the period survives repeated event wakeups.
+    assert_eq!(next_tick_deadline(pending, now, EVENT_LOOP_TICK_INTERVAL), pending);
+    // An elapsed deadline restarts one period from now.
+    assert_eq!(
+        next_tick_deadline(now, now, IDLE_EVENT_LOOP_TICK_INTERVAL),
+        now + IDLE_EVENT_LOOP_TICK_INTERVAL
+    );
+    // Leaving idle pulls a distant idle deadline in to frame cadence.
+    let idle_deadline = now + IDLE_EVENT_LOOP_TICK_INTERVAL;
+    assert_eq!(
+        next_tick_deadline(idle_deadline, now, EVENT_LOOP_TICK_INTERVAL),
+        now + EVENT_LOOP_TICK_INTERVAL
+    );
+}
+
+#[test]
+fn spinner_repaints_only_when_its_frame_advances() {
+    let mut app = App::test_default();
+    app.status = AppStatus::Connecting;
+    let base = Instant::now();
+
+    assert!(schedule_animation_frame(&mut app, base));
+    assert!(app.surface_dirty.active_surface_needs_draw(app.terminal_lifecycle));
+    app.surface_dirty.clear_for_child_release();
+
+    let frame = app.spinner_frame;
+    assert!(schedule_animation_frame(&mut app, base + EVENT_LOOP_TICK_INTERVAL));
+    assert_eq!(app.spinner_frame, frame);
+    assert!(!app.surface_dirty.active_surface_needs_draw(app.terminal_lifecycle));
+
+    assert!(schedule_animation_frame(&mut app, base + SPINNER_FRAME_INTERVAL_NORMAL));
+    assert_ne!(app.spinner_frame, frame);
+    assert!(app.surface_dirty.active_surface_needs_draw(app.terminal_lifecycle));
+}
+
 fn app_with_connection() -> (App, crate::agent::client::CommandReceiver) {
     let mut app = App::test_default();
     let (connection, rx) = crate::agent::client::AgentConnection::test_channel();

@@ -39,7 +39,7 @@ impl TerminalInput {
                 let timeout = if batch_received_at.is_some() {
                     Duration::ZERO
                 } else {
-                    Duration::from_millis(25)
+                    Duration::from_millis(100)
                 };
                 let ready = crossterm::event::poll(timeout);
                 if worker_stop.load(Ordering::Acquire) {

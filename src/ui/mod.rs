@@ -39,6 +39,11 @@ use crate::app::App;
 use crate::app::{FullscreenView, SurfaceMode};
 use ratatui::Frame;
 
+/// Starts loading syntax highlighting off the UI thread; see `highlight::warm_in_background`.
+pub fn warm_highlighting() {
+    highlight::warm_in_background();
+}
+
 pub fn render_fullscreen_surface(frame: &mut Frame, app: &mut App) {
     match app.surface_mode {
         SurfaceMode::Fullscreen(FullscreenView::Config) => config::render(frame, app),

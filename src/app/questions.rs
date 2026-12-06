@@ -13,6 +13,9 @@ use std::time::Instant;
 
 /// Question activity and expiry belong to the rendered interaction, not app settings.
 pub(super) fn record_activity(app: &mut App, now: Instant) {
+    if app.pending_interaction_ids.is_empty() {
+        return;
+    }
     let ids = app.pending_interaction_ids.clone();
     for id in ids {
         let Some((mi, bi)) = app.lookup_tool_call(&id) else {

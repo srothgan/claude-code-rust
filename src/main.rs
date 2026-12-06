@@ -81,13 +81,17 @@ fn run() -> anyhow::Result<i32> {
         bridge_launcher
     };
 
-    let rt = tokio::runtime::Runtime::new()?;
+    // Everything runs on the `LocalSet` below. A multi-thread runtime would start one idle
+    // worker per core for the bridge's stdin writer and stderr logger alone; blocking work
+    // still gets its own pool through `spawn_blocking`.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let local_set = tokio::task::LocalSet::new();
 
     let exit_code = rt.block_on(local_set.run_until(async move {
         // Phase 1: boot the bridge first, so its startup overlaps app setup and the trust prompt.
         // It receives no command until the TUI loop connects, which still waits for trust.
         let bridge = claude_code_rust::app::PrestartedBridge::start(bridge_launcher);
+        claude_code_rust::ui::warm_highlighting();
 
         // Phase 2: create app in Connecting state (instant, no I/O)
         let mut app = claude_code_rust::app::create_app(&cli, session_config);
