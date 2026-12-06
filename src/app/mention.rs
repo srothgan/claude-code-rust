@@ -1442,6 +1442,8 @@ mod tests {
         let stale = held.request();
         std::fs::remove_file(tmp.path().join("old.rs")).unwrap();
         std::fs::write(tmp.path().join("new.rs"), "").unwrap();
+        // Rescans are throttled after the session scan; this one is due now.
+        app.file_index.last_scan_started_at = None;
         app.file_index_event_tx
             .send(file_index::FileIndexEvent::RebuildRequested { generation: stale.generation })
             .unwrap();

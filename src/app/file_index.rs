@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::App;
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config as NucleoConfig, Injector, Nucleo, Utf32String};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::mpsc::{
     self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError,
 };
@@ -23,6 +25,9 @@ pub(crate) const MAX_INDEX_ENTRIES: usize = 100_000;
 /// this only bounds how long a superseded watcher outlives its generation.
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const WATCH_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(50);
+/// Minimum spacing between full rescans requested by the watcher. Bursts of
+/// rebuild requests coalesce into one rescan once this has elapsed.
+const MIN_RESCAN_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_CANDIDATES: usize = 50;
 const MENTION_RANK_WINDOW: usize = 1_000;
 const NUCLEO_COLUMNS: u32 = 1;
@@ -69,6 +74,9 @@ pub struct FileIndexState {
     pub scan: Option<FileIndexScanHandle>,
     pub watch: Option<FileIndexWatchHandle>,
     pub matcher: Option<FileIndexMatcherHandle>,
+    /// The watcher lost events and a rescan is owed once throttling allows it.
+    rebuild_pending: bool,
+    pub(crate) last_scan_started_at: Option<Instant>,
 }
 
 pub struct FileIndexScanHandle {
@@ -77,6 +85,9 @@ pub struct FileIndexScanHandle {
 
 pub struct FileIndexWatchHandle {
     cancel: Arc<AtomicBool>,
+    /// Generation stamped on watcher events, advanced by rescans that keep the
+    /// watcher running.
+    generation: Arc<AtomicU64>,
 }
 
 pub struct FileIndexMatcherHandle {
@@ -218,6 +229,7 @@ pub fn reset(app: &mut App) {
     app.file_index.scan = None;
     app.file_index.watch = None;
     app.file_index.matcher = None;
+    app.file_index.rebuild_pending = false;
 }
 
 #[must_use]
@@ -250,6 +262,7 @@ pub fn restart(app: &mut App) {
     app.file_index.respect_gitignore = respect_gitignore;
     app.file_index.status = FileIndexStatus::Scanning;
     app.file_index.scan_overrides = ScanOverrides::default();
+    app.file_index.last_scan_started_at = Some(Instant::now());
     app.file_index.matcher = Some(spawn_matcher(generation, app.file_index_event_tx.clone()));
     send_matcher_command(
         app,
@@ -270,6 +283,66 @@ pub fn restart(app: &mut App) {
         Some(spawn_watch(&root, generation, respect_gitignore, app.file_index_event_tx.clone()));
 }
 
+/// Rebuilds the index contents after the watcher lost events. The watcher and
+/// matcher keep running; only the scan starts over under a new generation.
+fn rescan(app: &mut App) {
+    let (Some(root), Some(watch)) = (app.file_index.root.clone(), app.file_index.watch.as_ref())
+    else {
+        restart(app);
+        return;
+    };
+    let previous_generation = app.file_index.generation;
+    let previous_entries = app.file_index.entries.len();
+    let generation = previous_generation.saturating_add(1);
+    watch.generation.store(generation, AtomicOrdering::Relaxed);
+    app.file_index.generation = generation;
+    app.file_index.index_version = 0;
+    app.file_index.entries.clear();
+    app.file_index.status = FileIndexStatus::Scanning;
+    app.file_index.scan_overrides = ScanOverrides::default();
+    app.file_index.rebuild_pending = false;
+    app.file_index.last_scan_started_at = Some(Instant::now());
+    tracing::info!(
+        target: crate::logging::targets::APP_FILE_INDEX,
+        event_name = "file_index_rescan",
+        message = "file index rescan started after lost watcher events",
+        previous_generation,
+        generation,
+        root = %root.display(),
+        previous_entries,
+    );
+    if app.file_index.matcher.is_none() {
+        app.file_index.matcher = Some(spawn_matcher(generation, app.file_index_event_tx.clone()));
+    }
+    send_matcher_command(
+        app,
+        FileIndexMatcherCommand::Reset {
+            generation,
+            index_version: 0,
+            entries: Vec::new(),
+            status: FileIndexStatus::Scanning,
+        },
+    );
+    let respect_gitignore = app.file_index.respect_gitignore;
+    app.file_index.scan =
+        Some(spawn_scan(root, generation, respect_gitignore, app.file_index_event_tx.clone()));
+}
+
+/// Runs an owed rescan once the previous scan has finished and at least
+/// `MIN_RESCAN_INTERVAL` has passed since it started, so a scan always
+/// completes and a stream of requests costs at most one scan per interval.
+fn run_pending_rescan(app: &mut App) -> EventApplyStats {
+    let due = app
+        .file_index
+        .last_scan_started_at
+        .is_none_or(|started| started.elapsed() >= MIN_RESCAN_INTERVAL);
+    if !app.file_index.rebuild_pending || app.file_index.scan.is_some() || !due {
+        return EventApplyStats::default();
+    }
+    rescan(app);
+    EventApplyStats { index_changed: true, rebuilds: 1, ..EventApplyStats::default() }
+}
+
 pub fn request_match(app: &mut App, request: MentionMatchRequest) {
     ensure_matcher(app);
     if let Some(matcher) = app.file_index.matcher.as_ref()
@@ -287,7 +360,7 @@ pub fn request_match(app: &mut App, request: MentionMatchRequest) {
 pub fn drain_events(app: &mut App) {
     let started_at = Instant::now();
     let mut handled = 0;
-    let mut stats = EventApplyStats::default();
+    let mut stats = run_pending_rescan(app);
     loop {
         if handled >= EVENT_DRAIN_COUNT_BUDGET
             || (handled > 0 && started_at.elapsed() >= EVENT_DRAIN_TIME_BUDGET)
@@ -622,8 +695,8 @@ fn apply_event(app: &mut App, event: FileIndexEvent) -> EventApplyStats {
             if generation != app.file_index.generation {
                 return EventApplyStats::default();
             }
-            restart(app);
-            EventApplyStats { index_changed: true, rebuilds: 1, ..EventApplyStats::default() }
+            app.file_index.rebuild_pending = true;
+            run_pending_rescan(app)
         }
         FileIndexEvent::MatchResult(result) => {
             let mention_changed = super::mention::apply_match_result(app, result);
@@ -1351,25 +1424,34 @@ fn spawn_watch(
 ) -> FileIndexWatchHandle {
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_clone = Arc::clone(&cancel);
+    let shared_generation = Arc::new(AtomicU64::new(generation));
+    let generation_for_thread = Arc::clone(&shared_generation);
     let root_for_thread = root.to_path_buf();
     std::thread::spawn(move || {
-        run_watch(&root_for_thread, generation, respect_gitignore, &cancel_clone, &event_tx);
+        run_watch(
+            &root_for_thread,
+            &generation_for_thread,
+            respect_gitignore,
+            &cancel_clone,
+            &event_tx,
+        );
     });
-    FileIndexWatchHandle { cancel }
+    FileIndexWatchHandle { cancel, generation: shared_generation }
 }
 
 fn run_watch(
     root: &Path,
-    generation: u64,
+    generation: &AtomicU64,
     respect_gitignore: bool,
     cancel: &AtomicBool,
     event_tx: &SyncSender<FileIndexEvent>,
 ) {
+    let generation_value = generation.load(AtomicOrdering::Relaxed);
     tracing::info!(
         target: crate::logging::targets::APP_FILE_INDEX,
         event_name = "file_index_watch_started",
         message = "file index watcher thread started",
-        generation,
+        generation = generation_value,
         root = %root.display(),
         respect_gitignore,
         debounce_ms = WATCH_DEBOUNCE_INTERVAL.as_millis(),
@@ -1377,30 +1459,39 @@ fn run_watch(
     let watch_overflowed = Arc::new(AtomicBool::new(false));
     let watch_overflowed_for_callback = Arc::clone(&watch_overflowed);
     let (watch_tx, watch_rx) = mpsc::sync_channel(WATCH_EVENT_QUEUE_CAPACITY);
-    let mut watcher = match notify::recommended_watcher(move |result| {
-        if matches!(watch_tx.try_send(result), Err(TrySendError::Full(_))) {
-            watch_overflowed_for_callback.store(true, AtomicOrdering::Relaxed);
-        }
-    }) {
-        Ok(watcher) => watcher,
-        Err(err) => {
-            tracing::warn!(
-                target: crate::logging::targets::APP_FILE_INDEX,
-                event_name = "file_index_watch_setup_failed",
-                message = "file index watcher setup failed",
-                generation,
-                root = %root.display(),
-                error_message = %err,
-            );
-            return;
-        }
-    };
+    let mut filter = WatchPathFilter::new(root, respect_gitignore);
+    let mut watcher =
+        match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+            let result = match result {
+                Ok(event) => match filter.admit(event) {
+                    Some(event) => Ok(event),
+                    None => return,
+                },
+                Err(err) => Err(err),
+            };
+            if matches!(watch_tx.try_send(result), Err(TrySendError::Full(_))) {
+                watch_overflowed_for_callback.store(true, AtomicOrdering::Relaxed);
+            }
+        }) {
+            Ok(watcher) => watcher,
+            Err(err) => {
+                tracing::warn!(
+                    target: crate::logging::targets::APP_FILE_INDEX,
+                    event_name = "file_index_watch_setup_failed",
+                    message = "file index watcher setup failed",
+                    generation = generation_value,
+                    root = %root.display(),
+                    error_message = %err,
+                );
+                return;
+            }
+        };
     if let Err(err) = notify::Watcher::watch(&mut watcher, root, notify::RecursiveMode::Recursive) {
         tracing::warn!(
             target: crate::logging::targets::APP_FILE_INDEX,
             event_name = "file_index_watch_start_failed",
             message = "file index watcher start failed",
-            generation,
+            generation = generation_value,
             root = %root.display(),
             error_message = %err,
         );
@@ -1419,7 +1510,7 @@ fn run_watch(
 
 fn run_watch_loop(
     root: &Path,
-    generation: u64,
+    generation: &AtomicU64,
     respect_gitignore: bool,
     cancel: &AtomicBool,
     watch_overflowed: &AtomicBool,
@@ -1432,13 +1523,18 @@ fn run_watch_loop(
             tracing::warn!(
                 target: crate::logging::targets::APP_FILE_INDEX,
                 event_name = "file_index_watch_overflowed",
-                message = "file index watcher exceeded its event buffer; requesting a bounded rebuild",
-                generation,
+                message = "file index watcher exceeded its event buffer; requesting a rescan",
+                generation = generation.load(AtomicOrdering::Relaxed),
                 root = %root.display(),
                 queue_capacity = WATCH_EVENT_QUEUE_CAPACITY,
             );
-            let _ = event_tx.send(FileIndexEvent::RebuildRequested { generation });
-            return;
+            // The rescan reads the filesystem after this point, so queued
+            // notifications are superseded by it.
+            pending.clear();
+            if !request_rebuild(generation, event_tx) {
+                return;
+            }
+            continue;
         }
         let timeout =
             if pending.is_empty() { WATCH_POLL_INTERVAL } else { WATCH_DEBOUNCE_INTERVAL };
@@ -1449,20 +1545,22 @@ fn run_watch_loop(
                     tracing::warn!(
                         target: crate::logging::targets::APP_FILE_INDEX,
                         event_name = "file_index_watch_batch_limit_reached",
-                        message = "file index watcher exceeded its debounce batch; requesting a bounded rebuild",
-                        generation,
+                        message = "file index watcher exceeded its debounce batch; requesting a rescan",
+                        generation = generation.load(AtomicOrdering::Relaxed),
                         root = %root.display(),
                         batch_limit = WATCH_EVENT_QUEUE_CAPACITY,
                     );
-                    let _ = event_tx.send(FileIndexEvent::RebuildRequested { generation });
-                    return;
+                    pending.clear();
+                    if !request_rebuild(generation, event_tx) {
+                        return;
+                    }
                 }
             }
             Err(RecvTimeoutError::Timeout) if pending.is_empty() => {}
             Err(RecvTimeoutError::Timeout) => {
                 if !send_watch_events(
                     root,
-                    generation,
+                    generation.load(AtomicOrdering::Relaxed),
                     respect_gitignore,
                     pending.drain(..),
                     event_tx,
@@ -1473,7 +1571,18 @@ fn run_watch_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    let _ = send_watch_events(root, generation, respect_gitignore, pending, event_tx);
+    let _ = send_watch_events(
+        root,
+        generation.load(AtomicOrdering::Relaxed),
+        respect_gitignore,
+        pending,
+        event_tx,
+    );
+}
+
+fn request_rebuild(generation: &AtomicU64, event_tx: &SyncSender<FileIndexEvent>) -> bool {
+    let generation = generation.load(AtomicOrdering::Relaxed);
+    event_tx.send(FileIndexEvent::RebuildRequested { generation }).is_ok()
 }
 
 fn send_watch_events(
@@ -1498,6 +1607,9 @@ fn normalize_watch_events(
 
     let mut rebuild = false;
     let mut changed_paths = Vec::new();
+    // Paths whose existence or identity changed. A directory reported only as
+    // modified keeps its contents, and its children report their own changes.
+    let mut structural_paths = Vec::new();
     let mut raw_events = 0usize;
 
     for event in events {
@@ -1520,6 +1632,13 @@ fn normalize_watch_events(
         if matches_ignore_semantics_change(root, &event.paths) {
             rebuild = true;
             continue;
+        }
+
+        if matches!(
+            event.kind,
+            EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+        ) {
+            extend_unique_paths(&mut structural_paths, event.paths.iter().cloned());
         }
 
         match event.kind {
@@ -1556,9 +1675,7 @@ fn normalize_watch_events(
 
     // Notifications may be coalesced or reordered. Reconcile each affected path
     // with the filesystem after the debounce batch instead of replaying kinds.
-    let Some(changes) = collect_path_changes(root, respect_gitignore, &changed_paths) else {
-        return vec![FileIndexEvent::RebuildRequested { generation }];
-    };
+    let changes = collect_path_changes(root, respect_gitignore, &changed_paths, &structural_paths);
     let events = chunk_fs_changes(generation, changes);
     if raw_events > 0 {
         tracing::debug!(
@@ -1619,15 +1736,29 @@ fn collect_path_changes(
     root: &Path,
     respect_gitignore: bool,
     paths: &[PathBuf],
-) -> Option<Vec<FileIndexChange>> {
+    structural_paths: &[PathBuf],
+) -> Vec<FileIndexChange> {
     let mut changes = Vec::new();
     for path in paths {
-        if path.is_dir() {
-            return None;
-        }
         let Some(rel_path) = normalize_relative_path(root, path) else {
             continue;
         };
+        if path.is_dir() {
+            if structural_paths.contains(path) {
+                // A created or renamed directory brings its whole subtree and
+                // replaces any file that held the same path.
+                changes.push(FileIndexChange::RemoveExact { rel_path: rel_path.clone() });
+                changes.push(FileIndexChange::RemovePrefix {
+                    rel_prefix: ensure_dir_suffix(rel_path),
+                });
+                changes.extend(
+                    scan_subtree(root, path, respect_gitignore)
+                        .into_iter()
+                        .map(FileIndexChange::Upsert),
+                );
+            }
+            continue;
+        }
         // A current file or missing path cannot retain children from a directory
         // that occupied the same path before this notification batch.
         changes.push(FileIndexChange::RemovePrefix {
@@ -1641,7 +1772,150 @@ fn collect_path_changes(
             changes.push(FileIndexChange::RemoveExact { rel_path });
         }
     }
-    Some(changes)
+    changes
+}
+
+/// Drops watcher notifications for paths the scan never indexes, such as build
+/// output and Git internals, so they cannot flood the watcher. It errs toward
+/// keeping a path: a kept ignored path only reconciles to a no-op removal.
+struct WatchPathFilter {
+    root: PathBuf,
+    respect_gitignore: bool,
+    git_rules: bool,
+    repo_root: Option<PathBuf>,
+    exclude: Option<Gitignore>,
+    global: Option<Gitignore>,
+    dirs: HashMap<PathBuf, DirIgnoreRules>,
+}
+
+#[derive(Default)]
+struct DirIgnoreRules {
+    ignore: Option<Gitignore>,
+    gitignore: Option<Gitignore>,
+}
+
+impl WatchPathFilter {
+    fn new(root: &Path, respect_gitignore: bool) -> Self {
+        let mut filter = Self {
+            root: root.to_path_buf(),
+            respect_gitignore,
+            git_rules: false,
+            repo_root: None,
+            exclude: None,
+            global: None,
+            dirs: HashMap::new(),
+        };
+        filter.reload();
+        filter
+    }
+
+    fn reload(&mut self) {
+        self.dirs.clear();
+        self.repo_root =
+            self.root.ancestors().find(|dir| dir.join(".git").exists()).map(Path::to_path_buf);
+        // Matches the walker, which applies Git rules only inside a repository.
+        self.git_rules = self.respect_gitignore && self.repo_root.is_some();
+        self.exclude = None;
+        self.global = None;
+        if self.git_rules {
+            if let Some(repo) = &self.repo_root {
+                self.exclude = load_ignore_file(repo, &repo.join(".git/info/exclude"));
+            }
+            self.global = Some(Gitignore::global().0).filter(|rules| !rules.is_empty());
+        }
+    }
+
+    fn admit(&mut self, mut event: notify::Event) -> Option<notify::Event> {
+        if self.changes_rules(&event.paths) {
+            self.reload();
+            return Some(event);
+        }
+        if event.paths.is_empty() {
+            return Some(event);
+        }
+        let paths = std::mem::take(&mut event.paths);
+        event.paths = paths.into_iter().filter(|path| !self.is_ignored(path)).collect();
+        (!event.paths.is_empty()).then_some(event)
+    }
+
+    fn changes_rules(&mut self, paths: &[PathBuf]) -> bool {
+        let git_dir = self.root.join(".git");
+        paths.iter().any(|path| {
+            matches_ignore_semantics_change(&self.root, std::slice::from_ref(path))
+                && (path.starts_with(&git_dir)
+                    || !path.parent().is_some_and(|dir| self.is_ignored(dir)))
+        })
+    }
+
+    fn is_ignored(&mut self, path: &Path) -> bool {
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return false;
+        };
+        let Some(first) = rel.components().next() else {
+            return false;
+        };
+        if first.as_os_str() == ".git" {
+            return true;
+        }
+        let is_dir = path.is_dir();
+        let dirs: Vec<PathBuf> = path
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| dir.starts_with(&self.root))
+            .map(Path::to_path_buf)
+            .collect();
+        for dir in &dirs {
+            if !self.dirs.contains_key(dir) {
+                let rules = DirIgnoreRules {
+                    ignore: load_ignore_file(dir, &dir.join(".ignore")),
+                    gitignore: if self.git_rules {
+                        load_ignore_file(dir, &dir.join(".gitignore"))
+                    } else {
+                        None
+                    },
+                };
+                self.dirs.insert(dir.clone(), rules);
+            }
+        }
+        // Same precedence as the walker: `.ignore`, then `.gitignore`, deeper
+        // directories first, then the repository exclude file and global rules.
+        for use_gitignore in [false, true] {
+            for dir in &dirs {
+                let rules = self.dirs.get(dir).and_then(|rules| {
+                    if use_gitignore { rules.gitignore.as_ref() } else { rules.ignore.as_ref() }
+                });
+                if let Some(rules) = rules
+                    && let Some(ignored) = ignore_verdict(rules, path, is_dir)
+                {
+                    return ignored;
+                }
+            }
+        }
+        if let (Some(rules), Some(repo)) = (&self.exclude, &self.repo_root)
+            && path.starts_with(repo)
+            && let Some(ignored) = ignore_verdict(rules, path, is_dir)
+        {
+            return ignored;
+        }
+        self.global.as_ref().and_then(|rules| ignore_verdict(rules, rel, is_dir)).unwrap_or(false)
+    }
+}
+
+fn load_ignore_file(dir: &Path, file: &Path) -> Option<Gitignore> {
+    if !file.is_file() {
+        return None;
+    }
+    let mut builder = GitignoreBuilder::new(dir);
+    let _ = builder.add(file);
+    builder.build().ok().filter(|rules| !rules.is_empty())
+}
+
+fn ignore_verdict(rules: &Gitignore, path: &Path, is_dir: bool) -> Option<bool> {
+    match rules.matched_path_or_any_parents(path, is_dir) {
+        Match::None => None,
+        Match::Ignore(_) => Some(true),
+        Match::Whitelist(_) => Some(false),
+    }
 }
 
 fn scan_subtree(root: &Path, path: &Path, respect_gitignore: bool) -> Vec<FileCandidate> {
@@ -1666,7 +1940,10 @@ fn for_each_candidate(
         .git_exclude(respect_gitignore)
         .sort_by_file_path(std::cmp::Ord::cmp)
         .filter_entry(move |entry| {
-            requested.starts_with(entry.path()) || entry.path().starts_with(&requested)
+            // Git internals change on every Git command and are never useful
+            // mention targets; the watcher drops them too.
+            entry.file_name() != ".git"
+                && (requested.starts_with(entry.path()) || entry.path().starts_with(&requested))
         });
 
     for result in builder.build() {
@@ -2579,6 +2856,104 @@ mod tests {
         }
     }
     #[test]
+    fn watch_filter_drops_ignored_and_git_paths_and_follows_rule_changes() {
+        use notify::event::{CreateKind, DataChange, EventKind, ModifyKind};
+        let (app, tmp) = app_with_temp_files(&[".git/index", "target/out.o", "src/keep.rs"]);
+        std::fs::write(
+            tmp.path().join(".gitignore"),
+            "target/
+",
+        )
+        .unwrap();
+        let root = PathBuf::from(&app.cwd_raw);
+        let mut filter = WatchPathFilter::new(&root, true);
+        let modify = |paths: &[PathBuf]| {
+            watch_event(EventKind::Modify(ModifyKind::Data(DataChange::Content)), paths)
+        };
+        assert!(filter.admit(modify(&[root.join("target/out.o")])).is_none());
+        assert!(filter.admit(modify(&[root.join("target")])).is_none());
+        assert!(filter.admit(modify(&[root.join(".git/index")])).is_none());
+        let mixed = filter
+            .admit(modify(&[root.join("target/out.o"), root.join("src/keep.rs")]))
+            .expect("tracked path survives");
+        assert_eq!(mixed.paths, [root.join("src/keep.rs")]);
+        // An ignore file inside an ignored directory changes nothing visible.
+        let nested =
+            watch_event(EventKind::Create(CreateKind::File), &[root.join("target/.gitignore")]);
+        assert!(filter.admit(nested).is_none());
+
+        std::fs::write(tmp.path().join(".gitignore"), "").unwrap();
+        assert!(filter.admit(modify(&[root.join(".gitignore")])).is_some());
+        assert!(filter.admit(modify(&[root.join("target/out.o")])).is_some());
+
+        let mut unfiltered = WatchPathFilter::new(&root, false);
+        std::fs::write(
+            tmp.path().join(".gitignore"),
+            "target/
+",
+        )
+        .unwrap();
+        assert!(unfiltered.admit(modify(&[root.join("target/out.o")])).is_some());
+        assert!(unfiltered.admit(modify(&[root.join(".git/index")])).is_none());
+    }
+    #[test]
+    fn directory_notifications_update_subtrees_without_rebuilding() {
+        use notify::event::{CreateKind, EventKind, ModifyKind};
+        let (mut app, tmp) = app_with_temp_files(&["src/keep.rs", "other.rs"]);
+        load_fixture_index(&mut app, false);
+        let root = PathBuf::from(&app.cwd_raw);
+        let generation = app.file_index.generation;
+        let modified = normalize_watch_events(
+            &root,
+            generation,
+            false,
+            [Ok(watch_event(EventKind::Modify(ModifyKind::Any), &[root.join("src")]))],
+        );
+        assert!(modified.is_empty(), "a modified directory reports nothing on its own");
+
+        std::fs::create_dir_all(tmp.path().join("fresh/deep")).unwrap();
+        std::fs::write(tmp.path().join("fresh/deep/new.rs"), "").unwrap();
+        let created = normalize_watch_events(
+            &root,
+            generation,
+            false,
+            [Ok(watch_event(EventKind::Create(CreateKind::Any), &[root.join("fresh")]))],
+        );
+        assert!(
+            created.iter().all(|event| matches!(event, FileIndexEvent::FsBatch { .. })),
+            "a created directory is indexed incrementally"
+        );
+        send_index_events(&mut app, created);
+        assert_eq!(app.file_index.generation, generation);
+        assert!(app.file_index.entries.contains_key("fresh/deep/"));
+        assert!(app.file_index.entries.contains_key("src/keep.rs"));
+        query_paths(&mut app, "new", &["fresh/deep/new.rs"]);
+    }
+    #[test]
+    fn rebuild_requests_coalesce_into_one_rescan_per_interval() {
+        let (mut app, _tmp) = app_with_temp_files(&["keep.rs"]);
+        load_fixture_index(&mut app, false);
+        let (cancel, generation) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
+        generation.store(app.file_index.generation, AtomicOrdering::Relaxed);
+        app.file_index.watch =
+            Some(FileIndexWatchHandle { cancel, generation: Arc::clone(&generation) });
+        app.file_index.last_scan_started_at = Some(Instant::now());
+        let first = app.file_index.generation;
+        send_index_events(&mut app, [FileIndexEvent::RebuildRequested { generation: first }]);
+        send_index_events(&mut app, [FileIndexEvent::RebuildRequested { generation: first }]);
+        assert_eq!(app.file_index.generation, first, "rescan waits for the interval");
+
+        app.file_index.last_scan_started_at = Instant::now().checked_sub(MIN_RESCAN_INTERVAL);
+        drain_events(&mut app);
+        let second = app.file_index.generation;
+        assert_eq!(second, first + 1, "owed requests run as one rescan");
+        assert_eq!(generation.load(AtomicOrdering::Relaxed), second, "the watcher follows");
+        assert!(app.file_index.watch.is_some(), "the watcher keeps running");
+        drain_events(&mut app);
+        assert_eq!(app.file_index.generation, second);
+        query_paths(&mut app, "rs", &["keep.rs"]);
+    }
+    #[test]
     fn watcher_overload_rebuilds_searchable_contents_and_rejects_old_events() {
         use notify::event::{DataChange, EventKind, ModifyKind};
         for callback_overflow in [false, true] {
@@ -2604,7 +2979,7 @@ mod tests {
             let (tx, rx) = event_channel();
             run_watch_loop(
                 &root,
-                generation,
+                &AtomicU64::new(generation),
                 false,
                 &AtomicBool::new(false),
                 &AtomicBool::new(callback_overflow),
