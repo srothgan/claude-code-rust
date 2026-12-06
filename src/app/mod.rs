@@ -111,11 +111,49 @@ use terminal_runtime::TerminalInput;
 
 const SPINNER_FRAME_INTERVAL_NORMAL: Duration = Duration::from_millis(30);
 const EVENT_LOOP_TICK_INTERVAL: Duration = Duration::from_millis(16);
+/// Tick period while nothing is animating, pending, or timing out soon.
+///
+/// Terminal input and bridge events still wake the loop immediately. The tick
+/// only services sources without a wakeup (git watcher, file index and diff
+/// worker channels, clock-based expiry), none of which need frame cadence.
+const IDLE_EVENT_LOOP_TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// Maximum number of ready-event rounds handled between frames.
 ///
 /// Each round gives both sources one opportunity, so neither terminal input nor
 /// bridge traffic can monopolize the UI loop.
 const READY_EVENT_DRAIN_ROUNDS: usize = 64;
+
+/// Moves the tick deadline to at most `period` from `now`.
+///
+/// A deadline that is still pending and within `period` is kept, so a flood of
+/// events cannot postpone the tick indefinitely.
+fn next_tick_deadline(
+    deadline: tokio::time::Instant,
+    now: tokio::time::Instant,
+    period: Duration,
+) -> tokio::time::Instant {
+    let latest = now + period;
+    if deadline <= now || deadline > latest { latest } else { deadline }
+}
+
+/// Whether the loop can wait for the slow idle tick without delaying visible work.
+fn event_loop_is_idle(
+    app: &App,
+    terminal_runtime: &terminal_runtime::TerminalRuntime,
+    events: Option<&TerminalInput>,
+    is_animating: bool,
+) -> bool {
+    !is_animating
+        && !app.shutdown_requested()
+        && matches!(app.terminal_lifecycle, TerminalLifecycleState::Running(_))
+        && !terminal_runtime.has_pending_surface_work(app)
+        && !app.paste.burst.has_held_input()
+        && !app.paste.has_pending_text()
+        && app.pending_submit.is_none()
+        && app.mention.is_none()
+        && app.diff_view.as_ref().is_none_or(|view| view.loading.is_none())
+        && !events.is_some_and(TerminalInput::has_pending_input)
+}
 
 fn event_loop_interval() -> tokio::time::Interval {
     let first_tick = tokio::time::Instant::now() + EVENT_LOOP_TICK_INTERVAL;
@@ -153,11 +191,19 @@ async fn run_tui_loop(
     let mut os_shutdown = Box::pin(wait_for_shutdown_signal().fuse());
 
     let mut events = Some(TerminalInput::new());
-    let mut event_loop_interval = event_loop_interval();
+    let mut next_tick = tokio::time::Instant::now() + EVENT_LOOP_TICK_INTERVAL;
+    let mut is_animating = false;
     let mut service_status_check_started = false;
 
     loop {
         start_connection(app);
+        let tick_period =
+            if event_loop_is_idle(app, terminal_runtime, events.as_ref(), is_animating) {
+                IDLE_EVENT_LOOP_TICK_INTERVAL
+            } else {
+                EVENT_LOOP_TICK_INTERVAL
+            };
+        next_tick = next_tick_deadline(next_tick, tokio::time::Instant::now(), tick_period);
 
         // Phase 1: wait for at least one event or the next frame tick
         tokio::select! {
@@ -186,7 +232,7 @@ async fn run_tui_loop(
                 }
                 app.request_shutdown();
             }
-            _ = event_loop_interval.tick() => {}
+            () = tokio::time::sleep_until(next_tick) => {}
             // Continue prepared history without adding an idle tick per layout step.
             // The next phase still drains input fairly before the next layout step.
             () = tokio::task::yield_now(), if terminal_runtime.chat_layout_ready(app) => {}
@@ -274,6 +320,7 @@ async fn run_tui_loop(
             // The child owns input and output, including window titles. Size
             // is reconciled after return without polling the child's stdin.
             app.surface_dirty.clear_for_child_release();
+            is_animating = false;
             continue;
         }
 
@@ -284,7 +331,7 @@ async fn run_tui_loop(
         terminal_runtime.sync_surface(app)?;
 
         // Phase 3: advance layout and render only when something visible changed.
-        let is_animating = schedule_animation_frame(app, now);
+        is_animating = schedule_animation_frame(app, now);
         if is_animating {
             tab_title::update_tab_title(app);
         }
@@ -586,7 +633,7 @@ fn frame_is_animating(app: &App, now: Instant) -> bool {
             }))
 }
 
-/// Advances the spinner and requests the next draw while the frame animates.
+/// Advances the spinner and requests a draw whenever it moves to a new frame.
 /// While the welcome is the whole transcript, an animation that stops
 /// requests one more draw even if nothing else changed: the welcome crab's
 /// hello ends on the clock alone, and that draw is the one that commits the
@@ -594,8 +641,9 @@ fn frame_is_animating(app: &App, now: Instant) -> bool {
 fn schedule_animation_frame(app: &mut App, now: Instant) -> bool {
     let is_animating = frame_is_animating(app, now);
     if is_animating {
-        advance_spinner_frame(app, now);
-        app.request_active_surface_repaint();
+        if advance_spinner_frame(app, now) {
+            app.request_active_surface_repaint();
+        }
     } else if app.spinner_last_advance_at.take().is_some()
         && crate::ui::welcome_is_whole_transcript(app)
     {
@@ -604,16 +652,20 @@ fn schedule_animation_frame(app: &mut App, now: Instant) -> bool {
     is_animating
 }
 
-fn advance_spinner_frame(app: &mut App, now: Instant) {
+/// Returns whether the spinner moved to a new frame.
+fn advance_spinner_frame(app: &mut App, now: Instant) -> bool {
     if app.config.prefers_reduced_motion_effective() {
         app.spinner_last_advance_at = None;
-        return;
+        return false;
     }
     match app.spinner_last_advance_at {
-        Some(last_advance) if now.duration_since(last_advance) < SPINNER_FRAME_INTERVAL_NORMAL => {}
+        Some(last_advance) if now.duration_since(last_advance) < SPINNER_FRAME_INTERVAL_NORMAL => {
+            false
+        }
         Some(_) | None => {
             app.spinner_frame = app.spinner_frame.wrapping_add(1);
             app.spinner_last_advance_at = Some(now);
+            true
         }
     }
 }

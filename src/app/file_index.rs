@@ -19,13 +19,14 @@ const WATCH_EVENT_QUEUE_CAPACITY: usize = 256;
 const EVENT_DRAIN_COUNT_BUDGET: usize = 64;
 const EVENT_DRAIN_TIME_BUDGET: Duration = Duration::from_millis(2);
 pub(crate) const MAX_INDEX_ENTRIES: usize = 100_000;
-const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// Idle wait between cancellation checks. Events wake the watcher immediately;
+/// this only bounds how long a superseded watcher outlives its generation.
+const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const WATCH_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_CANDIDATES: usize = 50;
 const MENTION_RANK_WINDOW: usize = 1_000;
 const NUCLEO_COLUMNS: u32 = 1;
 const NUCLEO_QUERY_TICK_MS: u64 = 10;
-const MATCHER_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[derive(Clone, Debug)]
 pub struct FileCandidate {
@@ -81,6 +82,27 @@ pub struct FileIndexWatchHandle {
 pub struct FileIndexMatcherHandle {
     index_tx: SyncSender<FileIndexMatcherCommand>,
     query_tx: Sender<MentionMatchRequest>,
+    // Declared after both senders so it drops last: the final wake lets the
+    // parked matcher observe the disconnect and exit.
+    waker: MatcherWaker,
+}
+
+/// Wakes the parked matcher thread after a send. Park tokens are sticky, so a
+/// wake that arrives before the matcher parks is not lost.
+struct MatcherWaker(Option<std::thread::Thread>);
+
+impl MatcherWaker {
+    fn wake(&self) {
+        if let Some(thread) = &self.0 {
+            thread.unpark();
+        }
+    }
+}
+
+impl Drop for MatcherWaker {
+    fn drop(&mut self) {
+        self.wake();
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -251,7 +273,7 @@ pub fn restart(app: &mut App) {
 pub fn request_match(app: &mut App, request: MentionMatchRequest) {
     ensure_matcher(app);
     if let Some(matcher) = app.file_index.matcher.as_ref()
-        && matcher.query_tx.send(request).is_err()
+        && matcher.query_tx.send(request).inspect(|()| matcher.waker.wake()).is_err()
     {
         tracing::debug!(
             target: crate::logging::targets::APP_FILE_INDEX,
@@ -804,7 +826,10 @@ fn send_matcher_command(app: &mut App, command: FileIndexMatcherCommand) {
         return;
     };
     let error_kind = match matcher.index_tx.try_send(command) {
-        Ok(()) => return,
+        Ok(()) => {
+            matcher.waker.wake();
+            return;
+        }
         Err(TrySendError::Full(_)) => "full",
         Err(TrySendError::Disconnected(_)) => "disconnected",
     };
@@ -822,10 +847,11 @@ fn send_matcher_command(app: &mut App, command: FileIndexMatcherCommand) {
 fn spawn_matcher(generation: u64, event_tx: SyncSender<FileIndexEvent>) -> FileIndexMatcherHandle {
     let (index_tx, index_rx) = mpsc::sync_channel(MATCHER_INDEX_QUEUE_CAPACITY);
     let (query_tx, query_rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         FileIndexMatcherRuntime::new(generation, index_rx, query_rx, event_tx).run();
     });
-    FileIndexMatcherHandle { index_tx, query_tx }
+    let waker = MatcherWaker(Some(thread.thread().clone()));
+    FileIndexMatcherHandle { index_tx, query_tx, waker }
 }
 
 struct FileIndexMatcherRuntime {
@@ -889,13 +915,18 @@ impl FileIndexMatcherRuntime {
             return self.handle_query(request);
         }
 
-        match self.index_rx.recv_timeout(MATCHER_IDLE_POLL_INTERVAL) {
+        match self.index_rx.try_recv() {
             Ok(command) => {
                 self.apply_index_command(command);
                 true
             }
-            Err(RecvTimeoutError::Timeout) => true,
-            Err(RecvTimeoutError::Disconnected) => {
+            // Every send and the handle's drop unpark this thread; a spurious
+            // wake only repeats the checks above.
+            Err(TryRecvError::Empty) => {
+                std::thread::park();
+                true
+            }
+            Err(TryRecvError::Disconnected) => {
                 self.query_rx.try_recv().is_ok_and(|request| self.handle_query(request))
             }
         }
@@ -1744,7 +1775,8 @@ pub(crate) mod test_support {
         pub(crate) fn install(app: &mut App) -> Self {
             let (index_tx, index_rx) = mpsc::sync_channel(MATCHER_INDEX_QUEUE_CAPACITY);
             let (query_tx, query_rx) = mpsc::channel();
-            app.file_index.matcher = Some(FileIndexMatcherHandle { index_tx, query_tx });
+            app.file_index.matcher =
+                Some(FileIndexMatcherHandle { index_tx, query_tx, waker: MatcherWaker(None) });
             Self { _index_rx: index_rx, query_rx }
         }
         pub(crate) fn request(&self) -> MentionMatchRequest {
@@ -2529,7 +2561,8 @@ mod tests {
             } else {
                 Some(index_rx)
             };
-            app.file_index.matcher = Some(FileIndexMatcherHandle { index_tx, query_tx });
+            app.file_index.matcher =
+                Some(FileIndexMatcherHandle { index_tx, query_tx, waker: MatcherWaker(None) });
             send_index_events(
                 &mut app,
                 [FileIndexEvent::FsBatch {
