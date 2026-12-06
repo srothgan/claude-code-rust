@@ -382,7 +382,7 @@ test("startup failure exclusively survives queued initialization rejection follo
 });
 test("late initialization success cannot reconnect or commit after startup failure before or during metadata reads", async () => {
   for (const deferred of [false, true]) {
-    for (const pause of ["before-initialize", "model-read"]) {
+    for (const pause of ["before-initialize", "settings-read"]) {
       const session = makeSessionState();
       session.connected = false;
       session.deferConnect = deferred;
@@ -405,7 +405,7 @@ test("late initialization success cannot reconnect or commit after startup failu
         initializationResult: () => initialized.promise,
         getSettings: async () => {
           reads++;
-          if (pause === "model-read" && reads === 2) {
+          if (pause === "settings-read" && reads === 1) {
             readEntered.resolve();
             await releaseRead.promise;
           }
@@ -424,7 +424,7 @@ test("late initialization success cannot reconnect or commit after startup failu
         async () => {
           try {
             startSessionTasks(session, "late-success-request");
-            if (pause === "model-read") {
+            if (pause === "settings-read") {
               initialized.resolve(result);
               await boundedBridgeTask(readEntered.promise);
             }

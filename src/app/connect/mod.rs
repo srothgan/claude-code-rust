@@ -45,7 +45,7 @@ struct StartConnectionParams {
 
 pub(crate) use session_start::{
     SessionStartReason, begin_resume_session, begin_resume_session_at, begin_rewind,
-    start_new_session,
+    start_new_session, start_session_after_startup_picker,
 };
 
 /// Four full UI drain batches absorb short bridge bursts while keeping retained

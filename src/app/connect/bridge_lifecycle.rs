@@ -141,7 +141,11 @@ async fn drive_bridge_connection(
             return;
         }
     }
-    if !send_session_command(params, bridge).await {
+    // The startup picker starts no session until the user chooses one. Its history arrives with
+    // initialization, so the picker can open without a provisional Claude process.
+    if let Some(command) = build_session_command(params)
+        && !send_session_command(params, bridge, command).await
+    {
         return;
     }
     publish_connection_slot(conn_slot_writer, &connection);
@@ -240,8 +244,11 @@ async fn send_initialize_command(
     true
 }
 
-fn build_session_command(params: &StartConnectionParams) -> CommandEnvelope {
-    if let Some(resume) = params.launch.resume_id() {
+fn build_session_command(params: &StartConnectionParams) -> Option<CommandEnvelope> {
+    if matches!(params.launch, crate::StartupLaunch::SessionPicker) {
+        return None;
+    }
+    Some(if let Some(resume) = params.launch.resume_id() {
         CommandEnvelope {
             request_id: None,
             command: BridgeCommand::ResumeSession {
@@ -261,7 +268,7 @@ fn build_session_command(params: &StartConnectionParams) -> CommandEnvelope {
                 metadata: std::collections::BTreeMap::new(),
             },
         }
-    }
+    })
 }
 
 fn log_session_connect_command_sent(params: &StartConnectionParams, command: &BridgeCommand) {
@@ -291,8 +298,11 @@ fn log_session_connect_command_sent(params: &StartConnectionParams, command: &Br
     }
 }
 
-async fn send_session_command(params: &StartConnectionParams, bridge: &mut BridgeClient) -> bool {
-    let command = build_session_command(params);
+async fn send_session_command(
+    params: &StartConnectionParams,
+    bridge: &mut BridgeClient,
+    command: CommandEnvelope,
+) -> bool {
     if let Err(err) = bridge.send(command.clone()).await {
         emit_connection_failed(
             &params.event_tx,
@@ -691,6 +701,13 @@ mod launch_command_tests {
             ),
         };
         serde_json::to_value(build_session_command(&params)).expect("serialize command")
+    }
+
+    #[test]
+    fn the_startup_picker_starts_no_session_before_its_choice() {
+        for args in [&["claude-rs", "--resume"][..], &["claude-rs", "resume", "-n", "Picked"][..]] {
+            assert_eq!(startup_command(args), serde_json::Value::Null, "{args:?}");
+        }
     }
 
     #[test]

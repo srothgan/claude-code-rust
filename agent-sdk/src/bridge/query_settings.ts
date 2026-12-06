@@ -9,6 +9,16 @@ function hasSettings(query: Query): query is Query & QuerySettingsRuntime {
   return "getSettings" in query && typeof query.getSettings === "function";
 }
 
+/**
+ * One applied-settings read shared by several refreshes, each with its own observation guard begun
+ * when the read was issued, so a runtime observation that arrives while the read is in flight
+ * still wins over the older read.
+ */
+export interface AppliedSettingsRead {
+  applied: Promise<Record<string, unknown>>;
+  current: () => boolean;
+}
+
 /** Adapter for the pinned runtime's get_settings response, absent from Query's declarations. */
 export async function readAppliedSettings(query: Query): Promise<Record<string, unknown>> {
   const settings = await readQuerySettings(query);

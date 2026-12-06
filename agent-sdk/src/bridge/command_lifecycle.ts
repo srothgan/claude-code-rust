@@ -1,6 +1,7 @@
 import {
   getSessionMessages,
   listSessions,
+  type SDKSessionInfo,
   renameSession,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { BridgeCommand } from "../types.js";
@@ -220,7 +221,12 @@ async function initialize(
     },
     requestId,
   );
-  await emitSessionsList(requestId);
+  // The listing answers this request, but session startup must not wait for it: the lifecycle
+  // lane is serial, so awaiting here would hold the following create or resume command until the
+  // history scan finished. The list options are captured before the first await.
+  void emitSessionsList(requestId).catch(() => {
+    // emitSessionsList reports its own failures.
+  });
 }
 
 async function create(
@@ -246,7 +252,13 @@ async function create(
     const recent = (await listSessions(currentSessionListOptions()))
       .sort((a, b) => b.lastModified - a.lastModified)[0];
     if (recent) {
-      await resume({ command: "resume_session", session_id: recent.sessionId, launch_settings: command.launch_settings }, requestId);
+      // The listing that picked the session already carries its record and cwd; resuming from it
+      // directly avoids listing the project a second time.
+      await resumeMatched(
+        { command: "resume_session", session_id: recent.sessionId, launch_settings: command.launch_settings },
+        requestId,
+        recent,
+      );
       return;
     }
   }
@@ -264,6 +276,14 @@ async function resume(
   command: Extract<LifecycleCommand, { command: "resume_session" }>,
   requestId: string | undefined,
 ): Promise<void> {
+  await resumeMatched(command, requestId, undefined);
+}
+
+async function resumeMatched(
+  command: Extract<LifecycleCommand, { command: "resume_session" }>,
+  requestId: string | undefined,
+  known: SDKSessionInfo | undefined,
+): Promise<void> {
   bridgeLogger.info({
     target: LOG_TARGETS.APP_SESSION,
     eventName: "session_resume_requested",
@@ -273,8 +293,7 @@ async function resume(
     sessionId: command.session_id,
   });
   try {
-    const sdkSessions = await listSessions(currentSessionListOptions());
-    const matched = sdkSessions.find(
+    const matched = known ?? (await listSessions(currentSessionListOptions())).find(
       (entry) => entry.sessionId === command.session_id,
     );
     if (!matched) {

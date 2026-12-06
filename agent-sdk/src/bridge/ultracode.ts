@@ -3,7 +3,7 @@ import type { UltracodeSnapshot } from "../types.js";
 import { emitSessionUpdate } from "./events.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 import type { SessionState } from "./session_lifecycle.js";
-import { readAppliedSettings } from "./query_settings.js";
+import { readAppliedSettings, type AppliedSettingsRead } from "./query_settings.js";
 import { SessionObservations } from "./session_observations.js";
 
 const observations = new SessionObservations();
@@ -18,7 +18,10 @@ export class UltracodeVerificationError extends Error {
 }
 
 export async function readUltracodeState(query: Query): Promise<UltracodeSnapshot> {
-  const applied = await readAppliedSettings(query);
+  return parseUltracodeState(await readAppliedSettings(query));
+}
+
+function parseUltracodeState(applied: Record<string, unknown>): UltracodeSnapshot {
   const available = applied?.ultracodeAvailable;
   const requested = applied?.ultracodeRequested;
   const effective = applied?.ultracode;
@@ -83,11 +86,15 @@ export function logUltracodeFailure(session: SessionState, error: unknown): void
   });
 }
 
-export async function refreshUltracode(session: SessionState, emit = true): Promise<boolean> {
-  const current = beginUltracodeRead(session);
+export async function refreshUltracode(
+  session: SessionState,
+  emit = true,
+  read?: AppliedSettingsRead,
+): Promise<boolean> {
+  const current = read?.current ?? beginUltracodeRead(session);
   let state: UltracodeSnapshot | undefined;
   try {
-    state = await readUltracodeState(session.query);
+    state = parseUltracodeState(await (read?.applied ?? readAppliedSettings(session.query)));
   } catch (error) {
     logUltracodeFailure(session, error);
   }

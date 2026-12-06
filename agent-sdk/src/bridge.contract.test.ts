@@ -1421,7 +1421,7 @@ function ultracodeFixtureBridge(env: NodeJS.ProcessEnv = {}): {
     fixturePath,
     `
     export * from ${JSON.stringify(sdkPath)};
-    import { appendFileSync, createReadStream, writeSync } from "node:fs";
+    import { appendFileSync, createReadStream, existsSync, writeSync } from "node:fs";
     import readline from "node:readline";
     import { resolveSettings as sdkResolveSettings } from ${JSON.stringify(sdkPath)};
     import { getSessionMessages as sdkGetSessionMessages, importSessionToStore as sdkImportSessionToStore } from ${JSON.stringify(sdkPath)};
@@ -1440,8 +1440,14 @@ function ultracodeFixtureBridge(env: NodeJS.ProcessEnv = {}): {
       }
       return [...entries.values()];
     }
+    let listCalls = 0;
     export async function listSessions(options) {
       record({ type: "list", options });
+      // LIST_RELEASE_FILE holds the first listing open until the test creates that file.
+      if (++listCalls === 1 && process.env.LIST_RELEASE_FILE) {
+        while (!existsSync(process.env.LIST_RELEASE_FILE)) await new Promise(resolve => setTimeout(resolve, 10));
+        record({ type: "list-released" });
+      }
       return sessionEntries().filter(entry => !options?.dir || entry.cwd === options.dir);
     }
     export async function getSessionInfo(sessionId, options) {
@@ -1495,6 +1501,7 @@ function ultracodeFixtureBridge(env: NodeJS.ProcessEnv = {}): {
       let effective = {};
       let fastMode = false;
       let fastReadFails = process.env.FAST_READ_FAILURE_FIXTURE === "1";
+      let lateInitDone = false;
       const sessionFixture = process.env.SESSION_SETTINGS_FIXTURE === "1";
       let nativeFailure = Boolean(process.env.ULTRACODE_NATIVE_FAILURE);
       let done = false;
@@ -1594,7 +1601,17 @@ function ultracodeFixtureBridge(env: NodeJS.ProcessEnv = {}): {
           record({ type: "applied-read", sessionId: options.sessionId ?? options.resume, model, requested: state.requested, effort: state.effort });
           if (model === "fixture-read-failure") throw new Error("fixture read failed");
           const available = model !== "haiku" && model !== "fixture-unavailable" && process.env.ULTRACODE_FIXTURE_WORKFLOWS !== "off";
-          return { effective, applied: { model: sessionFixture ? model === "opus" ? "claude-opus-5-5" : model === "sonnet" ? "claude-sonnet-5-5" : model : model, ultracodeAvailable: available, ultracodeRequested: state.requested, ultracode: state.requested && available, effort: model === "haiku" ? null : state.effort } };
+          const snapshot = { effective, applied: { model: sessionFixture ? model === "opus" ? "claude-opus-5-5" : model === "sonnet" ? "claude-sonnet-5-5" : model : model, ultracodeAvailable: available, ultracodeRequested: state.requested, ultracode: state.requested && available, effort: model === "haiku" ? null : state.effort } };
+          // LATE_INIT_FIXTURE: the runtime changes effort and streams init while the first read is
+          // in flight, then the read returns its older snapshot.
+          if (process.env.LATE_INIT_FIXTURE === "1" && !lateInitDone) {
+            lateInitDone = true;
+            state.effort = "xhigh";
+            push({ type: "system", subtype: "init", session_id: options.sessionId ?? options.resume, model, effort: "xhigh" });
+            await new Promise(resolve => setTimeout(resolve, 150));
+            record({ type: "late-read-resolved" });
+          }
+          return snapshot;
         },
         async applyFlagSettings(settings) {
           record({ type: "flags", settings });
@@ -2078,6 +2095,12 @@ test("continue selects the newest eligible project session with correlated fork 
       assert.ok(scoped);
       assert.equal(scoped.includeProgrammatic, true);
       assert.equal(scoped.includeWorktrees, true);
+      // The listing that chose the session also supplies its record: no second lookup before launch.
+      const queryIndex = entries.findIndex((entry) => entry.type === "query");
+      assert.equal(
+        entries.slice(0, queryIndex).filter((entry) => entry.type === "list" && (entry.options as BridgeEnvelope).dir === cwd).length,
+        1,
+      );
       if (mode === "resume") assert.equal(connected.session_id, "newest-here");
       else {
         assert.equal(typeof connected.session_id, "string");
@@ -2089,6 +2112,96 @@ test("continue selects the newest eligible project session with correlated fork 
       await cleanup();
       rmSync(directory, { recursive: true, force: true });
     }
+  }
+});
+
+test("a held initialize history listing does not delay the fresh session query or its connect", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "held-listing-"))),
+    journal = join(directory, "calls.jsonl"),
+    release = join(directory, "release");
+  const { bridge, cleanup } = ultracodeFixtureBridge({
+    STARTUP_JOURNAL: journal,
+    LIST_RELEASE_FILE: release,
+  });
+  try {
+    bridge.writeCommand({ command: "initialize", request_id: "held-init", cwd: bridge.cwd });
+    await nextMatching(bridge, (event) => event.event === "initialized" && event.request_id === "held-init");
+    bridge.writeCommand({ command: "create_session", request_id: "held-create", cwd: bridge.cwd, launch_settings: {} });
+    await nextMatching(bridge, (event) => event.event === "connected" && event.request_id === "held-create");
+    const held = launchJournal(journal);
+    assert.ok(held.some((entry) => entry.type === "query"), "the SDK query started while the listing was held");
+    assert.equal(held.some((entry) => entry.type === "list-released"), false, "the initialize listing is still held");
+    // The refresh that follows connect reports the inventory, independently of the held listing.
+    await nextMatching(bridge, (event) => event.event === "sessions_listed" && event.request_id === undefined);
+    writeFileSync(release, "");
+    const deadline = Date.now() + 5_000;
+    while (!launchJournal(journal).some((entry) => entry.type === "list-released") && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(launchJournal(journal).some((entry) => entry.type === "list-released"));
+    // The released listing started before the refresh that was already reported, so it is superseded.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(
+      bridge.events.some((event) => event.event === "sessions_listed" && event.request_id === "held-init"),
+      false,
+    );
+  } finally {
+    writeFileSync(release, "");
+    await cleanup();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the initialize listing still answers its request when nothing newer was reported", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "init-listing-"))),
+    journal = join(directory, "calls.jsonl"),
+    release = join(directory, "release");
+  const { bridge, cleanup } = ultracodeFixtureBridge({ STARTUP_JOURNAL: journal, LIST_RELEASE_FILE: release });
+  try {
+    bridge.writeCommand({ command: "initialize", request_id: "picker-init", cwd: bridge.cwd });
+    await nextMatching(bridge, (event) => event.event === "initialized" && event.request_id === "picker-init");
+    writeFileSync(release, "");
+    const listed = await nextMatching(
+      bridge,
+      (event) => event.event === "sessions_listed" && event.request_id === "picker-init",
+    );
+    assert.deepEqual(listed.sessions, []);
+    assert.equal(launchJournal(journal).some((entry) => entry.type === "query"), false, "listing alone spawns no Claude process");
+  } finally {
+    writeFileSync(release, "");
+    await cleanup();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("initialization shares one applied-settings read and a streamed init during it still wins", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "shared-settings-read-"))),
+    journal = join(directory, "calls.jsonl");
+  const { bridge, cleanup } = ultracodeFixtureBridge({ STARTUP_JOURNAL: journal, LATE_INIT_FIXTURE: "1" });
+  try {
+    bridge.writeCommand({ command: "create_session", request_id: "late-read", cwd: bridge.cwd, launch_settings: {} });
+    const connected = await nextMatching(
+      bridge,
+      (event) => event.event === "connected" && event.request_id === "late-read",
+    );
+    const deadline = Date.now() + 5_000;
+    while (!launchJournal(journal).some((entry) => entry.type === "late-read-resolved") && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // Let the initialization handler finish with the late snapshot.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const reads = launchJournal(journal).filter((entry) => entry.type === "applied-read");
+    assert.equal(reads.length, 1, "Ultracode, model and effort share one getSettings call");
+    const efforts = bridge.events
+      .filter((event) => event.event === "session_update" && event.session_id === connected.session_id)
+      .map((event) => event.update as BridgeEnvelope)
+      .filter((update) => update.type === "config_option_update" && update.option_id === "effortLevel")
+      .map((update) => update.value);
+    assert.equal(efforts.at(-1), "xhigh", `effort updates: ${JSON.stringify(efforts)}`);
+    assert.equal(efforts.includes("high"), false, "the older snapshot never overwrote the streamed effort");
+  } finally {
+    await cleanup();
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

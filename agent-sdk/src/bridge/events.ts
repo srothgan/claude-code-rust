@@ -477,7 +477,30 @@ export function emitSessionReplacedEvent(
   refreshSessionsList();
 }
 
+let sessionsListStarted = 0;
+let sessionsListEmitted = 0;
+
+/**
+ * List sessions and report them. Listings can overlap (the initialize listing no longer blocks
+ * session startup, and each connect refreshes the list), so a listing that finishes after a newer
+ * one was already reported is dropped rather than overwriting the newer inventory.
+ */
 export async function emitSessionsList(requestId?: string): Promise<void> {
+  const sequence = ++sessionsListStarted;
+  const emitIfCurrent = (sessions: ReturnType<typeof mapSdkSessions>): void => {
+    if (sequence < sessionsListEmitted) {
+      bridgeLogger.debug({
+        target: LOG_TARGETS.APP_SESSION,
+        eventName: "sessions_list_superseded",
+        message: "sessions list superseded by a newer listing",
+        outcome: "skipped",
+        ...(requestId ? { requestId } : {}),
+      });
+      return;
+    }
+    sessionsListEmitted = sequence;
+    writeEvent({ event: "sessions_listed", sessions }, requestId);
+  };
   bridgeLogger.debug({
     target: LOG_TARGETS.APP_SESSION,
     eventName: "sessions_list_requested",
@@ -501,7 +524,7 @@ export async function emitSessionsList(requestId?: string): Promise<void> {
       count: sessions.length,
       fields: { session_count: sessions.length },
     });
-    writeEvent({ event: "sessions_listed", sessions }, requestId);
+    emitIfCurrent(sessions);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     bridgeLogger.warn({
@@ -512,7 +535,7 @@ export async function emitSessionsList(requestId?: string): Promise<void> {
       ...(requestId ? { requestId } : {}),
       fields: { error_message: message },
     });
-    writeEvent({ event: "sessions_listed", sessions: [] }, requestId);
+    emitIfCurrent([]);
   }
 }
 

@@ -80,7 +80,8 @@ pub(super) fn handle_connected_client_event(app: &mut App, event: ConnectedEvent
     app.rebuild_chat_focus_from_state();
     crate::app::config::refresh_runtime_tabs_for_session_change(app);
     maybe_open_startup_session_picker(app);
-    if !app.startup.session_picker_requested() {
+    // A picker launch connects only after its choice, so its first connection completes it.
+    if !app.startup.session_picker_requested() || app.startup.session_picker_resolved() {
         app.startup.complete_launch();
     }
     tracing::info!(
@@ -148,7 +149,14 @@ pub(super) fn handle_sessions_listed_event(
         }
     }
     app.startup.mark_recent_sessions_loaded();
-    if app.recent_sessions.is_empty() {
+    // The startup picker's bridge is ready once it reports history, before any session exists.
+    if app.session_runtime.conn.is_none()
+        && app.startup.startup_picker_is_ready()
+        && let Some(slot) = take_connection_slot()
+    {
+        app.session_runtime.conn = Some(slot.conn);
+    }
+    if app.recent_sessions.is_empty() && !app.startup.session_picker_requested() {
         app.startup.complete_launch();
     }
     super::super::session_picker::reconcile_selection(app, selected_session_id.as_deref());
@@ -357,7 +365,24 @@ pub(super) fn handle_slash_command_error_event(app: &mut App, msg: &str) {
     }
     super::notices::emit_system_notice(app, SystemSeverity::Error, msg);
     clear_pending_command(app);
+    let resume_failed = app.pending_session_resume_id().is_some();
     app.clear_pending_session_resume();
+    if resume_failed {
+        recover_failed_startup_pick(app);
+    }
+}
+
+/// A session chosen in the startup picker that fails to resume leaves the launch without a
+/// session. Start a new one, as cancelling the picker would.
+fn recover_failed_startup_pick(app: &mut App) {
+    if app.startup.session_picker_requested()
+        && app.startup.session_picker_resolved()
+        && !app.startup.launch_completed()
+        && app.startup.first_connected_at().is_none()
+        && app.session_runtime.session_id.is_none()
+    {
+        super::super::session_picker::start_first_session(app);
+    }
 }
 
 pub(super) fn handle_session_resume_failed_event(
@@ -383,6 +408,7 @@ pub(super) fn handle_session_resume_failed_event(
     super::notices::emit_system_notice(app, SystemSeverity::Error, message);
     clear_pending_command(app);
     app.clear_pending_session_resume();
+    recover_failed_startup_pick(app);
     tracing::warn!(
         target: crate::logging::targets::APP_SESSION,
         event_name = "session_resume_failed",
@@ -716,7 +742,7 @@ pub(super) fn apply_session_cwd(app: &mut App, cwd_raw: String) {
     app.reconcile_trust_state_from_preferences_and_cwd();
 }
 
-fn maybe_open_startup_session_picker(app: &mut App) {
+pub(crate) fn maybe_open_startup_session_picker(app: &mut App) {
     if app.update_prompt.is_some() {
         return;
     }
@@ -732,6 +758,8 @@ fn maybe_open_startup_session_picker(app: &mut App) {
             Some(SystemSeverity::Info),
             "No recent sessions found for this directory; continuing with a new session.",
         );
+        super::super::session_picker::start_first_session(app);
+        super::super::view::set_chat_surface(app);
         return;
     }
 

@@ -1003,6 +1003,24 @@ impl AgentConnection {
         })
     }
 
+    /// Start the first session of a bridge that has none, such as after the startup picker.
+    pub fn create_session(
+        &self,
+        cwd: String,
+        launch_settings: SessionLaunchSettings,
+    ) -> anyhow::Result<()> {
+        self.send(CommandEnvelope {
+            request_id: None,
+            command: BridgeCommand::CreateSession {
+                cwd,
+                resume: None,
+                continue_session: false,
+                launch_settings,
+                metadata: std::collections::BTreeMap::new(),
+            },
+        })
+    }
+
     pub fn resume_session(
         &self,
         session_id: String,

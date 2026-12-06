@@ -95,6 +95,7 @@ import {
   currentModelsEqual,
 } from "./model_metadata.js";
 import { shouldEmitStartupAuthRequiredForAccount } from "./account_metadata.js";
+import { readAppliedSettings } from "./query_settings.js";
 import type { McpAuthMonitorHandle } from "./mcp_monitor.js";
 import { closeSideQuestions } from "./side_questions.js";
 
@@ -792,14 +793,23 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
         result.fast_mode_state,
         result.fast_mode_disabled_reason,
       );
-      const { refreshUltracode } = await import("./ultracode.js");
-      await refreshUltracode(session, session.connected);
+      const [{ beginUltracodeRead, refreshUltracode }, { beginSessionModelRead, refreshSessionModel }, { beginSessionEffortRead, refreshSessionEffort }] =
+        await Promise.all([import("./ultracode.js"), import("./session_model.js"), import("./effort.js")]);
+      // One applied-settings read serves Ultracode, model and effort. Each guard starts with the
+      // read, so a streamed init that lands while it is in flight still wins.
+      const applied = readAppliedSettings(session.query);
+      applied.catch(() => {
+        // Each consumer reports its own verification failure.
+      });
+      const ultracodeRead = { applied, current: beginUltracodeRead(session) };
+      const modelRead = { applied, current: beginSessionModelRead(session) };
+      const effortRead = { applied, current: beginSessionEffortRead(session) };
+      await refreshUltracode(session, session.connected, ultracodeRead);
       if (session.closing || session.startupFailure) {
         return;
       }
       session.availableModels = mapAvailableModels(result.models);
-      const { refreshSessionModel } = await import("./session_model.js");
-      try { await refreshSessionModel(session, session.connected); }
+      try { await refreshSessionModel(session, session.connected, modelRead); }
       catch (error) {
         bridgeLogger.warn({ target: LOG_TARGETS.APP_SESSION, eventName: "model_verification_failed", message: "Current model could not be verified", outcome: "failure", sessionId: session.sessionId, fields: { error_message: String(error) } });
       }
@@ -830,8 +840,7 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
       }
       // Proactively detect missing auth from account info so the UI can
       // show the login hint immediately, without waiting for the first prompt.
-      const { refreshSessionEffort } = await import("./effort.js");
-      await refreshSessionEffort(session);
+      await refreshSessionEffort(session, effortRead);
       if (shouldEmitStartupAuthRequiredForAccount(result.account)) {
         emitAuthRequired(session);
       }
