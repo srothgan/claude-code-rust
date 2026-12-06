@@ -36,6 +36,7 @@ import {
   detachSessionForClose,
   awaitSessionInitialization,
   commitDeferredSession,
+  warmSettingsResolver,
   type SessionState,
 } from "./bridge/session_lifecycle.js";
 import { mapSessionMessagesToUpdates } from "./bridge/history.js";
@@ -1122,6 +1123,7 @@ function main(): void {
     outcome: "start",
     fields: { pid: process.pid },
   });
+  void warmSettingsResolver();
 
   const commandScheduler = new BridgeCommandScheduler();
 

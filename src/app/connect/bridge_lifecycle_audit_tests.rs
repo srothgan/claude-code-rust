@@ -249,10 +249,12 @@ async fn initialization_reports_the_original_structured_failure_once() {
         rx.try_recv().is_err(),
         "one failure and one fatal outcome, without generic follow-on errors"
     );
-    assert_eq!(
-        fixture.commands(),
-        [json!({"command":"initialize","cwd":params.cwd_raw}), json!({"command":"shutdown"})]
-    );
+    // The session command follows initialize without waiting for the reply; the refusal of
+    // initialize is the only failure reported, and the bridge is shut down.
+    let commands = fixture.commands();
+    let names: Vec<_> = commands.iter().map(|c| c["command"].as_str().unwrap()).collect();
+    assert_eq!(names, ["initialize", "create_session", "shutdown"]);
+    assert_eq!(commands[0], json!({"command":"initialize","cwd":params.cwd_raw}));
 }
 
 #[tokio::test]
@@ -384,7 +386,8 @@ async fn shutdown_cancels_observed_failure_reporting_without_draining_the_full_q
 }
 
 #[tokio::test]
-async fn driver_gates_session_commands_and_publishes_a_usable_connection_only_after_initialized() {
+async fn driver_sends_the_session_command_with_initialize_and_publishes_the_connection_only_after_initialized()
+ {
     for resume in [false, true] {
         let fixture = Fixture::new("handshake");
         let mut bridge = fixture.spawn();
@@ -405,15 +408,22 @@ async fn driver_gates_session_commands_and_publishes_a_usable_connection_only_af
                 value = fixture.mark("initialize") => value,
             };
             assert_eq!(initialize, json!({"command":"initialize","cwd":params.cwd_raw}));
+            // The session command does not wait for the initialized reply, which the fixture
+            // holds back until release.json exists.
+            let session = tokio::select! {
+                () = &mut drive => panic!("driver exited before readiness"),
+                value = fixture.mark("session") => value,
+            };
             connection.cancel("before-ready".into()).unwrap();
             tokio::select! {
                 () = &mut drive => panic!("driver exited before readiness"),
                 _ = fixture.mark("before-ready") => {},
             }
-            assert!(slot.borrow().is_none());
+            assert!(slot.borrow().is_none(), "the connection is published only after initialized");
+            assert!(rx.try_recv().is_err(), "the session answers only after initialized");
             assert_eq!(
                 fixture.commands(),
-                [initialize, json!({"command":"cancel_turn","session_id":"before-ready"})]
+                [initialize, session, json!({"command":"cancel_turn","session_id":"before-ready"})]
             );
             fs::write(fixture.0.path().join("release.json"), b"true").unwrap();
             let event = tokio::select! {
@@ -449,7 +459,7 @@ async fn driver_gates_session_commands_and_publishes_a_usable_connection_only_af
 }
 
 #[tokio::test]
-async fn driver_reports_eof_before_ready_without_publishing_or_requesting_a_session() {
+async fn driver_reports_eof_before_ready_without_publishing_a_connection() {
     let fixture = Fixture::new("eof");
     let mut bridge = fixture.spawn();
     let (tx, mut rx) = mpsc::channel(8);

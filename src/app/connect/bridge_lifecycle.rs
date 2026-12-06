@@ -108,6 +108,15 @@ async fn drive_bridge_connection(
     if !send_initialize_command(params, bridge).await {
         return;
     }
+    // The bridge runs lifecycle commands one at a time in arrival order, so the session command
+    // can follow initialize at once instead of a round trip later. The startup picker starts no
+    // session until the user chooses one: its history arrives with initialization. A bridge that
+    // refuses an unsupported SDK rejects the session command too, after the refusal below.
+    if let Some(command) = build_session_command(params)
+        && !send_session_command(params, bridge, command).await
+    {
+        return;
+    }
     match wait_for_bridge_initialized(
         bridge,
         &params.event_tx,
@@ -140,13 +149,6 @@ async fn drive_bridge_connection(
             .await;
             return;
         }
-    }
-    // The startup picker starts no session until the user chooses one. Its history arrives with
-    // initialization, so the picker can open without a provisional Claude process.
-    if let Some(command) = build_session_command(params)
-        && !send_session_command(params, bridge, command).await
-    {
-        return;
     }
     publish_connection_slot(conn_slot_writer, &connection);
 

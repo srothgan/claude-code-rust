@@ -20,6 +20,10 @@ if (mode === 'blocked-writer') {
   // No further stdin reads: the large command cannot flush. The process stays alive.
 } else {
   let questions = 0;
+  // The real bridge runs lifecycle commands one at a time, so a session command that arrives
+  // right behind initialize is answered only after initialized.
+  let initializedEmitted = mode !== 'handshake';
+  const afterInitialized = [];
   readline.createInterface({input: process.stdin}).on('line', line => {
     const command = JSON.parse(line);
     fs.appendFileSync(path.join(root, 'commands.ndjson'), `${line}\n`);
@@ -41,11 +45,20 @@ if (mode === 'blocked-writer') {
           if (!fs.existsSync(path.join(root, 'release.json'))) return;
           clearInterval(gate);
           emit(initialized);
+          initializedEmitted = true;
+          for (const answer of afterInitialized.splice(0)) answer();
         }, 5);
       }
     } else if (command.command === 'create_session' || command.command === 'resume_session') {
       mark('session', command);
-      emit({event: 'auth_required', method_name: 'session-live', method_description: 'selected session command received'});
+      if (mode === 'failure') {
+        // As the real bridge does after refusing initialize: every later command is refused too.
+        emit({event: 'connection_failed', message: 'Safe SDK startup cause'});
+        return;
+      }
+      const answer = () => emit({event: 'auth_required', method_name: 'session-live', method_description: 'selected session command received'});
+      if (initializedEmitted) answer();
+      else afterInitialized.push(answer);
     } else if (command.command === 'side_question') {
       const event = {session_id: command.session_id, btw_id: command.btw_id, question: command.question};
       emit(questions++ === 0

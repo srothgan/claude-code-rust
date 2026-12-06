@@ -252,6 +252,20 @@ const pendingSessionCloseTasks = new Set<Promise<void>>();
 
 const DEFAULT_SETTING_SOURCES: SettingSource[] = ["user", "project", "local"];
 
+/**
+ * The SDK loads its settings resolver on first use, which takes 120-190 ms, almost all of it
+ * waiting on I/O; later calls take a few milliseconds for any folder. A session needs that
+ * resolver before it can start Claude, so the bridge pays the first-use cost while it waits for
+ * its first commands. The result is discarded: each session still resolves its own folder's
+ * settings when it starts.
+ */
+export function warmSettingsResolver(cwd: string = process.cwd()): Promise<void> {
+  return resolveSettings({ cwd, settingSources: DEFAULT_SETTING_SOURCES }).then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
 const REFUSAL_FALLBACK_DIALOG_KIND = "refusal_fallback_prompt";
 
 function optionalString(value: unknown): string | undefined {
