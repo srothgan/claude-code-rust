@@ -3517,6 +3517,10 @@ impl TerminalTest {
     }
 
     fn deliver_native_event(&mut self, keys: Option<&Path>, report_name: &str) {
+        // Tests run in parallel and share one helper path. Without the lock, every test that finds
+        // the helper stale compiles it at once, and on Windows the later writers fail because the
+        // first one holds the file.
+        static COMPILE: Mutex<()> = Mutex::new(());
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let source = root.join("tests/fixtures/terminal-resize-event.rs");
         let target =
@@ -3526,6 +3530,7 @@ impl TerminalTest {
         } else {
             "terminal-resize-event"
         });
+        let compiling = COMPILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stale = std::fs::metadata(&helper).and_then(|m| m.modified()).ok()
             < std::fs::metadata(&source).and_then(|m| m.modified()).ok();
         if stale {
@@ -3542,6 +3547,7 @@ impl TerminalTest {
                 String::from_utf8_lossy(&compiled.stderr)
             );
         }
+        drop(compiling);
         let report = self.temp.path().join(report_name);
         let mut command = std::process::Command::new(&helper);
         command
