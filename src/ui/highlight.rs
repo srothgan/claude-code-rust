@@ -16,6 +16,27 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_n
 static THEME_SET: LazyLock<two_face::theme::EmbeddedLazyThemeSet> =
     LazyLock::new(two_face::theme::extra);
 
+/// Loads the syntax and theme sets on a background thread.
+///
+/// Both load on first use otherwise, which stalls the first draw that contains
+/// code or a tool result. A draw that arrives mid-load waits for this load
+/// instead of starting a second one.
+pub(super) fn warm_in_background() {
+    let spawned = std::thread::Builder::new().name("highlight-warmup".into()).spawn(|| {
+        LazyLock::force(&SYNTAX_SET);
+        highlight_theme();
+    });
+    if let Err(err) = spawned {
+        tracing::debug!(
+            target: crate::logging::targets::APP_LIFECYCLE,
+            event_name = "highlight_warmup_spawn_failed",
+            message = "syntax highlighting warm-up thread failed to start",
+            outcome = "failure",
+            error_message = %err,
+        );
+    }
+}
+
 pub(crate) fn highlight_code(text: &str, language: Option<&str>) -> Vec<Line<'static>> {
     highlight_code_with_control(
         text,
