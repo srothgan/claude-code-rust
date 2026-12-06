@@ -1159,7 +1159,13 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
       signal: AbortSignal;
     }) => {
       const command = resolveClaudeCodeSpawnCommand(options.command);
-      const env = { ...options.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" };
+      const env = {
+        ...options.env,
+        CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+        // Without this the CLI holds initialize for up to 5s while configured MCP servers
+        // connect; they keep connecting in the background and their tools arrive when ready.
+        MCP_CONNECTION_NONBLOCKING: options.env.MCP_CONNECTION_NONBLOCKING ?? "1",
+      };
       const spawnOptions = { ...options, command, env };
       logSdkProcessSpawnStarted(spawnOptions, params.enableSpawnDebug);
       const child = spawnChild(command, options.args, {

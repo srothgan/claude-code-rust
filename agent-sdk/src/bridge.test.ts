@@ -5613,26 +5613,27 @@ test("the real spawn hook remaps bare bun and drains the child executable identi
   }
 });
 
-test("spawned children observe frozen SDK environment authority including absent, disabled and enabled Todo values", async () => {
+test("spawned children observe frozen SDK environment authority including Todo values and a nonblocking MCP default", async () => {
   const keys = ["AUDIT_PARENT_ONLY", "CLAUDE_CODE_ENABLE_TODO_TOOLS"] as const;
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   try {
     process.env.AUDIT_PARENT_ONLY = "MUST-NOT-LEAK";
     for (const row of [
-      { todo: undefined, parent: "1", expected: null },
-      { todo: "0", parent: "1", expected: "0" },
-      { todo: "1", parent: "0", expected: "1" },
+      { todo: undefined, parent: "1", expected: null, mcp: undefined, mcpExpected: "1" },
+      { todo: "0", parent: "1", expected: "0", mcp: "0", mcpExpected: "0" },
+      { todo: "1", parent: "0", expected: "1", mcp: undefined, mcpExpected: "1" },
     ]) {
       process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS = row.parent;
       const env = Object.freeze({
         AUDIT_SDK_SENTINEL: "independent-sdk-value",
         CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "0",
         ...(row.todo === undefined ? {} : { CLAUDE_CODE_ENABLE_TODO_TOOLS: row.todo }),
+        ...(row.mcp === undefined ? {} : { MCP_CONNECTION_NONBLOCKING: row.mcp }),
       });
       const owned = spawnOwnedBridgeChild(
         [
           "-e",
-          "process.stdout.write(JSON.stringify({sentinel:process.env.AUDIT_SDK_SENTINEL,parentOnly:process.env.AUDIT_PARENT_ONLY??null,startup:process.env.CLAUDE_CODE_STARTUP_FAILURE_RESULTS,todo:process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS??null}))",
+          "process.stdout.write(JSON.stringify({sentinel:process.env.AUDIT_SDK_SENTINEL,parentOnly:process.env.AUDIT_PARENT_ONLY??null,startup:process.env.CLAUDE_CODE_STARTUP_FAILURE_RESULTS,todo:process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS??null,mcp:process.env.MCP_CONNECTION_NONBLOCKING??null}))",
         ],
         { env },
       );
@@ -5646,11 +5647,13 @@ test("spawned children observe frozen SDK environment authority including absent
           parentOnly: null,
           startup: "1",
           todo: row.expected,
+          mcp: row.mcpExpected,
         });
         assert.deepEqual(env, {
           AUDIT_SDK_SENTINEL: "independent-sdk-value",
           CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "0",
           ...(row.todo === undefined ? {} : { CLAUDE_CODE_ENABLE_TODO_TOOLS: row.todo }),
+          ...(row.mcp === undefined ? {} : { MCP_CONNECTION_NONBLOCKING: row.mcp }),
         });
       } finally {
         await owned.dispose();
