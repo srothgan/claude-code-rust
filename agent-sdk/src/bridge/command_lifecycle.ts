@@ -11,6 +11,7 @@ import {
   emitSessionResumeFailed,
   emitSessionsList,
   failConnection,
+  listSessionsJoiningInFlight,
   setSessionListingDir,
   slashError,
   writeEvent,
@@ -270,7 +271,7 @@ async function create(
     if (command.resume) {
       throw new Error("continue_session cannot be combined with resume");
     }
-    const recent = (await listSessions(currentSessionListOptions()))
+    const recent = [...(await listSessionsJoiningInFlight())]
       .sort((a, b) => b.lastModified - a.lastModified)[0];
     if (recent) {
       // The listing that picked the session already carries its record and cwd; resuming from it

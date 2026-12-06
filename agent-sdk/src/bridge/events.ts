@@ -3,6 +3,7 @@ import { emitSessionPluginInventory } from "./plugin_inventory.js";
 import {
   listSessions,
   type ListSessionsOptions,
+  type SDKSessionInfo,
 } from "@anthropic-ai/claude-agent-sdk";
 import { writeSync } from "node:fs";
 import type {
@@ -479,6 +480,30 @@ export function emitSessionReplacedEvent(
 
 let sessionsListStarted = 0;
 let sessionsListEmitted = 0;
+let inFlightListing: { key: string; listing: Promise<SDKSessionInfo[]> } | undefined;
+
+function startSessionListing(options: ListSessionsOptions): Promise<SDKSessionInfo[]> {
+  const entry = { key: JSON.stringify(options), listing: listSessions(options) };
+  inFlightListing = entry;
+  const settle = (): void => {
+    if (inFlightListing === entry) inFlightListing = undefined;
+  };
+  entry.listing.then(settle, settle);
+  return entry.listing;
+}
+
+/**
+ * List sessions, joining a listing with the same options that is still running instead of scanning
+ * the project again. On a `--continue` launch the initialize listing is in flight when the continue
+ * lookup starts, so both read one scan. Callers must not mutate the shared result.
+ */
+export function listSessionsJoiningInFlight(
+  options: ListSessionsOptions = currentSessionListOptions(),
+): Promise<SDKSessionInfo[]> {
+  return inFlightListing?.key === JSON.stringify(options)
+    ? inFlightListing.listing
+    : startSessionListing(options);
+}
 
 /**
  * List sessions and report them. Listings can overlap (the initialize listing no longer blocks
@@ -513,7 +538,7 @@ export async function emitSessionsList(requestId?: string): Promise<void> {
     },
   });
   try {
-    const sdkSessions = await listSessions(currentSessionListOptions());
+    const sdkSessions = await startSessionListing(currentSessionListOptions());
     const sessions = mapSdkSessions(sdkSessions, SESSION_LIST_LIMIT);
     bridgeLogger.info({
       target: LOG_TARGETS.APP_SESSION,

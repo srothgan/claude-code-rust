@@ -2152,6 +2152,58 @@ test("a held initialize history listing does not delay the fresh session query o
   }
 });
 
+test("a continue launch reads the running initialize listing instead of scanning the project again", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "joined-listing-"))),
+    journal = join(directory, "calls.jsonl"),
+    release = join(directory, "release"),
+    cwd = join(directory, "project");
+  mkdirSync(cwd);
+  const { bridge, cleanup } = ultracodeFixtureBridge({
+    STARTUP_JOURNAL: journal,
+    LIST_RELEASE_FILE: release,
+    STARTUP_SESSIONS_FIXTURE: JSON.stringify([
+      { sessionId: "older", cwd, lastModified: 1 },
+      { sessionId: "newest-here", cwd, lastModified: 10 },
+    ]),
+  });
+  try {
+    bridge.writeCommand({ command: "initialize", request_id: "joined-init", cwd });
+    bridge.writeCommand({
+      command: "create_session",
+      request_id: "joined-continue",
+      cwd,
+      continue_session: true,
+      launch_settings: {},
+    });
+    await nextMatching(bridge, (event) => event.event === "initialized" && event.request_id === "joined-init");
+    // Both the initialize listing and the continue lookup are waiting on the one held scan.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(launchJournal(journal).filter((entry) => entry.type === "list").length, 1);
+    writeFileSync(release, "");
+    const connected = await nextMatching(
+      bridge,
+      (event) => event.event === "connected" && event.request_id === "joined-continue",
+    );
+    assert.equal(connected.session_id, "newest-here");
+    // The shared scan answered initialize before the session connected.
+    const listed = bridge.events.find(
+      (event) => event.event === "sessions_listed" && event.request_id === "joined-init",
+    );
+    assert.ok(listed);
+    assert.deepEqual(
+      (listed.sessions as BridgeEnvelope[]).map((entry) => entry.session_id),
+      ["newest-here", "older"],
+    );
+    const entries = launchJournal(journal),
+      queryIndex = entries.findIndex((entry) => entry.type === "query");
+    assert.equal(entries.slice(0, queryIndex).filter((entry) => entry.type === "list").length, 1);
+  } finally {
+    writeFileSync(release, "");
+    await cleanup();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("the initialize listing still answers its request when nothing newer was reported", async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "init-listing-"))),
     journal = join(directory, "calls.jsonl"),
