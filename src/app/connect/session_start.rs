@@ -106,6 +106,19 @@ pub(crate) fn start_new_session(
     conn.new_session(app.cwd_raw.clone(), launch_settings)
 }
 
+/// Start the first session after the startup picker closed without resuming one: it was
+/// cancelled, it had no history, or the chosen session failed to resume before any connected.
+/// Launch overrides still apply, because the launch has not completed.
+pub(crate) fn start_session_after_startup_picker(
+    app: &mut App,
+    conn: &AgentConnection,
+) -> anyhow::Result<()> {
+    app.show_session_overview = true;
+    let launch_settings = session_launch_settings_for_reason(app, SessionStartReason::Startup);
+    log_session_request(app, SessionStartReason::Startup, &launch_settings, None);
+    conn.create_session(app.cwd_raw.clone(), launch_settings)
+}
+
 pub(crate) fn resume_session(
     app: &App,
     conn: &AgentConnection,

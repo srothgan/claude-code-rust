@@ -1,10 +1,4 @@
-export type Json =
-  | null
-  | boolean
-  | number
-  | string
-  | Json[]
-  | { [key: string]: Json };
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 /** Open SDK startup vocabulary, including reasons introduced by future runtimes. */
 export interface StartupFailure {
@@ -155,10 +149,26 @@ export type SystemNoticeSeverity = "info" | "warning" | "error";
 
 /** Native notices have no delivery category. Proactive intent comes from the tool. */
 export type SdkNotification =
-  | { origin: "sdk_notice"; session_id: string; uuid: string; key: string; text: string;
-      priority: string; color?: string; timeout_ms?: number }
-  | { origin: "model_tool"; session_id: string; tool_use_id: string; text: string;
-      push_sent?: boolean; local_sent?: boolean; disabled_reason?: string; sent_at?: string };
+  | {
+      origin: "sdk_notice";
+      session_id: string;
+      uuid: string;
+      key: string;
+      text: string;
+      priority: string;
+      color?: string;
+      timeout_ms?: number;
+    }
+  | {
+      origin: "model_tool";
+      session_id: string;
+      tool_use_id: string;
+      text: string;
+      push_sent?: boolean;
+      local_sent?: boolean;
+      disabled_reason?: string;
+      sent_at?: string;
+    };
 
 export interface SettingsParseErrorUpdate {
   file?: string;
@@ -404,7 +414,12 @@ export interface TaskStateUpdate {
 }
 
 export type SessionUpdate =
-  | { type: "message_metadata"; role: "user" | "assistant"; timestamp: string; source_message_uuid?: string }
+  | {
+      type: "message_metadata";
+      role: "user" | "assistant";
+      timestamp: string;
+      source_message_uuid?: string;
+    }
   | { type: "turn_timing"; duration_ms: number; api_duration_ms?: number }
   | {
       type: "conversation_reset";
@@ -682,10 +697,7 @@ export interface McpTool {
   annotations?: McpToolAnnotations;
 }
 
-export type McpServerToolPermissionPolicy =
-  | "always_allow"
-  | "always_ask"
-  | "always_deny";
+export type McpServerToolPermissionPolicy = "always_allow" | "always_ask" | "always_deny";
 
 export type McpServerOrgMaxPermission = "allow" | "ask" | "blocked";
 
@@ -764,11 +776,7 @@ export interface McpSetServersResult {
   errors: Record<string, string>;
 }
 
-export type McpSnapshotSource =
-  | "reload_plugins"
-  | "mcp_status"
-  | "mcp_set_servers"
-  | "init";
+export type McpSnapshotSource = "reload_plugins" | "mcp_status" | "mcp_set_servers" | "init";
 
 export interface SessionLaunchSettings {
   model?: string;
@@ -889,7 +897,11 @@ export interface BridgeCommandEnvelope {
 }
 
 export type SettingsScope = "user" | "project" | "local";
-export interface SettingsCategory { id: string; label: string; short_label: string }
+export interface SettingsCategory {
+  id: string;
+  label: string;
+  short_label: string;
+}
 export interface SettingsEditorSchema {
   description?: string;
   type: "string" | "number" | "boolean" | "object" | "array" | "map" | "variant" | "json";
@@ -900,15 +912,32 @@ export interface SettingsEditorSchema {
   variants?: Record<string, SettingsEditorSchema>;
 }
 export interface SettingDescriptor {
-  id: string; label: string; description: string; key_path: string[];
-  category: string; editor?: SettingsEditorSchema;
-  kind: "boolean" | "string" | "string_list" | "number" | "json"; options: Json[]; writable_scopes: SettingsScope[];
-  allows_custom: boolean; reset: string; application: "host" | "next_session"; unavailable?: string;
+  id: string;
+  label: string;
+  description: string;
+  key_path: string[];
+  category: string;
+  editor?: SettingsEditorSchema;
+  kind: "boolean" | "string" | "string_list" | "number" | "json";
+  options: Json[];
+  writable_scopes: SettingsScope[];
+  allows_custom: boolean;
+  reset: string;
+  application: "host" | "next_session";
+  unavailable?: string;
 }
 export interface SettingsSnapshot {
   categories: SettingsCategory[];
-  cwd: string; context: string; catalog: SettingDescriptor[];
-  sources: Array<{ scope: SettingsScope; path: string; status: string; error?: string; values: Array<{ id: string; revision: string; value?: Json }> }>;
+  cwd: string;
+  context: string;
+  catalog: SettingDescriptor[];
+  sources: Array<{
+    scope: SettingsScope;
+    path: string;
+    status: string;
+    error?: string;
+    values: Array<{ id: string; revision: string; value?: Json }>;
+  }>;
   values: Array<{ id: string; value?: Json; contributors: string[]; policy_restricted: boolean }>;
   resolution_sources: Array<{ source: string; path?: string; policy_origin?: string }>;
   provenance: Record<string, { source: string; path?: string; policy_origin?: string }>;
@@ -916,18 +945,28 @@ export interface SettingsSnapshot {
   time_zone?: string;
 }
 export interface SettingsMutation {
-  context: string; id: string; scope: SettingsScope; expected_revision: string;
-  operation: "set" | "remove"; value?: Json;
+  context: string;
+  id: string;
+  scope: SettingsScope;
+  expected_revision: string;
+  operation: "set" | "remove";
+  value?: Json;
 }
 export interface SettingsResult {
   persistence: "saved" | "unchanged" | "conflict" | "failure" | "not_requested";
   application: "host" | "next_session" | "blocked";
-  snapshot?: SettingsSnapshot; error?: string;
+  snapshot?: SettingsSnapshot;
+  error?: string;
 }
 
 export type BridgeCommand =
   | { command: "inspect_settings"; session_id: string; app_settings_path?: string }
-  | { command: "mutate_setting"; session_id: string; app_settings_path?: string; mutation: SettingsMutation }
+  | {
+      command: "mutate_setting";
+      session_id: string;
+      app_settings_path?: string;
+      mutation: SettingsMutation;
+    }
   | {
       command: "initialize";
       cwd: string;
@@ -1310,7 +1349,12 @@ export type BridgeEvent =
       message: string;
     }
   | { event: "plugin_inventory"; session_id: string; plugins: SessionPlugin[] }
-  | { event: "runtime_reload_completed"; session_id: string; error_count: number; reconciliation_error?: string }
+  | {
+      event: "runtime_reload_completed";
+      session_id: string;
+      error_count: number;
+      reconciliation_error?: string;
+    }
   | {
       event: "runtime_reload_held";
       session_id: string;

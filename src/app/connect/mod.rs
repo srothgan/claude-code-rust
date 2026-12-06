@@ -24,7 +24,8 @@ use super::view::SurfaceMode;
 use super::{App, AppStatus, FocusManager};
 use super::{SurfaceDirtyState, TerminalLifecycleState};
 use crate::Cli;
-use crate::agent::client::AgentConnection;
+use crate::agent::bridge::BridgeLauncher;
+use crate::agent::client::{AgentConnection, BridgeClient};
 use crate::agent::events::ClientEvent;
 use crate::agent::wire::SessionLaunchSettings;
 use crate::error::AppError;
@@ -41,11 +42,49 @@ struct StartConnectionParams {
     bridge_script: Option<std::path::PathBuf>,
     launch: crate::StartupLaunch,
     session_launch_settings: SessionLaunchSettings,
+    prestarted: Option<PrestartedBridge>,
+}
+
+/// A bridge process started at launch, before the folder is trusted and before the TUI starts.
+///
+/// Booting the bridge costs hundreds of milliseconds, which now overlap app setup and the trust
+/// prompt. The bridge only loads its code until the connection task sends `initialize`, and that
+/// still waits for trust. A failed spawn keeps the launcher, so the connection task spawns again
+/// and reports the error.
+pub struct PrestartedBridge {
+    launcher: BridgeLauncher,
+    client: Option<BridgeClient>,
+}
+
+impl PrestartedBridge {
+    /// Spawn the bridge. Must run inside the tokio runtime, which owns the bridge writer task.
+    #[must_use]
+    pub fn start(launcher: BridgeLauncher) -> Self {
+        let client = match BridgeClient::spawn(&launcher) {
+            Ok(client) => Some(client),
+            Err(err) => {
+                tracing::warn!(
+                    target: crate::logging::targets::BRIDGE_LIFECYCLE,
+                    event_name = "bridge_prestart_failed",
+                    message = "failed to start the bridge early; the connection will retry",
+                    outcome = "failure",
+                    error = %err,
+                );
+                None
+            }
+        };
+        Self { launcher, client }
+    }
+}
+
+/// Hand the app the bridge `main` started, for the connection to use once trust allows it.
+pub fn attach_prestarted_bridge(app: &mut App, bridge: PrestartedBridge) {
+    app.prestarted_bridge = Some(Box::new(bridge));
 }
 
 pub(crate) use session_start::{
     SessionStartReason, begin_resume_session, begin_resume_session_at, begin_rewind,
-    start_new_session,
+    start_new_session, start_session_after_startup_picker,
 };
 
 /// Four full UI drain batches absorb short bridge bursts while keeping retained
@@ -184,6 +223,7 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         cache_metrics: CacheMetrics::default(),
         startup: StartupState::from_cli(cli),
         bridge_task: None,
+        prestarted_bridge: None,
     };
 
     app.config.load_footer(app.global_settings_path.as_deref());
@@ -208,6 +248,7 @@ pub fn start_connection(app: &mut App) {
             app,
             session_start::SessionStartReason::Startup,
         ),
+        prestarted: app.prestarted_bridge.take().map(|bridge| *bridge),
     };
     let conn_slot: Rc<std::cell::RefCell<Option<ConnectionSlot>>> =
         Rc::new(std::cell::RefCell::new(None));
@@ -274,8 +315,31 @@ pub(super) fn begin_shutdown_connection(app: &mut App) -> Option<ConnectionShutd
         slot.borrow_mut().take();
     }
 
-    let BridgeTask { shutdown_tx, join_handle } = app.bridge_task.take()?;
+    let Some(BridgeTask { shutdown_tx, join_handle }) = app.bridge_task.take() else {
+        return shutdown_unused_prestarted_bridge(app);
+    };
     let _ = shutdown_tx.send(());
+    Some(ConnectionShutdown { join_handle })
+}
+
+/// The app can exit before any connection starts, for example when the user declines trust.
+/// The bridge started at launch must still exit cleanly, so a later update does not find its
+/// executable in use.
+fn shutdown_unused_prestarted_bridge(app: &mut App) -> Option<ConnectionShutdown> {
+    let client = app.prestarted_bridge.take()?.client?;
+    let join_handle = tokio::task::spawn_local(async move {
+        if let Err(err) =
+            client.shutdown_and_wait(bridge_lifecycle::BRIDGE_GRACEFUL_SHUTDOWN_TIMEOUT).await
+        {
+            tracing::error!(
+                target: crate::logging::targets::BRIDGE_LIFECYCLE,
+                event_name = "bridge_cleanup_failed",
+                message = "bridge process cleanup did not complete cleanly",
+                outcome = "failure",
+                error = %err,
+            );
+        }
+    });
     Some(ConnectionShutdown { join_handle })
 }
 

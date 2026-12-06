@@ -11,7 +11,9 @@ import { AsyncQueue } from "./shared.js";
 test("bundled MCP configuration uses initialize while an external runtime keeps argv delivery", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "claude-rs-mcp-delivery-"));
   const peer = path.join(directory, "peer.cjs");
-  await fs.writeFile(peer, `
+  await fs.writeFile(
+    peer,
+    `
 const fs = require("node:fs");
 require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
   const message = JSON.parse(line);
@@ -19,7 +21,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   fs.writeFileSync(process.env.DELIVERY_CAPTURE, JSON.stringify({ args: process.argv.slice(2), initialize: message.request }));
   process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [], agents: [], models: [], mcp_servers_applied: true } } }) + "\\n");
 });
-`);
+`,
+  );
   try {
     for (const external of [false, true]) {
       const capture = path.join(directory, `${external}.json`);
@@ -27,7 +30,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       const options = buildQueryOptions({
         cwd: directory,
         resolvedSettings: {},
-        launchSettings: { mcp_configs: [{ docs: { command: "docs-mcp", env: { TOKEN: "transport-secret-sentinel" } } }] },
+        launchSettings: {
+          mcp_configs: [
+            { docs: { command: "docs-mcp", env: { TOKEN: "transport-secret-sentinel" } } },
+          ],
+        },
         provisionalSessionId: crypto.randomUUID(),
         input,
         canUseTool: async () => ({ behavior: "deny", message: "unused" }),
@@ -37,14 +44,18 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
         sessionIdForLogs: () => "",
       });
       assert.ok(options.disallowedTools.includes("SetGoal"));
-      const active = query({ prompt: input, options: {
-        ...options,
-        spawnClaudeCodeProcess: spawnOptions => spawn(process.execPath, [peer, ...spawnOptions.args], {
-          stdio: ["pipe", "pipe", "pipe"],
-          env: { ...process.env, DELIVERY_CAPTURE: capture },
-          windowsHide: true,
-        }),
-      } });
+      const active = query({
+        prompt: input,
+        options: {
+          ...options,
+          spawnClaudeCodeProcess: (spawnOptions) =>
+            spawn(process.execPath, [peer, ...spawnOptions.args], {
+              stdio: ["pipe", "pipe", "pipe"],
+              env: { ...process.env, DELIVERY_CAPTURE: capture },
+              windowsHide: true,
+            }),
+        },
+      });
       try {
         await active.initializationResult();
         const result = JSON.parse(await fs.readFile(capture, "utf8"));

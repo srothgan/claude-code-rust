@@ -132,8 +132,9 @@ test("independently named hook forms expose optional failure policy only where s
     const action: Record<string, Json> =
       type === "command"
         ? { type, command: "unused-command" }
-        : type === "http" ? { type, url: "https://example.com/hook" }
-        : { type, server: "configured-server", tool: "inspect" };
+        : type === "http"
+          ? { type, url: "https://example.com/hook" }
+          : { type, server: "configured-server", tool: "inspect" };
     for (const onFailure of [undefined, "continue", "block"])
       await validateSettingValue(setting, {
         PreToolUse: [{ hooks: [{ ...action, ...(onFailure === undefined ? {} : { onFailure }) }] }],
@@ -150,8 +151,14 @@ test("independently named hook forms expose optional failure policy only where s
 test("each pane presents its controls in alphabetical order", () => {
   const catalog = settingsCatalog();
   for (const pane of SETTINGS_CATEGORIES) {
-    const labels = catalog.filter(setting => setting.category === pane.id).map(setting => setting.label);
-    assert.deepEqual(labels, [...labels].sort((a, b) => a.localeCompare(b)), pane.label);
+    const labels = catalog
+      .filter((setting) => setting.category === pane.id)
+      .map((setting) => setting.label);
+    assert.deepEqual(
+      labels,
+      [...labels].sort((a, b) => a.localeCompare(b)),
+      pane.label,
+    );
   }
 });
 

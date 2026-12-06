@@ -73,8 +73,24 @@ impl BridgeLauncher {
 
     #[must_use]
     pub fn command(&self, bridge_diagnostics_enabled: bool) -> Command {
-        let mut cmd = Command::new(&self.runtime_path);
-        cmd.arg(&self.script_path);
+        // Bun loads `bunfig.toml` (with its preload scripts) and `.env` files from the working
+        // directory at startup. The app starts the bridge before the user trusts the project, so
+        // the bridge starts in its own directory and moves to the project on `initialize`.
+        // Relative paths are resolved first, against the directory the app was launched from; a
+        // bare runtime name stays a `PATH` lookup.
+        let has_dir = |path: &Path| path.parent().is_some_and(|dir| !dir.as_os_str().is_empty());
+        let absolute = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let runtime = if has_dir(&self.runtime_path) {
+            absolute(&self.runtime_path)
+        } else {
+            self.runtime_path.clone()
+        };
+        let script = absolute(&self.script_path);
+        let mut cmd = Command::new(runtime);
+        if let Some(script_dir) = script.parent().filter(|_| has_dir(&script)) {
+            cmd.current_dir(script_dir);
+        }
+        cmd.arg(&script);
         cmd.env("CLAUDE_RS_BRIDGE_DIAGNOSTICS", if bridge_diagnostics_enabled { "1" } else { "0" });
         cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(std::process::Stdio::piped());

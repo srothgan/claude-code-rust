@@ -1,9 +1,5 @@
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  BridgeEvent,
-  Json,
-  SideQuestionMetadata,
-} from "../types.js";
+import type { BridgeEvent, Json, SideQuestionMetadata } from "../types.js";
 import { writeEvent } from "./events.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 
@@ -123,13 +119,9 @@ export class SideQuestionAdapter {
       this.emitFailure(item, "Bridge protocol error: a side question is already active");
       return;
     }
-    const method = (this.query as { askSideQuestion?: unknown })
-      .askSideQuestion;
+    const method = (this.query as { askSideQuestion?: unknown }).askSideQuestion;
     if (typeof method !== "function") {
-      this.emitFailure(
-        item,
-        "The installed Agent SDK does not support side questions",
-      );
+      this.emitFailure(item, "The installed Agent SDK does not support side questions");
       return;
     }
 
@@ -185,10 +177,7 @@ export class SideQuestionAdapter {
   }
 }
 
-const adapters = new Map<
-  string,
-  { query: Query; adapter: SideQuestionAdapter }
->();
+const adapters = new Map<string, { query: Query; adapter: SideQuestionAdapter }>();
 
 export function dispatchSideQuestion(
   sessionId: string,

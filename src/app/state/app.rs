@@ -114,6 +114,8 @@ pub struct App {
     pub(crate) startup: StartupState,
     /// Owned bridge-process task and its explicit shutdown signal.
     pub(crate) bridge_task: Option<crate::app::connect::BridgeTask>,
+    /// The bridge `main` started at launch, until the connection task takes it.
+    pub(crate) prestarted_bridge: Option<Box<crate::app::connect::PrestartedBridge>>,
 }
 
 impl App {
@@ -306,6 +308,7 @@ impl App {
             cache_metrics: CacheMetrics::default(),
             startup: StartupState::default(),
             bridge_task: None,
+            prestarted_bridge: None,
         }
     }
 

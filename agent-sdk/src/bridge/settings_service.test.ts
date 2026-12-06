@@ -260,15 +260,32 @@ function mutation(
 }
 
 test("SDK resolution exposes explicit false, scoped values, and the native cascade", async () => {
-  await write("user", { model: "opus", fileCheckpointingEnabled: true, language: "German", env: { PRIVATE_TOKEN: "private-secret" } });
+  await write("user", {
+    model: "opus",
+    fileCheckpointingEnabled: true,
+    language: "German",
+    env: { PRIVATE_TOKEN: "private-secret" },
+  });
   await write("project", { model: "sonnet", fileCheckpointingEnabled: false });
   await write("local", { model: "haiku", outputStyle: "Custom style" });
   const snapshot = await inspectSettings(cwd);
-  assert.equal(snapshot.values.find(value => value.id === "model")?.value, "haiku");
-  assert.deepEqual(snapshot.values.find(value => value.id === "model")?.contributors, ["user", "project", "local"]);
-  assert.equal(snapshot.values.find(value => value.id === "fileCheckpointingEnabled")?.value, false);
-  assert.equal(snapshot.sources.find(source => source.scope === "user")?.values.find(value => value.id === "model")?.value, "opus");
-  assert.equal(snapshot.values.find(value => value.id === "outputStyle")?.value, "Custom style");
+  assert.equal(snapshot.values.find((value) => value.id === "model")?.value, "haiku");
+  assert.deepEqual(snapshot.values.find((value) => value.id === "model")?.contributors, [
+    "user",
+    "project",
+    "local",
+  ]);
+  assert.equal(
+    snapshot.values.find((value) => value.id === "fileCheckpointingEnabled")?.value,
+    false,
+  );
+  assert.equal(
+    snapshot.sources
+      .find((source) => source.scope === "user")
+      ?.values.find((value) => value.id === "model")?.value,
+    "opus",
+  );
+  assert.equal(snapshot.values.find((value) => value.id === "outputStyle")?.value, "Custom style");
   assert.ok(!JSON.stringify(snapshot).includes("private-secret"));
 });
 
@@ -344,10 +361,13 @@ test("concurrent edits to the selected setting are preserved and reported as con
   await write("user", { language: "Japanese", untouched: true });
   const result = await mutateSetting(cwd, mutation(shown, "language", "user", "French"));
   assert.equal(result.persistence, "conflict");
-  assert.equal(result.snapshot?.values.find(value => value.id === "language")?.value, "Japanese");
-  const user = shown.sources.find(source => source.scope === "user");
+  assert.equal(result.snapshot?.values.find((value) => value.id === "language")?.value, "Japanese");
+  const user = shown.sources.find((source) => source.scope === "user");
   assert.ok(user);
-  assert.deepEqual(JSON.parse(await fs.readFile(user.path, "utf8")), { language: "Japanese", untouched: true });
+  assert.deepEqual(JSON.parse(await fs.readFile(user.path, "utf8")), {
+    language: "Japanese",
+    untouched: true,
+  });
 });
 
 test("real context changes and independent invalid inputs refuse writes and recover after repair", async () => {
@@ -831,23 +851,29 @@ test("raw saves distinguish SDK-rejected and tolerated documents and repair the 
 });
 
 test("unknown fields alone remain editable and survive save, resolution and reset", async () => {
-  const opaque = { futureFeature: { choices: [null, false, { newOption: "custom" }] }, newSetting: 42 };
+  const opaque = {
+    futureFeature: { choices: [null, false, { newOption: "custom" }] },
+    newSetting: 42,
+  };
   await write("user", opaque);
   await write("project", {});
   await write("local", {});
   const shown = await inspectSettings(cwd);
-  const source = shown.sources.find(source => source.scope === "user");
+  const source = shown.sources.find((source) => source.scope === "user");
   assert.ok(source);
   assert.equal(source.status, "valid");
   const saved = await mutateSetting(cwd, mutation(shown, "language", "user", "Greek"));
   assert.equal(saved.persistence, "saved");
   assert.equal(saved.application, "next_session");
-  assert.equal(saved.snapshot?.values.find(value => value.id === "language")?.value, "Greek");
-  assert.deepEqual(JSON.parse(await fs.readFile(source.path, "utf8")), { ...opaque, language: "Greek" });
+  assert.equal(saved.snapshot?.values.find((value) => value.id === "language")?.value, "Greek");
+  assert.deepEqual(JSON.parse(await fs.readFile(source.path, "utf8")), {
+    ...opaque,
+    language: "Greek",
+  });
   const reset = await mutateSetting(cwd, mutation(await inspectSettings(cwd), "language", "user"));
   assert.equal(reset.persistence, "saved");
   assert.deepEqual(JSON.parse(await fs.readFile(source.path, "utf8")), opaque);
-  assert.equal(reset.snapshot?.sources.find(source => source.scope === "user")?.status, "valid");
+  assert.equal(reset.snapshot?.sources.find((source) => source.scope === "user")?.status, "valid");
 });
 
 test("structured setting edits retain full original objects and remove only the selected optional policy", async () => {
@@ -950,11 +976,40 @@ test("structured setting edits retain full original objects and remove only the 
 });
 
 const effortModels: AvailableModel[] = [
-  { id: "default", display_name: "Default", resolved_model: "claude-opus-5-5", supports_effort: true, supported_effort_levels: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "opus", display_name: "Opus", resolved_model: "claude-opus-5-5", supports_effort: true, supported_effort_levels: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "sonnet", display_name: "Sonnet", resolved_model: "claude-sonnet-4-6-20260217[1m]", supports_effort: true, supported_effort_levels: ["low", "medium", "high"] },
-  { id: "claude-opus-4-6", display_name: "Opus 4.6", supports_effort: true, supported_effort_levels: ["low", "medium", "high", "max"] },
-  { id: "haiku", display_name: "Haiku", resolved_model: "claude-haiku-4-5-20251001", supports_effort: false, supported_effort_levels: [] },
+  {
+    id: "default",
+    display_name: "Default",
+    resolved_model: "claude-opus-5-5",
+    supports_effort: true,
+    supported_effort_levels: ["low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    id: "opus",
+    display_name: "Opus",
+    resolved_model: "claude-opus-5-5",
+    supports_effort: true,
+    supported_effort_levels: ["low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    id: "sonnet",
+    display_name: "Sonnet",
+    resolved_model: "claude-sonnet-4-6-20260217[1m]",
+    supports_effort: true,
+    supported_effort_levels: ["low", "medium", "high"],
+  },
+  {
+    id: "claude-opus-4-6",
+    display_name: "Opus 4.6",
+    supports_effort: true,
+    supported_effort_levels: ["low", "medium", "high", "max"],
+  },
+  {
+    id: "haiku",
+    display_name: "Haiku",
+    resolved_model: "claude-haiku-4-5-20251001",
+    supports_effort: false,
+    supported_effort_levels: [],
+  },
 ];
 
 test("saved effort uses canonical model leaves and refuses stale or unsupported retargeting", async () => {
@@ -1388,37 +1443,51 @@ test("Unix settings staging and replacement retain actual owner-only and existin
   ]);
 });
 
-
 test("outside-write protection saves booleans in each scope and resets only that field", async () => {
   const id = "permissions.blockWritesOutsideWorkingDirectories";
   for (const scope of ["user", "project", "local"] as const) {
     await write(scope, { permissions: { deny: ["Bash(rm *)"] }, future: "keep" });
     const snapshot = await inspectSettings(cwd);
-    const row = snapshot.catalog.find(row => row.id === id);
+    const row = snapshot.catalog.find((row) => row.id === id);
     assert.equal(row?.kind, "boolean");
     assert.equal(row?.category, "permissions");
     const invalid = await mutateSetting(cwd, mutation(snapshot, id, scope, "true"));
     assert.equal(invalid.persistence, "failure");
     const saved = await mutateSetting(cwd, mutation(await inspectSettings(cwd), id, scope, true));
     assert.equal(saved.persistence, "saved");
-    const source = saved.snapshot?.sources.find(source => source.scope === scope);
+    const source = saved.snapshot?.sources.find((source) => source.scope === scope);
     assert.ok(source);
-    assert.deepEqual(JSON.parse(await fs.readFile(source.path, "utf8")), { permissions: { deny: ["Bash(rm *)"], blockWritesOutsideWorkingDirectories: true }, future: "keep" });
+    assert.deepEqual(JSON.parse(await fs.readFile(source.path, "utf8")), {
+      permissions: { deny: ["Bash(rm *)"], blockWritesOutsideWorkingDirectories: true },
+      future: "keep",
+    });
     const reset = await mutateSetting(cwd, mutation(await inspectSettings(cwd), id, scope));
     assert.equal(reset.persistence, "saved");
-    assert.deepEqual(JSON.parse(await fs.readFile(source.path, "utf8")), { permissions: { deny: ["Bash(rm *)"] }, future: "keep" });
+    assert.deepEqual(JSON.parse(await fs.readFile(source.path, "utf8")), {
+      permissions: { deny: ["Bash(rm *)"] },
+      future: "keep",
+    });
   }
 });
-
 
 test("outside-write settings retain source values and the SDK saved cascade rather than claiming runtime enforcement", async () => {
   const id = "permissions.blockWritesOutsideWorkingDirectories";
   await write("project", { permissions: { blockWritesOutsideWorkingDirectories: true } });
   await write("local", { permissions: { blockWritesOutsideWorkingDirectories: false } });
   const snapshot = await inspectSettings(cwd);
-  assert.equal(snapshot.values.find(value => value.id === id)?.value, false);
-  assert.equal(snapshot.sources.find(source => source.scope === "project")?.values.find(value => value.id === id)?.value, true);
-  assert.equal(snapshot.sources.find(source => source.scope === "local")?.values.find(value => value.id === id)?.value, false);
+  assert.equal(snapshot.values.find((value) => value.id === id)?.value, false);
+  assert.equal(
+    snapshot.sources
+      .find((source) => source.scope === "project")
+      ?.values.find((value) => value.id === id)?.value,
+    true,
+  );
+  assert.equal(
+    snapshot.sources
+      .find((source) => source.scope === "local")
+      ?.values.find((value) => value.id === id)?.value,
+    false,
+  );
   const reset = await mutateSetting(cwd, mutation(snapshot, id, "local"));
-  assert.equal(reset.snapshot?.values.find(value => value.id === id)?.value, true);
+  assert.equal(reset.snapshot?.values.find((value) => value.id === id)?.value, true);
 });

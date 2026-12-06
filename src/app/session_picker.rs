@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::connect::{begin_resume_session, begin_resume_session_at};
+use super::connect::{
+    begin_resume_session, begin_resume_session_at, start_session_after_startup_picker,
+};
 use super::events::push_system_message_with_severity;
 use super::view;
 use super::{App, AppStatus, RecentSessionInfo, SessionPickerState, SystemSeverity};
@@ -67,6 +69,21 @@ pub(crate) fn startup_picker_is_loading(app: &App) -> bool {
     app.startup.startup_picker_is_loading(app.session_runtime.conn.is_some())
 }
 
+/// The startup picker runs before any session exists. Closing it without a resumed session
+/// starts the first one, with the launch's own settings.
+pub(crate) fn start_first_session(app: &mut App) {
+    let Some(conn) = app.session_runtime.conn.clone() else {
+        return;
+    };
+    if let Err(error) = start_session_after_startup_picker(app, &conn) {
+        push_system_message_with_severity(
+            app,
+            Some(SystemSeverity::Error),
+            &format!("Failed to start session: {error}"),
+        );
+    }
+}
+
 pub(crate) fn picker_turn_count(app: &App) -> usize {
     app.sdk_inventory.rewind_targets.len()
 }
@@ -130,8 +147,16 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         (KeyCode::Enter, KeyModifiers::NONE) => activate_selection(app),
         (KeyCode::Right, KeyModifiers::NONE) => open_turn_selection(app),
         (KeyCode::Esc, KeyModifiers::NONE) => {
+            let first_session = app.startup.session_picker_requested()
+                && !app.startup.launch_completed()
+                && app.session_runtime.session_id.is_none();
             app.startup.resolve_session_picker();
-            app.startup.complete_launch();
+            if first_session {
+                // The launch completes when this session connects.
+                start_first_session(app);
+            } else {
+                app.startup.complete_launch();
+            }
             view::set_chat_surface(app);
         }
         _ => {}
@@ -555,6 +580,28 @@ mod tests {
             assert!(app.startup.session_picker_resolved());
             assert!(rx.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn cancelling_the_startup_picker_before_any_session_starts_the_first_one() {
+        let mut app = picker_app();
+        let mut rx = attach(&mut app);
+        app.session_runtime.session_id = None;
+        app.startup = startup_choice();
+        app.startup.mark_recent_sessions_loaded();
+        super::open(&mut app);
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.surface_mode, SurfaceMode::Chat);
+        assert!(app.startup.session_picker_resolved());
+        assert!(!app.startup.launch_completed(), "launch options stay until the session connects");
+        let BridgeCommand::CreateSession { resume, launch_settings, .. } =
+            rx.try_recv().expect("first session").command
+        else {
+            panic!("expected CreateSession");
+        };
+        assert_eq!(resume, None);
+        assert_eq!(launch_settings.model.as_deref(), Some("fixture-model"));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

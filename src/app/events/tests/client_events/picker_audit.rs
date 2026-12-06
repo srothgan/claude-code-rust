@@ -103,72 +103,120 @@ fn title_results_associate_requested_and_unrelated_sessions_and_never_report_mis
     }
 }
 
+fn startup_picker(home: &std::path::Path) -> (App, CommandReceiver) {
+    use clap::Parser;
+    let (mut app, commands) = super::connection_audit::fixture(home);
+    app.session_runtime.session_id = None;
+    let cli =
+        crate::Cli::try_parse_from(["claude-rs", "--resume", "--model", "fixture-model"]).unwrap();
+    app.startup = crate::app::state::StartupState::from_cli(&cli);
+    app.startup.request_connection();
+    assert!(app.startup.mark_connection_started());
+    (app, commands)
+}
+
+fn assert_first_session(commands: &mut CommandReceiver) {
+    let BridgeCommand::CreateSession { resume, continue_session, launch_settings, .. } =
+        commands.try_recv().expect("first session").command
+    else {
+        panic!("expected CreateSession");
+    };
+    assert_eq!(resume, None);
+    assert!(!continue_session);
+    assert_eq!(launch_settings.model.as_deref(), Some("fixture-model"), "startup options apply");
+    no_command(commands);
+}
+
+fn connect(app: &mut App, commands: &mut CommandReceiver, session: &str, cwd: &std::path::Path) {
+    handle_client_event(app, crate::app::test_support::session_connection(session, cwd));
+    crate::app::test_support::drain_session_refreshes(commands, session);
+    assert!(app.startup.launch_completed());
+    assert_eq!(app.surface_mode, SurfaceMode::Chat);
+    assert_eq!(
+        app.session_runtime.session_id.as_ref().map(model::SessionId::as_str),
+        Some(session)
+    );
+}
+
 #[test]
-fn startup_picker_waits_for_both_events_and_handles_nonempty_and_empty_lists_in_either_order() {
-    for list_first in [false, true] {
-        for has_sessions in [false, true] {
-            let home = tempfile::tempdir().unwrap();
-            let (mut app, mut commands) = super::connection_audit::fixture(home.path());
-            app.session_runtime.session_id = None;
-            app.startup =
-                crate::app::state::StartupState::new(None, crate::StartupLaunch::SessionPicker);
-            app.startup.request_connection();
-            assert!(app.startup.mark_connection_started());
-            let entries =
-                if has_sessions { vec![("resume-target", "Visible target title")] } else { vec![] };
-            if list_first {
-                let connection = app.session_runtime.conn.take();
-                listed(&mut app, &entries);
-                assert_eq!(app.surface_mode, SurfaceMode::Chat);
-                app.session_runtime.conn = connection;
-                handle_client_event(
-                    &mut app,
-                    crate::app::test_support::session_connection("connected-session", home.path()),
-                );
-            } else {
-                handle_client_event(
-                    &mut app,
-                    crate::app::test_support::session_connection("connected-session", home.path()),
-                );
-                assert_eq!(app.surface_mode, SurfaceMode::Chat);
-                listed(&mut app, &entries);
-            }
-            crate::app::test_support::drain_session_refreshes(&mut commands, "connected-session");
-            if has_sessions {
-                assert_eq!(
-                    app.surface_mode,
-                    SurfaceMode::Fullscreen(FullscreenView::SessionPicker)
-                );
-                assert_eq!(selected(&app), Some("resume-target"));
-                let rows = screen(&mut app);
-                let title = rows
-                    .iter()
-                    .position(|row| row.contains("Visible target title"))
-                    .expect("visible session title");
-                assert!(
-                    rows[title + 1].contains("resume-target"),
-                    "title must label its own ID: {rows:?}"
-                );
-                key(&mut app, KeyCode::Enter);
-                assert_resume(&mut commands, "resume-target");
-            } else {
-                assert_eq!(app.surface_mode, SurfaceMode::Chat);
-                let info = app.transcript.messages.iter().find(|message| message.role == MessageRole::System(Some(SystemSeverity::Info)) && message.blocks.iter().any(|block| matches!(block, MessageBlock::Text(text) if text.text.to_lowercase().contains("no recent sessions")))).expect("empty-list explanation");
-                let index = app
-                    .transcript
-                    .messages
-                    .iter()
-                    .position(|message| message.id == info.id)
-                    .unwrap();
-                assert!(
-                    transcript_region(&mut app, index)
-                        .to_lowercase()
-                        .contains("no recent sessions")
-                );
-                no_command(&mut commands);
-            }
-        }
-    }
+fn startup_picker_opens_from_history_alone_and_starts_no_session_before_the_choice() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut app, mut commands) = startup_picker(home.path());
+    listed(&mut app, &[("resume-target", "Visible target title")]);
+    assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::SessionPicker));
+    assert_eq!(selected(&app), Some("resume-target"));
+    let rows = screen(&mut app);
+    let title = rows
+        .iter()
+        .position(|row| row.contains("Visible target title"))
+        .expect("visible session title");
+    assert!(rows[title + 1].contains("resume-target"), "title must label its own ID: {rows:?}");
+    no_command(&mut commands);
+    assert!(!app.startup.launch_completed());
+    key(&mut app, KeyCode::Enter);
+    assert_resume(&mut commands, "resume-target");
+    assert!(!app.startup.launch_completed(), "the launch completes when the pick connects");
+    connect(&mut app, &mut commands, "resume-target", home.path());
+}
+
+#[test]
+fn startup_picker_selection_from_a_sibling_worktree_connects_as_the_only_session() {
+    let home = tempfile::tempdir().unwrap();
+    let sibling = tempfile::tempdir().unwrap();
+    let (mut app, mut commands) = startup_picker(home.path());
+    let mut sibling_session = listed_session("sibling-target", "Sibling worktree session");
+    sibling_session.cwd = Some(sibling.path().to_string_lossy().into_owned());
+    handle_client_event(&mut app, ClientEvent::SessionsListed { sessions: vec![sibling_session] });
+    no_command(&mut commands);
+    key(&mut app, KeyCode::Enter);
+    assert_resume(&mut commands, "sibling-target");
+    connect(&mut app, &mut commands, "sibling-target", sibling.path());
+    no_command(&mut commands);
+}
+
+#[test]
+fn cancelling_the_startup_picker_starts_one_session_with_the_launch_options() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut app, mut commands) = startup_picker(home.path());
+    listed(&mut app, &[("ignored", "Ignored session")]);
+    no_command(&mut commands);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.surface_mode, SurfaceMode::Chat);
+    assert_first_session(&mut commands);
+    assert!(!app.startup.launch_completed(), "launch options stay until the session connects");
+    connect(&mut app, &mut commands, "first-session", home.path());
+}
+
+#[test]
+fn an_empty_startup_history_starts_one_session_and_explains_why() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut app, mut commands) = startup_picker(home.path());
+    listed(&mut app, &[]);
+    assert_eq!(app.surface_mode, SurfaceMode::Chat);
+    let info = app.transcript.messages.iter().find(|message| message.role == MessageRole::System(Some(SystemSeverity::Info)) && message.blocks.iter().any(|block| matches!(block, MessageBlock::Text(text) if text.text.to_lowercase().contains("no recent sessions")))).expect("empty-list explanation");
+    let index = app.transcript.messages.iter().position(|message| message.id == info.id).unwrap();
+    assert!(transcript_region(&mut app, index).to_lowercase().contains("no recent sessions"));
+    assert_first_session(&mut commands);
+    connect(&mut app, &mut commands, "first-session", home.path());
+}
+
+#[test]
+fn a_startup_pick_that_fails_to_resume_falls_back_to_one_new_session() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut app, mut commands) = startup_picker(home.path());
+    listed(&mut app, &[("gone", "Removed session")]);
+    key(&mut app, KeyCode::Enter);
+    assert_resume(&mut commands, "gone");
+    handle_client_event(
+        &mut app,
+        ClientEvent::SlashCommandError {
+            session_id: None,
+            message: "unknown session: gone".into(),
+        },
+    );
+    assert!(app.pending_session_resume.is_none());
+    assert_first_session(&mut commands);
+    connect(&mut app, &mut commands, "first-session", home.path());
 }
 
 fn open_beta(app: &mut App, filtered: bool) {

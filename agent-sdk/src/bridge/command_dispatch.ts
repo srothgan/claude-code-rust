@@ -22,11 +22,7 @@ export async function dispatchCancelTurnCommand(
 ): Promise<void> {
   const session = deps.sessionById(command.session_id);
   if (!session) {
-    deps.slashError(
-      command.session_id,
-      `unknown session: ${command.session_id}`,
-      deps.requestId,
-    );
+    deps.slashError(command.session_id, `unknown session: ${command.session_id}`, deps.requestId);
     return;
   }
   let receipt: Awaited<ReturnType<InterruptibleSession["query"]["interrupt"]>>;
@@ -34,17 +30,11 @@ export async function dispatchCancelTurnCommand(
     receipt = await session.query.interrupt();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    deps.slashError(
-      command.session_id,
-      `failed to interrupt turn: ${message}`,
-      deps.requestId,
-    );
+    deps.slashError(command.session_id, `failed to interrupt turn: ${message}`, deps.requestId);
     return;
   }
   const stillQueued = Array.isArray(receipt?.still_queued)
-    ? receipt.still_queued.filter(
-        (entry): entry is string => typeof entry === "string",
-      )
+    ? receipt.still_queued.filter((entry): entry is string => typeof entry === "string")
     : [];
   writeEvent(
     {

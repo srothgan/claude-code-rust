@@ -26,7 +26,7 @@ async function modeChange(
     query: { setPermissionMode: () => apply(session) },
   } as unknown as SessionState;
   sessions.set(session.sessionId, session);
-  const restore = replaceProtocolEventWriter(line => events.push(JSON.parse(line)));
+  const restore = replaceProtocolEventWriter((line) => events.push(JSON.parse(line)));
   try {
     await handleSessionControlCommand(
       { command: "set_mode", session_id: session.sessionId, mode: "plan" },
@@ -43,18 +43,26 @@ async function modeChange(
 test("mode command publishes the SDK's applied mode when it differs from the requested mode", async () => {
   const { session, events } = await modeChange(async () => ({ mode: "acceptEdits" }));
   assert.equal(session.mode, "acceptEdits");
-  const acknowledged = events.find(event => event.event === "session_update");
+  const acknowledged = events.find((event) => event.event === "session_update");
   assert.equal(acknowledged?.request_id, "applied-mode-request");
-  assert.ok(acknowledged?.event === "session_update" && acknowledged.update.type === "mode_state_update");
+  assert.ok(
+    acknowledged?.event === "session_update" && acknowledged.update.type === "mode_state_update",
+  );
   assert.equal(acknowledged.update.mode.current_mode_id, "acceptEdits");
-  assert.equal(events.some(event => event.event === "slash_error"), false);
+  assert.equal(
+    events.some((event) => event.event === "slash_error"),
+    false,
+  );
 });
 
 test("an undefined mode response reports unverifiable application without acknowledging the requested mode", async () => {
   const { session, events } = await modeChange(async () => undefined);
   assert.equal(session.mode, "default");
-  assert.equal(events.some(event => event.event === "session_update"), false);
-  const failure = events.find(event => event.event === "slash_error");
+  assert.equal(
+    events.some((event) => event.event === "session_update"),
+    false,
+  );
+  const failure = events.find((event) => event.event === "slash_error");
   assert.ok(failure?.event === "slash_error");
   assert.equal(failure.request_id, "applied-mode-request");
   assert.match(failure.message, /could not be verified/);
@@ -62,21 +70,26 @@ test("an undefined mode response reports unverifiable application without acknow
 
 test("a newer SDK status observation owns the mode over returned or omitted command results", async () => {
   for (const response of [{ mode: "plan" as const }, undefined]) {
-    const { session, events } = await modeChange(async session => {
+    const { session, events } = await modeChange(async (session) => {
       observeSessionMode(session, "dontAsk");
       return response;
     });
     assert.equal(session.mode, "dontAsk");
-    const acknowledged = events.find(event => event.event === "session_update");
-    assert.ok(acknowledged?.event === "session_update" && acknowledged.update.type === "mode_state_update");
+    const acknowledged = events.find((event) => event.event === "session_update");
+    assert.ok(
+      acknowledged?.event === "session_update" && acknowledged.update.type === "mode_state_update",
+    );
     assert.equal(acknowledged.update.mode.current_mode_id, "dontAsk");
-    assert.equal(events.some(event => event.event === "slash_error"), false);
+    assert.equal(
+      events.some((event) => event.event === "slash_error"),
+      false,
+    );
   }
 });
 
 test("closing and replaced sessions cannot publish a mode command completion", async () => {
   for (const state of ["closing", "replaced"]) {
-    const { session, events } = await modeChange(async session => {
+    const { session, events } = await modeChange(async (session) => {
       if (state === "closing") session.closing = true;
       else session.sessionId = "replacement-session";
       return { mode: "plan" };

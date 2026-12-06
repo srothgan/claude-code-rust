@@ -76,12 +76,15 @@ Run from `agent-sdk/` after installing its dependencies:
 ```bash
 npm run build
 npm run test
+npm run format:check
 npm run lint
 npm run knip
 npm run audit
 ```
 
 `npm run test` builds and runs the Node test suite. The separate build command is also useful before launching the Rust app: it runs `agent-sdk/dist/bridge.js`, so stale output can hide a TypeScript change. CI builds once and invokes the same compiled tests directly.
+
+`npm run format:check` checks the Biome formatting configured in `agent-sdk/biome.json`; `npm run format` applies it. `npm run lint` fails on warnings as well as errors.
 
 `npm run audit` is the repository's direct-dependency gate. CI also collects `npm run audit:raw` as a non-blocking report; the two commands have different roles.
 

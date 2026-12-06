@@ -3517,6 +3517,10 @@ impl TerminalTest {
     }
 
     fn deliver_native_event(&mut self, keys: Option<&Path>, report_name: &str) {
+        // Tests run in parallel and share one helper path. Without the lock, every test that finds
+        // the helper stale compiles it at once, and on Windows the later writers fail because the
+        // first one holds the file.
+        static COMPILE: Mutex<()> = Mutex::new(());
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let source = root.join("tests/fixtures/terminal-resize-event.rs");
         let target =
@@ -3526,6 +3530,7 @@ impl TerminalTest {
         } else {
             "terminal-resize-event"
         });
+        let compiling = COMPILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stale = std::fs::metadata(&helper).and_then(|m| m.modified()).ok()
             < std::fs::metadata(&source).and_then(|m| m.modified()).ok();
         if stale {
@@ -3542,6 +3547,7 @@ impl TerminalTest {
                 String::from_utf8_lossy(&compiled.stderr)
             );
         }
+        drop(compiling);
         let report = self.temp.path().join(report_name);
         let mut command = std::process::Command::new(&helper);
         command
@@ -3896,7 +3902,17 @@ fn native_initial_fullscreen_trust_creates_usable_current_session_chat() {
 }
 
 #[test]
-fn trust_gate_prevents_bridge_execution_on_refusal_and_waits_for_durable_acceptance() {
+fn trust_gate_keeps_the_early_bridge_out_of_the_project_until_durable_acceptance() {
+    // The app starts the bridge at launch, before the trust prompt, to hide its boot time. The
+    // gate is what the bridge may do: it starts outside the project, so the runtime reads no
+    // project configuration, and receives no command until approval is durable.
+    let commands_seen = |test: &TerminalTest| {
+        test.journal()
+            .into_iter()
+            .filter(|entry| entry["type"] == "command")
+            .map(|entry| entry["command"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
     for route in ["refuse", "accept", "repair"] {
         let initial = "TRUST_GATE_INITIAL_PROMPT";
         let mut test = TerminalTest::start_with_profile(
@@ -3909,14 +3925,16 @@ fn trust_gate_prevents_bridge_execution_on_refusal_and_waits_for_durable_accepta
             AppProfileFixture { pause_at_trust: true, ..AppProfileFixture::default() },
         );
         let preferences = test.temp.path().join("profile/.claude.json");
+        let project = test.project_dir().canonicalize().unwrap();
         assert!(!preferences.exists());
-        assert!(test.journal().is_empty(), "no bridge script entry before approval");
+        assert!(commands_seen(&test).is_empty(), "no bridge command before approval");
         if route == "refuse" {
             test.send(b"n");
             assert!(test.child.wait_for_exit(WAIT_LIMIT).expect("refusal exit").success());
+            let commands = commands_seen(&test);
             assert!(
-                test.journal().is_empty(),
-                "complete journal after refusal contains no bridge entry"
+                commands.iter().all(|command| command == "shutdown"),
+                "after refusal the bridge only receives its shutdown: {commands:?}"
             );
             assert!(!preferences.exists());
             continue;
@@ -3927,19 +3945,19 @@ fn trust_gate_prevents_bridge_execution_on_refusal_and_waits_for_durable_accepta
             test.send(b"y");
             test.wait_screen("Invalid trust preferences");
             assert_eq!(std::fs::read_to_string(&preferences).unwrap(), "{broken");
-            assert!(test.journal().is_empty(), "failed acceptance cannot execute the bridge");
+            assert!(commands_seen(&test).is_empty(), "failed acceptance cannot reach the bridge");
         }
         std::fs::write(&preferences, serde_json::to_vec(&original).unwrap()).unwrap();
         test.send(b"\x1b[B");
         test.wait_screen("> No");
         test.resize_keeping(42, 100, &["> No"]);
         assert!(
-            test.journal().is_empty(),
-            "untrusted navigation and resize cannot start the bridge"
+            commands_seen(&test).is_empty(),
+            "untrusted navigation and resize cannot reach the bridge"
         );
         test.accept_trust(true);
         test.wait_turn_finished("reply 1 started");
-        let physical = test.project_dir().canonicalize().unwrap().to_string_lossy().into_owned();
+        let physical = project.to_string_lossy().into_owned();
         let key = if cfg!(windows) {
             physical.strip_prefix(r"\\?\").unwrap_or(&physical).replace('\\', "/")
         } else {
@@ -3951,17 +3969,16 @@ fn trust_gate_prevents_bridge_execution_on_refusal_and_waits_for_durable_accepta
         let entries =
             journal.iter().filter(|entry| entry["type"] == "bridge_entry").collect::<Vec<_>>();
         assert_eq!(entries.len(), 1, "one actual bridge process entry");
+        let entry_dir =
+            Path::new(entries[0]["cwd"].as_str().expect("entry cwd")).canonicalize().unwrap();
+        assert_ne!(entry_dir, project, "the bridge starts outside the untrusted project");
         assert_eq!(
-            journal.iter().find(|entry| entry["type"] == "trust_at_entry").unwrap()["preferences"],
+            journal.iter().find(|entry| entry["type"] == "trust_at_initialize").unwrap()["preferences"],
             expected,
-            "approval must be durable before child entry"
+            "approval must be durable before the first bridge command"
         );
         assert_eq!(test.commands("initialize").len(), 1);
         assert_eq!(test.commands("create_session").len(), 1);
-        assert!(
-            journal.iter().position(|e| e["type"] == "bridge_entry")
-                < journal.iter().position(|e| e["command"] == "initialize")
-        );
         test.assert_prompts(&[initial]);
         test.shutdown();
         test.assert_prompts(&[initial]);

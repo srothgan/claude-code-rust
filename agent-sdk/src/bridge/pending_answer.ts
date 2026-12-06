@@ -1,6 +1,7 @@
 /** Register before publishing, and settle exactly once on reply or native abort. */
 export function waitForAnswer<T, P>(
-  pending: Map<string, P>, id: string,
+  pending: Map<string, P>,
+  id: string,
   entry: (settle: (value: T) => void) => P,
   publish: () => void,
   signal: AbortSignal | undefined,
@@ -23,7 +24,10 @@ export function waitForAnswer<T, P>(
     };
     const abort = () => settle(cancelled());
     registered = entry(settle);
-    if (signal?.aborted) { abort(); return; }
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
     pending.set(id, registered);
     signal?.addEventListener("abort", abort, { once: true });
     try {

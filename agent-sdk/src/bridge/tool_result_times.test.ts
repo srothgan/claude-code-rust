@@ -1,20 +1,10 @@
 import assert from "node:assert/strict";
-import {
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type {
-  SDKMessage,
-  SessionMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { SDKMessage, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { CronCreateOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import {
   buildToolResultFields,
@@ -24,12 +14,7 @@ import {
 } from "../bridge.js";
 import { replaceProtocolEventWriter } from "./events.js";
 import type { SessionState } from "./session_lifecycle.js";
-import type {
-  BridgeEvent,
-  Json,
-  SessionUpdate,
-  ToolResultPresentation,
-} from "../types.js";
+import type { BridgeEvent, Json, SessionUpdate, ToolResultPresentation } from "../types.js";
 
 type Fixture = {
   name: string;
@@ -39,10 +24,7 @@ type Fixture = {
   presentation: ToolResultPresentation;
 };
 const fixtures: Fixture[] = JSON.parse(
-  readFileSync(
-    new URL("../../../tests/fixtures/tool-result-times.json", import.meta.url),
-    "utf8",
-  ),
+  readFileSync(new URL("../../../tests/fixtures/tool-result-times.json", import.meta.url), "utf8"),
 );
 const legacyQueue: Fixture = {
   name: "legacy-queue",
@@ -75,13 +57,8 @@ const legacyQueue: Fixture = {
 const timingFixtures = [...fixtures, legacyQueue];
 type Section = ToolResultPresentation["sections"][number];
 
-function field(
-  section: Section,
-  label: string,
-): Section["fields"][number]["value"] {
-  const matching = section.fields.filter(
-    (candidate) => candidate.label === label,
-  );
+function field(section: Section, label: string): Section["fields"][number]["value"] {
+  const matching = section.fields.filter((candidate) => candidate.label === label);
   assert.equal(matching.length, 1, `one ${label} field at the addressed item`);
   return matching[0].value;
 }
@@ -104,30 +81,18 @@ function sectionFor(
   return matching[0];
 }
 
-function assertItemTimes(
-  actual: ToolResultPresentation | undefined,
-  fixture: Fixture,
-): void {
+function assertItemTimes(actual: ToolResultPresentation | undefined, fixture: Fixture): void {
   assert.ok(actual, fixture.name);
   for (const expected of fixture.presentation.sections) {
     const identity = expected.fields.find((candidate) =>
       ["Schedule ID", "Notification ID", "Remaining"].includes(candidate.label),
     );
-    assert.ok(
-      identity?.value.type === "text",
-      "independent fixture item identity",
-    );
+    assert.ok(identity?.value.type === "text", "independent fixture item identity");
     const section = sectionFor(actual, identity.label, identity.value.value);
     for (const label of ["Prompt", "Remaining"]) {
-      const expectedField = expected.fields.find(
-        (candidate) => candidate.label === label,
-      );
+      const expectedField = expected.fields.find((candidate) => candidate.label === label);
       if (expectedField)
-        assert.deepEqual(
-          field(section, label),
-          expectedField.value,
-          `${fixture.name}: ${label}`,
-        );
+        assert.deepEqual(field(section, label), expectedField.value, `${fixture.name}: ${label}`);
     }
     const timestamps = (value: Section) =>
       value.fields
@@ -232,21 +197,14 @@ function toolMessages(fixture: Fixture): SessionMessage[] {
 test("SDK scheduler and queue times stay with the addressed tool and item through live ingress and replay", () => {
   for (const fixture of timingFixtures) {
     const base = createToolCall(fixture.name, fixture.tool, fixture.input);
-    for (const raw of [
-      fixture.result,
-      JSON.stringify(fixture.result),
-      { data: fixture.result },
-    ]) {
+    for (const raw of [fixture.result, JSON.stringify(fixture.result), { data: fixture.result }]) {
       const fields = buildToolResultFields(false, raw, base, raw);
       assert.equal(fields.status, "completed");
       assertItemTimes(fields.output_metadata?.presentation, fixture);
     }
   }
 
-  const sessions = [
-    sessionFixture("timing-session-A"),
-    sessionFixture("timing-session-B"),
-  ];
+  const sessions = [sessionFixture("timing-session-A"), sessionFixture("timing-session-B")];
   const events: BridgeEvent[] = [];
   const restore = replaceProtocolEventWriter((line) => {
     events.push(JSON.parse(line));
@@ -292,15 +250,10 @@ test("SDK scheduler and queue times stay with the addressed tool and item throug
     );
     assertItemTimes(resultPresentation(updates, fixture.name), fixture);
     // Later sibling completions must not overwrite the already stored result.
-    assertItemTimes(
-      session.toolCalls.get(fixture.name)?.output_metadata?.presentation,
-      fixture,
-    );
+    assertItemTimes(session.toolCalls.get(fixture.name)?.output_metadata?.presentation, fixture);
   });
 
-  const replay = mapSessionMessagesToUpdates(
-    timingFixtures.flatMap(toolMessages),
-  );
+  const replay = mapSessionMessagesToUpdates(timingFixtures.flatMap(toolMessages));
   for (const fixture of timingFixtures)
     assertItemTimes(resultPresentation(replay, fixture.name), fixture);
   assert.equal(
@@ -321,15 +274,9 @@ test("SDK next-run observations retain useful job data while rejecting invalid t
     prompt: "Keep this job prompt",
   });
   for (const [nextFireAt, expected] of [
-    ...[
-      undefined,
-      null,
-      -1,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      9e15,
-      "1774747807123",
-    ].map((value) => [value, undefined] as const),
+    ...[undefined, null, -1, Number.NaN, Number.POSITIVE_INFINITY, 9e15, "1774747807123"].map(
+      (value) => [value, undefined] as const,
+    ),
     [0, "1970-01-01T00:00:00.000Z"],
     [1774747807123.7246, "2026-03-29T01:30:07.123Z"],
   ] as const) {
@@ -338,18 +285,12 @@ test("SDK next-run observations retain useful job data while rejecting invalid t
       nextFireAt,
     });
     assert.equal(fields.status, "completed");
-    const section = sectionFor(
-      fields.output_metadata?.presentation,
-      "Schedule ID",
-      "observed-job",
-    );
+    const section = sectionFor(fields.output_metadata?.presentation, "Schedule ID", "observed-job");
     assert.deepEqual(field(section, "Prompt"), {
       type: "text",
       value: "Keep this job prompt",
     });
-    const times = section.fields.filter(
-      (candidate) => candidate.value.type === "timestamp",
-    );
+    const times = section.fields.filter((candidate) => candidate.value.type === "timestamp");
     assert.deepEqual(
       times,
       expected === undefined
@@ -398,9 +339,7 @@ test("empty queue reads retain summary identity and time while failures preserve
 });
 
 test("resume reads the SDK saved structured results even when native tool prose omits their precise timestamps", () => {
-  const directory = realpathSync(
-    mkdtempSync(join(tmpdir(), "claude-rs-tool-times-")),
-  );
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "claude-rs-tool-times-")));
   try {
     const project = join(directory, "project");
     const profile = join(directory, "profile");
@@ -480,20 +419,14 @@ test("resume reads the SDK saved structured results even when native tool prose 
         CLAUDE_CODE_PROJECT_DIR_NAME: "tool-times-fixture",
       },
     });
-    assert.equal(
-      child.error,
-      undefined,
-      `${child.error?.message ?? ""} ${child.stderr}`,
-    );
+    assert.equal(child.error, undefined, `${child.error?.message ?? ""} ${child.stderr}`);
     assert.equal(child.status, 0, `signal=${child.signal}: ${child.stderr}`);
     const updates = JSON.parse(child.stdout);
     for (const fixture of timingFixtures) {
       assertItemTimes(resultPresentation(updates, fixture.name), fixture);
     }
     assert.equal(
-      updates.some(
-        (update: { type: string }) => update.type === "notification_update",
-      ),
+      updates.some((update: { type: string }) => update.type === "notification_update"),
       false,
     );
     assert.equal(

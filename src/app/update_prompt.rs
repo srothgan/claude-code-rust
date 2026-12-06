@@ -163,6 +163,7 @@ fn continue_startup(app: &mut App) {
         SurfaceMode::Chat
     };
     view::set_surface_mode(app, next);
+    crate::app::events::maybe_open_startup_session_picker(app);
 }
 
 fn is_ctrl(key: KeyEvent, ch: char) -> bool {

@@ -321,7 +321,10 @@ test("real SDK discovery restores nested saved tasks without leaking private con
           text: JSON.stringify({ status: "async_launched", agentId: "structured-ack" }),
         },
       ]),
-      call("rewritten-launch", "Agent", { description: "Rewritten child", run_in_background: false }),
+      call("rewritten-launch", "Agent", {
+        description: "Rewritten child",
+        run_in_background: false,
+      }),
       { ...result("rewritten-launch", "Approved replacement"), toolResultRewritten: true },
       call("resumed-launch", "Agent", { description: "Resumed child", run_in_background: true }),
       result("resumed-launch", "Async agent launched"),
@@ -441,8 +444,13 @@ test("real SDK discovery restores nested saved tasks without leaking private con
         ["retained", "retained", "interrupted"],
         ["retained-lifecycle", "retained-lifecycle", "failed"],
       ].map(([task, subject, terminal]) => ({
-        task_id: task, subject, status: "completed", parent: "parent",
-        source: `${task}-launch`, type: "local_agent", terminal,
+        task_id: task,
+        subject,
+        status: "completed",
+        parent: "parent",
+        source: `${task}-launch`,
+        type: "local_agent",
+        terminal,
       })),
       {
         task_id: "parent",

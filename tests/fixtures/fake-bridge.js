@@ -26,10 +26,12 @@ const pending = [];
 const record = entry => {
   if (JOURNAL) fs.appendFileSync(JOURNAL, `${JSON.stringify(entry)}\n`);
 };
+const recordTrust = type => {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
+  record({ type, preferences: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null });
+};
 if (SCENARIO.startsWith('trust-gate')) {
   record({ type: 'bridge_entry', cwd });
-  const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
-  record({ type: 'trust_at_entry', preferences: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null });
 }
 let nativeActions;
 const send = event => {
@@ -490,6 +492,7 @@ readline
     record({ type: 'command', ...message });
     switch (message.command) {
       case 'initialize':
+        if (SCENARIO.startsWith('trust-gate')) recordTrust('trust_at_initialize');
         cwd = message.cwd;
         send({
           event: 'initialized',

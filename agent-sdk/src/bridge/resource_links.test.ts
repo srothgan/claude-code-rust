@@ -71,7 +71,7 @@ test("resourceLinkContents enforces accepted-count and aggregate serialized-byte
 
   const budget = 64 * 1024;
   // Each unit uses four JS characters, five raw UTF-8 bytes and eight JSON bytes.
-  const unicodeDescription = '\u00e9"\\\n'.repeat(8000) + "end";
+  const unicodeDescription = `${'\u00e9"\\\n'.repeat(8000)}end`;
   const expectedFirst = {
     type: "resource_link",
     uri: "mcp://docs/unicode",
@@ -89,25 +89,20 @@ test("resourceLinkContents enforces accepted-count and aggregate serialized-byte
   };
   // Size independently specified wire descriptors, including both brackets and the comma.
   const tailDescription = "s".repeat(
-    budget - Buffer.byteLength(JSON.stringify([
-      expectedFirst,
-      { ...tailMetadata, description: "" },
-    ])),
+    budget -
+      Buffer.byteLength(JSON.stringify([expectedFirst, { ...tailMetadata, description: "" }])),
   );
   const expectedTail = { ...tailMetadata, description: tailDescription };
   const rejected = {
     ...expectedTail,
     uri: "mcp://docs/rejected",
     name: "rejected",
-    description: tailDescription + "x",
+    description: `${tailDescription}x`,
   };
   const expected = [expectedFirst, expectedTail];
 
   assert.equal(Buffer.byteLength(JSON.stringify(expected)), budget);
-  assert.equal(
-    Buffer.byteLength(JSON.stringify([expectedFirst, rejected])),
-    budget + 1,
-  );
+  assert.equal(Buffer.byteLength(JSON.stringify([expectedFirst, rejected])), budget + 1);
   assert.ok(JSON.stringify([expectedFirst, rejected]).length < budget);
   for (const descriptor of [expectedFirst, rejected, expectedTail]) {
     assert.ok(Buffer.byteLength(JSON.stringify([descriptor])) < budget);
@@ -141,9 +136,7 @@ test("resourceLinkContents enforces accepted-count and aggregate serialized-byte
 
 test("resourceLinkContents preserves annotation keys as inert JSON data", () => {
   const annotations = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
-  const [content] = resourceLinkContents([
-    { uri: "mcp://docs/safe", name: "safe", annotations },
-  ]);
+  const [content] = resourceLinkContents([{ uri: "mcp://docs/safe", name: "safe", annotations }]);
 
   assert.equal(content?.type, "resource_link");
   if (content?.type !== "resource_link") {

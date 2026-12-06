@@ -59,7 +59,7 @@ fn run() -> anyhow::Result<i32> {
     };
 
     let _logging = claude_code_rust::logging::LoggingRuntime::init(&cli)?;
-    {
+    let bridge_launcher = {
         let startup_bootstrap_span = info_span!(
             target: claude_code_rust::logging::targets::APP_LIFECYCLE,
             "startup_bootstrap",
@@ -78,17 +78,22 @@ fn run() -> anyhow::Result<i32> {
             duration_ms,
             launcher = %bridge_launcher.describe(),
         );
-    }
+        bridge_launcher
+    };
 
     let rt = tokio::runtime::Runtime::new()?;
     let local_set = tokio::task::LocalSet::new();
 
     let exit_code = rt.block_on(local_set.run_until(async move {
-        // Phase 1: create app in Connecting state (instant, no I/O)
-        let mut app = claude_code_rust::app::create_app(&cli, session_config);
+        // Phase 1: boot the bridge first, so its startup overlaps app setup and the trust prompt.
+        // It receives no command until the TUI loop connects, which still waits for trust.
+        let bridge = claude_code_rust::app::PrestartedBridge::start(bridge_launcher);
 
-        // Phase 2: start non-session startup work + TUI.
-        // The bridge itself is started from the TUI loop only after trust is accepted.
+        // Phase 2: create app in Connecting state (instant, no I/O)
+        let mut app = claude_code_rust::app::create_app(&cli, session_config);
+        claude_code_rust::app::attach_prestarted_bridge(&mut app, bridge);
+
+        // Phase 3: start non-session startup work + TUI.
         claude_code_rust::app::start_update_check(&app, &cli);
         let result = claude_code_rust::app::run_tui(&mut app).await;
         let post_exit_action = app.post_exit_action.take();

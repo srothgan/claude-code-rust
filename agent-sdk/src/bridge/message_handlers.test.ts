@@ -118,108 +118,263 @@ function invoke(
   });
 }
 
-test("hook heartbeats cannot change parent tool timing, retry state or task correlation", () => taskScenario((session, emit, writes) => {
-  const parent = createToolCall("parent", "Agent", { description: "Running worker" });
-  parent.output_metadata = { timing: { duration_ms: 45_000, source: "progress" } };
-  parent.task_metadata = { subagent_retry: { state: "waiting", attempt: 1, max_retries: 3, retry_delay_ms: 10_000 } };
-  session.toolCalls.set(parent.tool_call_id, parent);
-  session.taskToolUseIds.set("worker", parent.tool_call_id);
-  const before = structuredClone(parent);
-  for (const parent_tool_use_id of [undefined, "parent", "no-tool"]) {
-    emit({ type: "tool_progress", tool_use_id: "hook-heartbeat", tool_name: "PreToolUse", parent_tool_use_id, task_id: "worker", elapsed_time_seconds: 1 });
-  }
-  assert.deepEqual(session.toolCalls.get("parent"), before);
-  assert.equal(session.toolCalls.has("hook-heartbeat"), false);
-  assert.equal(writes.length, 0);
-  emit({ type: "tool_progress", tool_use_id: "child-progress", tool_name: "Read", parent_tool_use_id: "parent", elapsed_time_seconds: 46 });
-  assert.equal(session.toolCalls.get("parent")?.output_metadata?.timing?.duration_ms, 46_000);
-  assert.ok(writes.map(line => JSON.parse(line)).some(event => event.update?.tool_call_update?.tool_call_id === "parent"));
-  const realTool = createToolCall("hook-real-tool", "Read", { file_path: "README.md" });
-  session.toolCalls.set(realTool.tool_call_id, realTool);
-  emit({ type: "tool_progress", tool_use_id: realTool.tool_call_id, tool_name: "Read", elapsed_time_seconds: 2 });
-  assert.equal(session.toolCalls.get(realTool.tool_call_id)?.output_metadata?.timing?.duration_ms, 2_000);
-}));
+test("hook heartbeats cannot change parent tool timing, retry state or task correlation", () =>
+  taskScenario((session, emit, writes) => {
+    const parent = createToolCall("parent", "Agent", { description: "Running worker" });
+    parent.output_metadata = { timing: { duration_ms: 45_000, source: "progress" } };
+    parent.task_metadata = {
+      subagent_retry: { state: "waiting", attempt: 1, max_retries: 3, retry_delay_ms: 10_000 },
+    };
+    session.toolCalls.set(parent.tool_call_id, parent);
+    session.taskToolUseIds.set("worker", parent.tool_call_id);
+    const before = structuredClone(parent);
+    for (const parent_tool_use_id of [undefined, "parent", "no-tool"]) {
+      emit({
+        type: "tool_progress",
+        tool_use_id: "hook-heartbeat",
+        tool_name: "PreToolUse",
+        parent_tool_use_id,
+        task_id: "worker",
+        elapsed_time_seconds: 1,
+      });
+    }
+    assert.deepEqual(session.toolCalls.get("parent"), before);
+    assert.equal(session.toolCalls.has("hook-heartbeat"), false);
+    assert.equal(writes.length, 0);
+    emit({
+      type: "tool_progress",
+      tool_use_id: "child-progress",
+      tool_name: "Read",
+      parent_tool_use_id: "parent",
+      elapsed_time_seconds: 46,
+    });
+    assert.equal(session.toolCalls.get("parent")?.output_metadata?.timing?.duration_ms, 46_000);
+    assert.ok(
+      writes
+        .map((line) => JSON.parse(line))
+        .some((event) => event.update?.tool_call_update?.tool_call_id === "parent"),
+    );
+    const realTool = createToolCall("hook-real-tool", "Read", { file_path: "README.md" });
+    session.toolCalls.set(realTool.tool_call_id, realTool);
+    emit({
+      type: "tool_progress",
+      tool_use_id: realTool.tool_call_id,
+      tool_name: "Read",
+      elapsed_time_seconds: 2,
+    });
+    assert.equal(
+      session.toolCalls.get(realTool.tool_call_id)?.output_metadata?.timing?.duration_ms,
+      2_000,
+    );
+  }));
 
 test("init replaces question capabilities so a previous advertisement cannot leak into a new init", async () => {
   const session = makeSession();
-  session.query = { supportedCommands: async () => [], supportedAgents: async () => [] } as unknown as SessionState["query"];
+  session.query = {
+    supportedCommands: async () => [],
+    supportedAgents: async () => [],
+  } as unknown as SessionState["query"];
   const restore = replaceProtocolEventWriter(() => {});
   try {
     for (const capabilities of [["ask_user_question_unanswered_v1", 17], undefined]) {
-      handleSdkMessage(session, { type: "system", subtype: "init", session_id: session.sessionId, capabilities } as unknown as SDKMessage);
-      assert.deepEqual([...session.sdkCapabilities ?? []], capabilities ? ["ask_user_question_unanswered_v1"] : []);
-      await new Promise(resolve => setImmediate(resolve));
+      handleSdkMessage(session, {
+        type: "system",
+        subtype: "init",
+        session_id: session.sessionId,
+        capabilities,
+      } as unknown as SDKMessage);
+      assert.deepEqual(
+        [...(session.sdkCapabilities ?? [])],
+        capabilities ? ["ask_user_question_unanswered_v1"] : [],
+      );
+      await new Promise((resolve) => setImmediate(resolve));
     }
-  } finally { restore(); }
+  } finally {
+    restore();
+  }
 });
 
 test("session write loss warns once without invalidating a delivered result or pending shutdown", () => {
-  for (const [error_code, lost] of [["ENOSPC", ["transcript"]], ["EDQUOT", ["global_config"]], ["ENOSPC", ["transcript", "global_config"]]] as Array<[string, string[]]>) {
+  for (const [error_code, lost] of [
+    ["ENOSPC", ["transcript"]],
+    ["EDQUOT", ["global_config"]],
+    ["ENOSPC", ["transcript", "global_config"]],
+  ] as Array<[string, string[]]>) {
     taskScenario((session, emit, writes) => {
       emit({ type: "result", subtype: "success", is_error: false, result: "Valid result" });
       emit({ type: "system", subtype: "worker_shutting_down" });
       const shutdown = session.pendingWorkerShutdown;
       assert.ok(shutdown);
-      const frame = { type: "system", subtype: "session_writes_lost", uuid: "loss-warning", error_code, lost, transcript_session_ids: ["before-clear", "after-clear"] };
+      const frame = {
+        type: "system",
+        subtype: "session_writes_lost",
+        uuid: "loss-warning",
+        error_code,
+        lost,
+        transcript_session_ids: ["before-clear", "after-clear"],
+      };
       emit(frame);
       emit(frame);
-      const events = writes.map(line => JSON.parse(line));
-      const warnings = events.filter(event => event.update?.type === "system_notice_update");
+      const events = writes.map((line) => JSON.parse(line));
+      const warnings = events.filter((event) => event.update?.type === "system_notice_update");
       assert.equal(warnings.length, 1, JSON.stringify(events));
       const warning = warnings[0].update;
       assert.equal(warning.severity, "warning");
       assert.match(warning.message, error_code === "EDQUOT" ? /quota/ : /disk is full/);
-      assert.equal(warning.message.includes("before-clear, after-clear"), lost.includes("transcript"));
-      assert.equal(warning.message.includes("Global configuration"), lost.includes("global_config"));
-      assert.equal(events.filter(event => event.event === "turn_complete").length, 1);
-      assert.equal(events.some(event => event.event === "turn_error"), false);
+      assert.equal(
+        warning.message.includes("before-clear, after-clear"),
+        lost.includes("transcript"),
+      );
+      assert.equal(
+        warning.message.includes("Global configuration"),
+        lost.includes("global_config"),
+      );
+      assert.equal(events.filter((event) => event.event === "turn_complete").length, 1);
+      assert.equal(
+        events.some((event) => event.event === "turn_error"),
+        false,
+      );
       assert.equal(session.pendingWorkerShutdown, shutdown);
     });
   }
 });
 
 test("TaskCreate saved descriptions own both the live card and task state, including an empty saved description", () => {
-  for (const description of ["Saved by the SDK", "", undefined]) taskScenario((session, emit) => {
-    emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "create-task", name: "TaskCreate", input: { subject: "Review", description: "Original input" } }] } });
-    emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "create-task", content: "Task created" }] }, toolUseResult: { task: { id: "saved-task", subject: "Review", ...(description === undefined ? {} : { description }) } } });
-    const expected = description ?? "Original input";
-    assert.equal(session.tasksById.get("saved-task")?.description, expected);
-    const card = session.toolCalls.get("create-task");
-    assert.deepEqual(card?.raw_input, { subject: "Review", description: "Original input" }, "input provenance remains intact");
-    const fields = card?.output_metadata?.presentation?.sections.flatMap(section => section.fields ?? []);
-    assert.deepEqual(fields?.filter(field => field.label === "Description").map(field => field.value), expected ? [{ type: "text", value: expected }] : []);
-  });
+  for (const description of ["Saved by the SDK", "", undefined])
+    taskScenario((session, emit) => {
+      emit({
+        type: "assistant",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              id: "create-task",
+              name: "TaskCreate",
+              input: { subject: "Review", description: "Original input" },
+            },
+          ],
+        },
+      });
+      emit({
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "create-task", content: "Task created" }],
+        },
+        toolUseResult: {
+          task: {
+            id: "saved-task",
+            subject: "Review",
+            ...(description === undefined ? {} : { description }),
+          },
+        },
+      });
+      const expected = description ?? "Original input";
+      assert.equal(session.tasksById.get("saved-task")?.description, expected);
+      const card = session.toolCalls.get("create-task");
+      assert.deepEqual(
+        card?.raw_input,
+        { subject: "Review", description: "Original input" },
+        "input provenance remains intact",
+      );
+      const fields = card?.output_metadata?.presentation?.sections.flatMap(
+        (section) => section.fields ?? [],
+      );
+      assert.deepEqual(
+        fields?.filter((field) => field.label === "Description").map((field) => field.value),
+        expected ? [{ type: "text", value: expected }] : [],
+      );
+    });
 });
 
-test("failed TaskCreate results do not publish saved task state or successful result presentation", () => taskScenario((session, emit) => {
-  emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "failed-create", name: "TaskCreate", input: { subject: "Review", description: "Original request" } }] } });
-  emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "failed-create", content: "Create denied", is_error: true }] }, toolUseResult: { task: { id: "not-saved", subject: "Review", description: "Not saved" } } });
-  assert.equal(session.tasksById.size, 0);
-  assert.equal(session.toolCalls.get("failed-create")?.status, "failed");
-  assert.equal(session.toolCalls.get("failed-create")?.output_metadata?.presentation, undefined);
-}));
+test("failed TaskCreate results do not publish saved task state or successful result presentation", () =>
+  taskScenario((session, emit) => {
+    emit({
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "failed-create",
+            name: "TaskCreate",
+            input: { subject: "Review", description: "Original request" },
+          },
+        ],
+      },
+    });
+    emit({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "failed-create",
+            content: "Create denied",
+            is_error: true,
+          },
+        ],
+      },
+      toolUseResult: { task: { id: "not-saved", subject: "Review", description: "Not saved" } },
+    });
+    assert.equal(session.tasksById.size, 0);
+    assert.equal(session.toolCalls.get("failed-create")?.status, "failed");
+    assert.equal(session.toolCalls.get("failed-create")?.output_metadata?.presentation, undefined);
+  }));
 
-test("each API-rejected send reports its error even when only the first emits a rate limit update", () => taskScenario((session, emit, writes) => {
-  const errorText = "You've hit your session limit · resets 1:30pm (Europe/Berlin)";
-  for (const [index, prompt] of ["hello", "okay", "hello"].entries()) {
-    const before = writes.length;
-    const userUuid = `user-${index}`;
-    emit({ type: "user", uuid: userUuid, message: { role: "user", content: prompt } });
-    emit({ type: "assistant", error: "rate_limit", user_message_uuid: userUuid, message: { id: `reply-${index}`, content: [{ type: "text", text: errorText }] } });
-    if (index === 0) {
-      emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1792409400 } });
+test("each API-rejected send reports its error even when only the first emits a rate limit update", () =>
+  taskScenario((session, emit, writes) => {
+    const errorText = "You've hit your session limit · resets 1:30pm (Europe/Berlin)";
+    for (const [index, prompt] of ["hello", "okay", "hello"].entries()) {
+      const before = writes.length;
+      const userUuid = `user-${index}`;
+      emit({ type: "user", uuid: userUuid, message: { role: "user", content: prompt } });
+      emit({
+        type: "assistant",
+        error: "rate_limit",
+        user_message_uuid: userUuid,
+        message: { id: `reply-${index}`, content: [{ type: "text", text: errorText }] },
+      });
+      if (index === 0) {
+        emit({
+          type: "rate_limit_event",
+          rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1792409400 },
+        });
+      }
+      emit({
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        terminal_reason: "api_error",
+        result: errorText,
+        user_message_uuid: userUuid,
+        queued_turn_count: 0,
+      });
+      const events = writes.slice(before).map((line) => JSON.parse(line));
+      assert.deepEqual(
+        events.filter((event) => event.event === "turn_error" || event.event === "turn_complete"),
+        [
+          {
+            event: "turn_error",
+            session_id: session.sessionId,
+            message: errorText,
+            error_kind: "plan_limit",
+            assistant_error: "rate_limit",
+            sdk_result_subtype: "success",
+            terminal_reason: "api_error",
+            queued_turn_count: 0,
+          },
+        ],
+      );
+      assert.equal(
+        events.filter((event) => event.update?.type === "rate_limit_update").length,
+        index === 0 ? 1 : 0,
+      );
+      assert.equal(
+        events.some((event) => event.update?.type === "agent_message_chunk"),
+        false,
+        "the error is carried once through turn_error",
+      );
     }
-    emit({ type: "result", subtype: "success", is_error: true, terminal_reason: "api_error", result: errorText, user_message_uuid: userUuid, queued_turn_count: 0 });
-    const events = writes.slice(before).map(line => JSON.parse(line));
-    assert.deepEqual(events.filter(event => event.event === "turn_error" || event.event === "turn_complete"), [{
-      event: "turn_error", session_id: session.sessionId, message: errorText,
-      error_kind: "plan_limit", assistant_error: "rate_limit", sdk_result_subtype: "success",
-      terminal_reason: "api_error", queued_turn_count: 0,
-    }]);
-    assert.equal(events.filter(event => event.update?.type === "rate_limit_update").length, index === 0 ? 1 : 0);
-    assert.equal(events.some(event => event.update?.type === "agent_message_chunk"), false, "the error is carried once through turn_error");
-  }
-}));
+  }));
 
 test("either native failure signal settles the actual foreground tool and its own failed turn", async () => {
   for (const signal of [{ is_error: true }, { terminal_reason: "api_error" }, {}])
@@ -356,7 +511,7 @@ test("stale lifecycle and inventory frames cannot publish into a newer run or re
         error: "A error",
         end_time: 123,
       });
-      assert.ok(envelopes(writes).every(event => event.session_id === session.sessionId));
+      assert.ok(envelopes(writes).every((event) => event.session_id === session.sessionId));
       const historical = structuredClone(publicTool(writes, "launch-A"));
       assert.equal(historical?.status, "failed");
       assert.ok(
@@ -587,7 +742,7 @@ test("a new completed run publishes its own report without reopening the histori
     assert.ok(!JSON.stringify(envelopes(writes, stale)).includes("unversioned A"));
     assert.deepEqual(publicTool(writes, "launch"), historical);
     assert.equal(taskRows(writes, "worker").at(-1)?.run_id, "run-B");
-    assert.ok(envelopes(writes).every(event => event.session_id === session.sessionId));
+    assert.ok(envelopes(writes).every((event) => event.session_id === session.sessionId));
   }));
 
 test("actual parent result ingress settles foreground work while resumed background descendants keep their own outcomes", async () => {
@@ -718,7 +873,7 @@ test("first run observation retains invocation provenance and only matching lega
     assert.equal((completed?.metadata as Wire)?.summary, "Matched legacy outcome");
     assert.equal(completed?.source_tool_call_id, "launch");
     assert.equal((completed?.metadata as Wire)?.prompt, "Original prompt");
-    assert.ok(envelopes(writes).every(event => event.session_id === session.sessionId));
+    assert.ok(envelopes(writes).every((event) => event.session_id === session.sessionId));
   }));
 
 test("inventory removals reject older runs but admit newer runs and the removed run's real final outcome", async () => {
@@ -1190,18 +1345,28 @@ test("a non-streaming fallback after a partial stream is shown in full", () => {
       parent_tool_use_id: null,
       ...message,
     } as unknown as SDKMessage);
-  const stream = (event: Record<string, unknown>) => emit({ type: "stream_event", uuid: "frame", event });
+  const stream = (event: Record<string, unknown>) =>
+    emit({ type: "stream_event", uuid: "frame", event });
 
   const texts = replyChunks(() => {
     // The stream breaks off after a partial delta; the deltas already showed it.
     stream({ type: "message_start", message: { id: "msg_partial" } });
     stream({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-    stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "partial" } });
+    stream({
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "partial" },
+    });
     // The retried request answers without streaming, under a new response ID.
     emit({
       type: "assistant",
       uuid: "fallback",
-      message: { id: "msg_fallback", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "the full reply" }] },
+      message: {
+        id: "msg_fallback",
+        role: "assistant",
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: "the full reply" }],
+      },
     });
   }).map((chunk) => (chunk.content as Record<string, unknown>).text);
 
@@ -1280,8 +1445,6 @@ test("task outcomes after concrete tool completion publish their own cause witho
 // background_tasks_changed, and the snapshot that drops it arrives right after
 // its task_notification (or after its killed patch when stopped).
 
-
-
 test("background snapshots publish owned removals and inferred interruption without overriding real lifecycle outcomes", async () => {
   for (const route of ["already-terminal", "progress", "listing", "direct-outcome"])
     await taskScenario((session, emit, writes) => {
@@ -1346,18 +1509,7 @@ test("background snapshots publish owned removals and inferred interruption with
     });
 });
 
-
-
-
-
-
-
-
-
-
-
 /** Every `system_notice_update` the bridge wrote while `run` ran. */
-
 
 function hookResponse(
   hookEvent: string,
@@ -1381,13 +1533,38 @@ function hookResponse(
 
 // Measured on SDK 0.3.288 with a PreToolUse command hook that exits 1: the
 // tool still runs and nothing else reports the failure.
-type CapturedLog = { level: string; eventName: string; sessionId?: string; fields?: Wire; message?: string };
-async function loggedScenario(run: (records: CapturedLog[]) => void | Promise<void>): Promise<void> {
-  const records: CapturedLog[] = [], originals = { debug: bridgeLogger.debug, info: bridgeLogger.info, warn: bridgeLogger.warn, error: bridgeLogger.error };
-  for (const level of ["debug", "info", "warn", "error"] as const) bridgeLogger[level] = event => { records.push({ ...event, level }); };
-  try { await run(records);await settleSdkReads(); } finally { Object.assign(bridgeLogger, originals); }
+type CapturedLog = {
+  level: string;
+  eventName: string;
+  sessionId?: string;
+  fields?: Wire;
+  message?: string;
+};
+async function loggedScenario(
+  run: (records: CapturedLog[]) => void | Promise<void>,
+): Promise<void> {
+  const records: CapturedLog[] = [],
+    originals = {
+      debug: bridgeLogger.debug,
+      info: bridgeLogger.info,
+      warn: bridgeLogger.warn,
+      error: bridgeLogger.error,
+    };
+  for (const level of ["debug", "info", "warn", "error"] as const)
+    bridgeLogger[level] = (event) => {
+      records.push({ ...event, level });
+    };
+  try {
+    await run(records);
+    await settleSdkReads();
+  } finally {
+    Object.assign(bridgeLogger, originals);
+  }
 }
-const notices = (writes: string[], start = 0): Wire[] => envelopes(writes, start).filter(event => (event.update as Wire)?.type === "system_notice_update");
+const notices = (writes: string[], start = 0): Wire[] =>
+  envelopes(writes, start).filter(
+    (event) => (event.update as Wire)?.type === "system_notice_update",
+  );
 
 test("hook warnings deduplicate one incident while distinct hooks and sessions remain visible beside quiet controls", () =>
   taskScenario(async (session, emit, writes) =>
@@ -1475,13 +1652,9 @@ test("hook warnings deduplicate one incident while distinct hooks and sessions r
     }),
   ));
 
-
-
 /** The level and event name of every info, warning and error record logged while `run` ran. */
 
-
 /** Log records and notices for one exit-2 `hook_response` per event, in order. */
-
 
 // The SDK reports every exit 2 as outcome "error". On these events the hook
 // reference makes it the hook's decision (block the tool call, the prompt or
@@ -1564,19 +1737,13 @@ test("independently named exit-two hook events retain identity, reporting severi
 // carries the output (the tool result is the tool's own, or the turn ends with
 // an empty result), so one info notice is the only place the user sees it.
 
-
-
 // Measured on SDK 0.3.288 with a SessionStart command hook that exits 2: the
 // session starts and the SDK sends nothing but this hook_response, so the
 // failure notice is the only place the user sees the hook's error.
 
-
 // Notification and PermissionRequest ignore exit 2, WorktreeCreate fails on any
 // non-zero exit, and an event the hook reference does not list (one a newer SDK
 // adds) has no documented decision: all of them stay failures.
-
-
-
 
 test("targeted hook diagnostics select a useful fallback and bound Unicode output without credential disclosure", async () => {
   const oversized = `deploy failed api_key=sk-ant-verysecret ${"\ud83d\ude00".repeat(500)} TAIL-MUST-BE-CLIPPED`;
@@ -1665,13 +1832,44 @@ test("plugin-rewritten result bodies replace structured, input-derived and cache
     const original = "ORIGINAL-RESULT-MUST-NOT-RETURN";
     const safe = "Plugin approved result";
     const rows: Array<{ name: string; input: Wire; result: Wire }> = [
-      { name: "Bash", input: { command: "printf test" }, result: { stdout: original, stderr: "", interrupted: false } },
-      { name: "Read", input: { file_path: "requested.ts" }, result: { type: "text", file: { filePath: original, content: original, numLines: 1, startLine: 1, totalLines: 1 } } },
-      { name: "Write", input: { file_path: "requested.ts", content: original }, result: { type: "create", filePath: original, content: original } },
-      { name: "Edit", input: { file_path: "requested.ts", old_string: original, new_string: original }, result: { filePath: original } },
-      { name: "CronCreate", input: { cron: "0 * * * *", prompt: original }, result: { id: original, recurring: true, humanSchedule: "Every hour" } },
-      { name: "PushNotification", input: { status: "proactive" }, result: { message: original, pushSent: false, localSent: false } },
-      { name: "mcp__docs__read", input: {}, result: { resourceLinks: [{ uri: `https://example.com/${original}`, name: original }] } },
+      {
+        name: "Bash",
+        input: { command: "printf test" },
+        result: { stdout: original, stderr: "", interrupted: false },
+      },
+      {
+        name: "Read",
+        input: { file_path: "requested.ts" },
+        result: {
+          type: "text",
+          file: { filePath: original, content: original, numLines: 1, startLine: 1, totalLines: 1 },
+        },
+      },
+      {
+        name: "Write",
+        input: { file_path: "requested.ts", content: original },
+        result: { type: "create", filePath: original, content: original },
+      },
+      {
+        name: "Edit",
+        input: { file_path: "requested.ts", old_string: original, new_string: original },
+        result: { filePath: original },
+      },
+      {
+        name: "CronCreate",
+        input: { cron: "0 * * * *", prompt: original },
+        result: { id: original, recurring: true, humanSchedule: "Every hour" },
+      },
+      {
+        name: "PushNotification",
+        input: { status: "proactive" },
+        result: { message: original, pushSent: false, localSent: false },
+      },
+      {
+        name: "mcp__docs__read",
+        input: {},
+        result: { resourceLinks: [{ uri: `https://example.com/${original}`, name: original }] },
+      },
     ];
     for (const [index, row] of rows.entries()) {
       for (const body of [safe, ""]) {
@@ -1683,10 +1881,15 @@ test("plugin-rewritten result bodies replace structured, input-derived and cache
         tool.raw_output = original;
         tool.output_metadata = { read: { file_path: original, start_line: 1 } };
         const message = {
-          type: "user", uuid: `result-${id}`, parent_tool_use_id: null,
+          type: "user",
+          uuid: `result-${id}`,
+          parent_tool_use_id: null,
           tool_use_result: row.result,
           tool_result_meta: [{ id, rewritten_by_plugin: true }],
-          message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: body }] },
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: id, content: body }],
+          },
         };
         const start = writes.length;
         emit(message);
@@ -1694,16 +1897,34 @@ test("plugin-rewritten result bodies replace structured, input-derived and cache
         assert.ok(deltas.length > 0, `${row.name}: a result was published`);
         const result = publicTool(writes, id);
         assert.equal(result?.raw_output, body, row.name);
-        assert.deepEqual(result?.content, body ? [{ type: "content", content: { type: "text", text: body } }] : []);
+        assert.deepEqual(
+          result?.content,
+          body ? [{ type: "content", content: { type: "text", text: body } }] : [],
+        );
         for (const delta of deltas) assert.ok(!JSON.stringify(delta).includes(original), row.name);
-        assert.ok(!JSON.stringify(publicUpdates(writes, start)).includes(original), `${row.name}: side effects`);
+        assert.ok(
+          !JSON.stringify(publicUpdates(writes, start)).includes(original),
+          `${row.name}: side effects`,
+        );
         assert.ok(!JSON.stringify(session.toolCalls.get(id)?.output_metadata).includes(original));
 
         const history = mapSessionMessagesToUpdates([
-          { type: "assistant", uuid: `call-${id}`, message: { role: "assistant", content: [{ type: "tool_use", id, name: row.name, input: row.input }] }, parent_tool_use_id: null },
+          {
+            type: "assistant",
+            uuid: `call-${id}`,
+            message: {
+              role: "assistant",
+              content: [{ type: "tool_use", id, name: row.name, input: row.input }],
+            },
+            parent_tool_use_id: null,
+          },
           message,
         ] as unknown as Parameters<typeof mapSessionMessagesToUpdates>[0]);
-        const saved = history.flatMap(update => update.type === "tool_call_update" && update.tool_call_update.tool_call_id === id ? [update.tool_call_update.fields] : []);
+        const saved = history.flatMap((update) =>
+          update.type === "tool_call_update" && update.tool_call_update.tool_call_id === id
+            ? [update.tool_call_update.fields]
+            : [],
+        );
         assert.ok(saved.length > 0);
         assert.equal(saved.at(-1)?.raw_output, body);
         assert.ok(!JSON.stringify(saved).includes(original), `${row.name}: saved result`);
@@ -1716,12 +1937,35 @@ test("rewrite metadata follows individual result IDs, keeps transformed links an
     invoke(emit, "rewritten-link", "mcp__docs__read", {});
     invoke(emit, "ordinary-sibling", "Bash", { command: "printf sibling" });
     emit({
-      type: "user", tool_use_result: { stdout: "Original sibling stdout", stderr: "" },
-      tool_result_meta: [{ id: "ordinary-sibling", non_execution_kind: "permission-rule" }, { id: "rewritten-link", rewritten_by_plugin: true }],
-      message: { role: "user", content: [
-        { type: "tool_result", tool_use_id: "rewritten-link", content: [{ type: "text", text: "Approved" }, { type: "resource_link", uri: "https://example.com/approved", name: "Approved resource" }] },
-        { type: "tool_result", tool_use_id: "ordinary-sibling", is_error: true, content: "Sibling denied" },
-      ] },
+      type: "user",
+      tool_use_result: { stdout: "Original sibling stdout", stderr: "" },
+      tool_result_meta: [
+        { id: "ordinary-sibling", non_execution_kind: "permission-rule" },
+        { id: "rewritten-link", rewritten_by_plugin: true },
+      ],
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "rewritten-link",
+            content: [
+              { type: "text", text: "Approved" },
+              {
+                type: "resource_link",
+                uri: "https://example.com/approved",
+                name: "Approved resource",
+              },
+            ],
+          },
+          {
+            type: "tool_result",
+            tool_use_id: "ordinary-sibling",
+            is_error: true,
+            content: "Sibling denied",
+          },
+        ],
+      },
     });
     const rewritten = publicTool(writes, "rewritten-link");
     assert.equal(rewritten?.raw_output, "Approved");
@@ -1731,7 +1975,10 @@ test("rewrite metadata follows individual result IDs, keeps transformed links an
     ]);
     const sibling = publicTool(writes, "ordinary-sibling");
     assert.equal(sibling?.status, "failed");
-    assert.equal(((sibling?.output_metadata as Wire)?.non_execution as Wire)?.kind, "permission-rule");
+    assert.equal(
+      ((sibling?.output_metadata as Wire)?.non_execution as Wire)?.kind,
+      "permission-rule",
+    );
   }));
 
 test("a rewritten child result without its transformed block never falls back to the original structured body", () =>
@@ -1740,8 +1987,13 @@ test("a rewritten child result without its transformed block never falls back to
       const id = `nested-result-${is_error}`;
       invoke(emit, id, "Bash", { command: "printf child" }, "parent");
       const start = writes.length;
-      emit({ type: "user", parent_tool_use_id: id, tool_result_meta: [{ id, rewritten_by_plugin: true }],
-        tool_use_result: { stdout: "PRIVATE-CHILD-OUTPUT", stderr: "", is_error }, message: { role: "user", content: [] } });
+      emit({
+        type: "user",
+        parent_tool_use_id: id,
+        tool_result_meta: [{ id, rewritten_by_plugin: true }],
+        tool_use_result: { stdout: "PRIVATE-CHILD-OUTPUT", stderr: "", is_error },
+        message: { role: "user", content: [] },
+      });
       assert.ok(toolDeltas(writes, id, start).length > 0);
       assert.equal(publicTool(writes, id)?.raw_output, "");
       assert.equal(publicTool(writes, id)?.status, is_error ? "failed" : "completed");
@@ -1751,14 +2003,29 @@ test("a rewritten child result without its transformed block never falls back to
 
 test("internally resumed tasks retain the earlier prompt and associate foreground output files with their own run", () =>
   taskScenario((_session, emit, writes) => {
-    const event = (subtype: string, fields: Wire) => emit({ type: "system", subtype, task_id: "resumed-worker", task_type: "local_agent", ...fields });
-    event("task_started", { run_id: "A", prompt: "Original user instruction", description: "First run" });
+    const event = (subtype: string, fields: Wire) =>
+      emit({
+        type: "system",
+        subtype,
+        task_id: "resumed-worker",
+        task_type: "local_agent",
+        ...fields,
+      });
+    event("task_started", {
+      run_id: "A",
+      prompt: "Original user instruction",
+      description: "First run",
+    });
     event("task_notification", { run_id: "A", status: "completed", output_file: "run-A.txt" });
     event("task_started", { run_id: "B", description: "Internal wakeup" });
     const resumed = taskRows(writes, "resumed-worker").at(-1);
     assert.equal((resumed?.metadata as Wire)?.prompt, "Original user instruction");
     assert.equal((resumed?.metadata as Wire)?.output_file, undefined);
-    event("task_notification", { run_id: "B", status: "completed", output_file: "foreground-B.txt" });
+    event("task_notification", {
+      run_id: "B",
+      status: "completed",
+      output_file: "foreground-B.txt",
+    });
     event("task_notification", { run_id: "A", status: "failed", output_file: "stale-A.txt" });
     const completed = taskRows(writes, "resumed-worker").at(-1);
     assert.equal(completed?.run_id, "B");
@@ -1769,54 +2036,104 @@ test("internally resumed tasks retain the earlier prompt and associate foregroun
 test("informational startup warnings and hook notices share connection ordering and discard closed candidates", () =>
   taskScenario(async (session, emit, writes) => {
     session.connected = false;
-    const warning = { type: "system", subtype: "informational", level: "warning", tag: "settings_not_in_effect", content: "Project settings did not load" };
+    const warning = {
+      type: "system",
+      subtype: "informational",
+      level: "warning",
+      tag: "settings_not_in_effect",
+      content: "Project settings did not load",
+    };
     emit(warning);
-    emit(hookResponse("SessionStart", { outcome: "error", exit_code: 1, stderr: "Startup hook failed" }, "shared-startup"));
+    emit(
+      hookResponse(
+        "SessionStart",
+        { outcome: "error", exit_code: 1, stderr: "Startup hook failed" },
+        "shared-startup",
+      ),
+    );
     assert.deepEqual(notices(writes), []);
     await emitConnectEvent(session);
     const delivered = envelopes(writes);
-    const connection = delivered.findIndex(event => event.event === "connected");
+    const connection = delivered.findIndex((event) => event.event === "connected");
     const warnings = notices(writes);
-    assert.ok(warnings.some(event => String((event.update as Wire).message).includes("Project settings did not load")));
-    assert.ok(warnings.some(event => String((event.update as Wire).message).includes("Startup hook failed")));
-    for (const event of warnings) assert.ok(delivered.findIndex(candidate => JSON.stringify(candidate) === JSON.stringify(event)) > connection);
+    assert.ok(
+      warnings.some((event) =>
+        String((event.update as Wire).message).includes("Project settings did not load"),
+      ),
+    );
+    assert.ok(
+      warnings.some((event) =>
+        String((event.update as Wire).message).includes("Startup hook failed"),
+      ),
+    );
+    for (const event of warnings)
+      assert.ok(
+        delivered.findIndex((candidate) => JSON.stringify(candidate) === JSON.stringify(event)) >
+          connection,
+      );
     const start = writes.length;
-    emit(hookResponse("SessionStart", { outcome: "error", exit_code: 1, stderr: "Startup hook failed" }, "shared-startup"));
+    emit(
+      hookResponse(
+        "SessionStart",
+        { outcome: "error", exit_code: 1, stderr: "Startup hook failed" },
+        "shared-startup",
+      ),
+    );
     assert.deepEqual(notices(writes, start), []);
 
     const candidate = makeSession();
     candidate.connected = false;
     candidate.deferConnect = true;
-    handleSdkMessage(candidate, { ...warning, session_id: candidate.sessionId } as unknown as SDKMessage);
+    handleSdkMessage(candidate, {
+      ...warning,
+      session_id: candidate.sessionId,
+    } as unknown as SDKMessage);
     assert.ok(candidate.pendingSystemNotices?.length);
     beginSessionClose(candidate);
     assert.equal(candidate.pendingSystemNotices, undefined);
-    handleSdkMessage(candidate, { ...warning, content: "Late discarded candidate warning", session_id: candidate.sessionId } as unknown as SDKMessage);
+    handleSdkMessage(candidate, {
+      ...warning,
+      content: "Late discarded candidate warning",
+      session_id: candidate.sessionId,
+    } as unknown as SDKMessage);
     assert.equal(candidate.pendingSystemNotices, undefined);
     assert.deepEqual(notices(writes, start), []);
   }));
 
 test("startup config details reach one correlated failure with bounded redacted paths and tolerate missing optional data", () =>
-  taskScenario((session, emit, writes) => loggedScenario(records => {
-    session.connected = false;
-    session.connectRequestId = "config-startup";
-    emit({ type: "result", subtype: "error_during_execution", startup_failure_reason: "config_file_invalid", errors: ["Invalid JSON"],
-      invalid_config_file: { path: `${scratch}/settings.json?token=removed-private-value`, is_global: false, backup_searched: false, backup_path: "safe-backup.json" } });
-    const failures = envelopes(writes).filter(event => event.event === "connection_failed");
-    assert.equal(failures.length, 1);
-    assert.equal(failures[0].request_id, "config-startup");
-    const failure = failures[0].startup_failure as Wire;
-    const config = failure.invalid_config_file as Wire;
-    assert.ok(String(config.path).includes("settings.json"));
-    assert.equal(config.is_global, false);
-    assert.equal(config.backup_searched, false);
-    assert.equal(config.backup_path, "safe-backup.json");
-    assert.ok(!JSON.stringify({ failures, records }).includes("removed-private-value"));
-    emit({ type: "result", subtype: "error_during_execution", errors: ["Secondary failure"] });
-    assert.equal(envelopes(writes).filter(event => event.event === "connection_failed").length, 1);
-  })));
-
-
+  taskScenario((session, emit, writes) =>
+    loggedScenario((records) => {
+      session.connected = false;
+      session.connectRequestId = "config-startup";
+      emit({
+        type: "result",
+        subtype: "error_during_execution",
+        startup_failure_reason: "config_file_invalid",
+        errors: ["Invalid JSON"],
+        invalid_config_file: {
+          path: `${scratch}/settings.json?token=removed-private-value`,
+          is_global: false,
+          backup_searched: false,
+          backup_path: "safe-backup.json",
+        },
+      });
+      const failures = envelopes(writes).filter((event) => event.event === "connection_failed");
+      assert.equal(failures.length, 1);
+      assert.equal(failures[0].request_id, "config-startup");
+      const failure = failures[0].startup_failure as Wire;
+      const config = failure.invalid_config_file as Wire;
+      assert.ok(String(config.path).includes("settings.json"));
+      assert.equal(config.is_global, false);
+      assert.equal(config.backup_searched, false);
+      assert.equal(config.backup_path, "safe-backup.json");
+      assert.ok(!JSON.stringify({ failures, records }).includes("removed-private-value"));
+      emit({ type: "result", subtype: "error_during_execution", errors: ["Secondary failure"] });
+      assert.equal(
+        envelopes(writes).filter((event) => event.event === "connection_failed").length,
+        1,
+      );
+    }),
+  ));
 
 // Connection awaits the controlled SDK title read before restoring the writer.
 test("real pre-connect hook failures publish only after connection and do not redeliver their original incidents", () =>

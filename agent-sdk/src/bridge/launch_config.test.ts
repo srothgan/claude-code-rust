@@ -128,19 +128,27 @@ test("the system prompt keeps the runtime guard whichever flags are given", () =
     snapshot: true,
   });
   assert.deepEqual(
-    buildSystemPrompt({ system_prompt: "You are a release bot.", append_system_prompt: "End with DONE." }, GUARD),
-    { type: "custom", prompt: ["You are a release bot.", `${GUARD}\n\nEnd with DONE.`], snapshot: true },
+    buildSystemPrompt(
+      { system_prompt: "You are a release bot.", append_system_prompt: "End with DONE." },
+      GUARD,
+    ),
+    {
+      type: "custom",
+      prompt: ["You are a release bot.", `${GUARD}\n\nEnd with DONE.`],
+      snapshot: true,
+    },
   );
 });
 
 // sdk.d.ts documents `title` for a new session; a real `--continue --fork-session -n` run
 // stored it as the fork's custom title, so the option is passed for forks too.
 
-
-
-
 function launchCommand(launchSettings: unknown): string {
-  return JSON.stringify({ command: "create_session", cwd: "/work", launch_settings: launchSettings });
+  return JSON.stringify({
+    command: "create_session",
+    cwd: "/work",
+    launch_settings: launchSettings,
+  });
 }
 
 test("launch envelope decoding preserves authored payloads, empty prompts and lifecycle identity", () => {

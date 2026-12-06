@@ -3,10 +3,7 @@ import test, { mock } from "node:test";
 import type { BridgeCommand } from "../types.js";
 import { BridgeCommandScheduler } from "./command_scheduler.js";
 
-function command(
-  name: BridgeCommand["command"],
-  sessionId = "session-1",
-): BridgeCommand {
+function command(name: BridgeCommand["command"], sessionId = "session-1"): BridgeCommand {
   return { command: name, session_id: sessionId } as BridgeCommand;
 }
 
@@ -44,39 +41,30 @@ test("lifecycle commands complete in arrival order when the older operation is d
   const order: string[] = [];
   let authority = "";
 
-  const olderTask = scheduler.schedule(
-    command("resume_session", "older"),
-    async () => {
-      order.push("older:start");
-      await older.promise;
-      authority = "older";
-      order.push("older:end");
-    },
-  );
-  const newerTask = scheduler.schedule(
-    command("resume_session", "newer"),
-    async () => {
-      order.push("newer:start");
-      authority = "newer";
-      order.push("newer:end");
-    },
-  );
+  const olderTask = scheduler.schedule(command("resume_session", "older"), async () => {
+    order.push("older:start");
+    await older.promise;
+    authority = "older";
+    order.push("older:end");
+  });
+  const newerTask = scheduler.schedule(command("resume_session", "newer"), async () => {
+    order.push("newer:start");
+    authority = "newer";
+    order.push("newer:end");
+  });
 
   await Promise.resolve();
   assert.deepEqual(order, ["older:start"]);
   older.resolve();
   await Promise.all([olderTask, newerTask]);
 
-  assert.deepEqual(order, [
-    "older:start",
-    "older:end",
-    "newer:start",
-    "newer:end",
-  ]);
+  assert.deepEqual(order, ["older:start", "older:end", "newer:start", "newer:end"]);
   assert.equal(authority, "newer");
 });
 
-test("new-session is an exclusive barrier between session operations", { timeout: 5_000 }, async (t) => {
+test("new-session is an exclusive barrier between session operations", {
+  timeout: 5_000,
+}, async (t) => {
   const scheduler = new BridgeCommandScheduler();
   const releaseA = deferred();
   const releaseB = deferred();
@@ -134,7 +122,9 @@ test("new-session is an exclusive barrier between session operations", { timeout
   }
 });
 
-test("commands are FIFO within a session and concurrent across sessions", { timeout: 5_000 }, async (t) => {
+test("commands are FIFO within a session and concurrent across sessions", {
+  timeout: 5_000,
+}, async (t) => {
   const scheduler = new BridgeCommandScheduler();
   const firstSession = deferred();
   const firstEntered = deferred();
@@ -142,28 +132,19 @@ test("commands are FIFO within a session and concurrent across sessions", { time
   const sessionEffects: string[] = [];
   let otherRan = false;
 
-  const first = scheduler.schedule(
-    command("set_mode", "session-1"),
-    async () => {
-      sessionEffects.push("first:start");
-      firstEntered.resolve();
-      await firstSession.promise;
-      sessionEffects.push("first:end");
-    },
-  );
-  const sameSession = scheduler.schedule(
-    command("set_effort", "session-1"),
-    async () => {
-      sessionEffects.push("next");
-    },
-  );
-  const otherSession = scheduler.schedule(
-    command("set_model", "session-2"),
-    async () => {
-      otherRan = true;
-      otherCompleted.resolve();
-    },
-  );
+  const first = scheduler.schedule(command("set_mode", "session-1"), async () => {
+    sessionEffects.push("first:start");
+    firstEntered.resolve();
+    await firstSession.promise;
+    sessionEffects.push("first:end");
+  });
+  const sameSession = scheduler.schedule(command("set_effort", "session-1"), async () => {
+    sessionEffects.push("next");
+  });
+  const otherSession = scheduler.schedule(command("set_model", "session-2"), async () => {
+    otherRan = true;
+    otherCompleted.resolve();
+  });
 
   try {
     await observed(Promise.all([firstEntered.promise, otherCompleted.promise]), t.signal);
@@ -177,7 +158,9 @@ test("commands are FIFO within a session and concurrent across sessions", { time
   }
 });
 
-test("unblocking commands bypass held session and lifecycle work without holding later work", { timeout: 5_000 }, async (t) => {
+test("unblocking commands bypass held session and lifecycle work without holding later work", {
+  timeout: 5_000,
+}, async (t) => {
   const cases: { name: BridgeCommand["command"]; blocker: "set_model" | "new_session" }[] = [
     { name: "permission_response", blocker: "set_model" },
     { name: "question_response", blocker: "new_session" },
@@ -224,210 +207,251 @@ test("unblocking commands bypass held session and lifecycle work without holding
     });
   }
 
-  await t.test("a held stop_subagent permits a later ordinary callback", { timeout: 1_000 }, async (row) => {
-    const scheduler = new BridgeCommandScheduler();
-    const releaseStop = deferred();
-    const stopEntered = deferred();
-    const nextCompleted = deferred();
-    const effects: string[] = [];
-    const stop = scheduler.schedule(command("stop_subagent"), async () => {
-      effects.push("stop:start");
-      stopEntered.resolve();
-      await releaseStop.promise;
-      effects.push("stop:end");
-    });
-    try {
-      await observed(stopEntered.promise, row.signal);
-      const next = scheduler.schedule(command("set_effort"), async () => {
-        effects.push("next");
-        nextCompleted.resolve();
+  await t.test(
+    "a held stop_subagent permits a later ordinary callback",
+    { timeout: 1_000 },
+    async (row) => {
+      const scheduler = new BridgeCommandScheduler();
+      const releaseStop = deferred();
+      const stopEntered = deferred();
+      const nextCompleted = deferred();
+      const effects: string[] = [];
+      const stop = scheduler.schedule(command("stop_subagent"), async () => {
+        effects.push("stop:start");
+        stopEntered.resolve();
+        await releaseStop.promise;
+        effects.push("stop:end");
       });
-      await observed(nextCompleted.promise, row.signal);
-      assert.deepEqual(effects, ["stop:start", "next"]);
-      releaseStop.resolve();
-      await observed(Promise.all([stop, next]), row.signal);
-      assert.deepEqual(effects, ["stop:start", "next", "stop:end"]);
-    } finally {
-      releaseStop.resolve();
-    }
-  });
+      try {
+        await observed(stopEntered.promise, row.signal);
+        const next = scheduler.schedule(command("set_effort"), async () => {
+          effects.push("next");
+          nextCompleted.resolve();
+        });
+        await observed(nextCompleted.promise, row.signal);
+        assert.deepEqual(effects, ["stop:start", "next"]);
+        releaseStop.resolve();
+        await observed(Promise.all([stop, next]), row.signal);
+        assert.deepEqual(effects, ["stop:start", "next", "stop:end"]);
+      } finally {
+        releaseStop.resolve();
+      }
+    },
+  );
 });
 
-test("shutdown drains prior lanes and queued work, admitting replies only until it starts", { timeout: 5_000 }, async (t) => {
+test("shutdown drains prior lanes and queued work, admitting replies only until it starts", {
+  timeout: 5_000,
+}, async (t) => {
   for (const firstReleased of ["session-b", "queued-a"] as const) {
-    await t.test(`shutdown still waits after ${firstReleased} completes`, { timeout: 1_000 }, async (row) => {
-      const scheduler = new BridgeCommandScheduler();
-      const response = deferred();
-      const releaseB = deferred();
-      const releaseQueued = deferred();
-      const releaseShutdown = deferred();
-      const enteredA = deferred();
-      const enteredB = deferred();
-      const queuedEntered = deferred();
-      const shutdownEntered = deferred();
-      const completed = new Set<string>();
-      const refusedEffects: string[] = [];
-      let shutdownRuns = 0;
-      let shutdownCompleted = false;
-      let drainedAtShutdown: Set<string> | undefined;
+    await t.test(
+      `shutdown still waits after ${firstReleased} completes`,
+      { timeout: 1_000 },
+      async (row) => {
+        const scheduler = new BridgeCommandScheduler();
+        const response = deferred();
+        const releaseB = deferred();
+        const releaseQueued = deferred();
+        const releaseShutdown = deferred();
+        const enteredA = deferred();
+        const enteredB = deferred();
+        const queuedEntered = deferred();
+        const shutdownEntered = deferred();
+        const completed = new Set<string>();
+        const refusedEffects: string[] = [];
+        let shutdownRuns = 0;
+        let shutdownCompleted = false;
+        let drainedAtShutdown: Set<string> | undefined;
 
-      const first = scheduler.schedule(command("set_model", "session-a"), async () => {
-        enteredA.resolve();
-        await response.promise;
-        completed.add("session-a");
-      });
-      const other = scheduler.schedule(command("set_mode", "session-b"), async () => {
-        enteredB.resolve();
-        await releaseB.promise;
-        completed.add("session-b");
-      });
-      const queued = scheduler.schedule(command("set_effort", "session-a"), async () => {
-        queuedEntered.resolve();
-        await releaseQueued.promise;
-        completed.add("queued-a");
-      });
-      const shutdown = scheduler.schedule(command("shutdown"), async () => {
-        shutdownRuns += 1;
-        drainedAtShutdown = new Set(completed);
-        shutdownEntered.resolve();
-        await releaseShutdown.promise;
-        shutdownCompleted = true;
-      });
-      const expectRefused = (phase: string, name: BridgeCommand["command"]) => {
-        assert.equal(scheduler.schedule(command(name), async () => {
-          refusedEffects.push(`${phase}:${name}`);
-        }), undefined, `${name} must be refused while shutdown is ${phase}`);
-      };
-
-      try {
-        await observed(Promise.all([enteredA.promise, enteredB.promise]), row.signal);
-        expectRefused("queued", "prompt");
-        expectRefused("queued", "shutdown");
-        let replyRan = false;
-        const reply = scheduler.schedule(command("question_response", "session-a"), async () => {
-          replyRan = true;
-          response.resolve();
+        const first = scheduler.schedule(command("set_model", "session-a"), async () => {
+          enteredA.resolve();
+          await response.promise;
+          completed.add("session-a");
         });
-        assert(reply, "a reply must remain admitted while shutdown waits");
-        await observed(Promise.all([reply, queuedEntered.promise]), row.signal);
-        assert.equal(replyRan, true);
-        assert.deepEqual(completed, new Set(["session-a"]));
+        const other = scheduler.schedule(command("set_mode", "session-b"), async () => {
+          enteredB.resolve();
+          await releaseB.promise;
+          completed.add("session-b");
+        });
+        const queued = scheduler.schedule(command("set_effort", "session-a"), async () => {
+          queuedEntered.resolve();
+          await releaseQueued.promise;
+          completed.add("queued-a");
+        });
+        const shutdown = scheduler.schedule(command("shutdown"), async () => {
+          shutdownRuns += 1;
+          drainedAtShutdown = new Set(completed);
+          shutdownEntered.resolve();
+          await releaseShutdown.promise;
+          shutdownCompleted = true;
+        });
+        const expectRefused = (phase: string, name: BridgeCommand["command"]) => {
+          assert.equal(
+            scheduler.schedule(command(name), async () => {
+              refusedEffects.push(`${phase}:${name}`);
+            }),
+            undefined,
+            `${name} must be refused while shutdown is ${phase}`,
+          );
+        };
 
-        if (firstReleased === "session-b") {
+        try {
+          await observed(Promise.all([enteredA.promise, enteredB.promise]), row.signal);
+          expectRefused("queued", "prompt");
+          expectRefused("queued", "shutdown");
+          let replyRan = false;
+          const reply = scheduler.schedule(command("question_response", "session-a"), async () => {
+            replyRan = true;
+            response.resolve();
+          });
+          assert(reply, "a reply must remain admitted while shutdown waits");
+          await observed(Promise.all([reply, queuedEntered.promise]), row.signal);
+          assert.equal(replyRan, true);
+          assert.deepEqual(completed, new Set(["session-a"]));
+
+          if (firstReleased === "session-b") {
+            releaseB.resolve();
+            await observed(Promise.resolve(other), row.signal);
+          } else {
+            releaseQueued.resolve();
+            await observed(Promise.resolve(queued), row.signal);
+          }
+          await checkpoint();
+          assert.equal(
+            shutdownRuns,
+            0,
+            "shutdown must drain both lanes, including already queued work",
+          );
           releaseB.resolve();
-          await observed(Promise.resolve(other), row.signal);
-        } else {
           releaseQueued.resolve();
-          await observed(Promise.resolve(queued), row.signal);
-        }
-        await checkpoint();
-        assert.equal(shutdownRuns, 0, "shutdown must drain both lanes, including already queued work");
-        releaseB.resolve();
-        releaseQueued.resolve();
-        await observed(shutdownEntered.promise, row.signal);
-        assert.deepEqual(drainedAtShutdown, new Set(["session-a", "session-b", "queued-a"]));
-        assert.equal(shutdownRuns, 1);
-        assert.equal(shutdownCompleted, false);
-        expectRefused("running", "prompt");
-        expectRefused("running", "cancel_turn");
-        expectRefused("running", "shutdown");
+          await observed(shutdownEntered.promise, row.signal);
+          assert.deepEqual(drainedAtShutdown, new Set(["session-a", "session-b", "queued-a"]));
+          assert.equal(shutdownRuns, 1);
+          assert.equal(shutdownCompleted, false);
+          expectRefused("running", "prompt");
+          expectRefused("running", "cancel_turn");
+          expectRefused("running", "shutdown");
 
-        releaseShutdown.resolve();
-        await observed(Promise.all([first, other, queued, shutdown, reply]), row.signal);
-        assert.equal(shutdownCompleted, true);
-        expectRefused("complete", "prompt");
-        expectRefused("complete", "permission_response");
-        expectRefused("complete", "shutdown");
-        await checkpoint();
-        assert.deepEqual(refusedEffects, []);
-        assert.equal(shutdownRuns, 1);
-      } finally {
-        response.resolve();
-        releaseB.resolve();
-        releaseQueued.resolve();
-        releaseShutdown.resolve();
-      }
-    });
+          releaseShutdown.resolve();
+          await observed(Promise.all([first, other, queued, shutdown, reply]), row.signal);
+          assert.equal(shutdownCompleted, true);
+          expectRefused("complete", "prompt");
+          expectRefused("complete", "permission_response");
+          expectRefused("complete", "shutdown");
+          await checkpoint();
+          assert.deepEqual(refusedEffects, []);
+          assert.equal(shutdownRuns, 1);
+        } finally {
+          response.resolve();
+          releaseB.resolve();
+          releaseQueued.resolve();
+          releaseShutdown.resolve();
+        }
+      },
+    );
   }
 
-  await t.test("shutdown also drains a held prior lifecycle operation", { timeout: 1_000 }, async (row) => {
-    const scheduler = new BridgeCommandScheduler();
-    const releaseLifecycle = deferred();
-    const lifecycleEntered = deferred();
-    const effects: string[] = [];
-    const prior = scheduler.schedule(command("resume_session"), async () => {
-      effects.push("lifecycle:start");
-      lifecycleEntered.resolve();
-      await releaseLifecycle.promise;
-      effects.push("lifecycle:end");
-    });
-    const shutdown = scheduler.schedule(command("shutdown"), async () => {
-      effects.push("shutdown");
-    });
-    try {
-      await observed(lifecycleEntered.promise, row.signal);
-      await checkpoint();
-      assert.deepEqual(effects, ["lifecycle:start"]);
-      releaseLifecycle.resolve();
-      await observed(Promise.all([prior, shutdown]), row.signal);
-      assert.deepEqual(effects, ["lifecycle:start", "lifecycle:end", "shutdown"]);
-    } finally {
-      releaseLifecycle.resolve();
-    }
-  });
-});
-
-test("async session and lifecycle failures preserve their errors without poisoning later work", { timeout: 5_000 }, async (t) => {
-  for (const lane of ["session", "lifecycle"] as const) {
-    await t.test(`${lane} rejection preserves later same-lane and cross-lane work`, { timeout: 1_000 }, async (row) => {
+  await t.test(
+    "shutdown also drains a held prior lifecycle operation",
+    { timeout: 1_000 },
+    async (row) => {
       const scheduler = new BridgeCommandScheduler();
-      const releaseFailure = deferred();
-      const failureEntered = deferred();
-      const originalError = new Error(`${lane} operation failed`);
+      const releaseLifecycle = deferred();
+      const lifecycleEntered = deferred();
       const effects: string[] = [];
-      const failed = scheduler.schedule(command(lane === "session" ? "set_model" : "new_session", "session-a"), async () => {
-        effects.push("failed:start");
-        failureEntered.resolve();
-        await releaseFailure.promise;
-        effects.push("failed:reject");
-        throw originalError;
+      const prior = scheduler.schedule(command("resume_session"), async () => {
+        effects.push("lifecycle:start");
+        lifecycleEntered.resolve();
+        await releaseLifecycle.promise;
+        effects.push("lifecycle:end");
       });
-      assert(failed);
-      // Observe the caller's rejection before allowing the operation to fail.
-      const rejection = assert.rejects(failed, (error: unknown) => error === originalError);
-      const sameSession = scheduler.schedule(command("set_mode", "session-a"), async () => {
-        effects.push("session-a:next");
-      });
-      const otherSession = scheduler.schedule(command("set_effort", "session-b"), async () => {
-        effects.push("session-b:next");
-      });
-      const barrier = scheduler.schedule(command("resume_session"), async () => {
-        effects.push("lifecycle:next");
+      const shutdown = scheduler.schedule(command("shutdown"), async () => {
+        effects.push("shutdown");
       });
       try {
-        await observed(failureEntered.promise, row.signal);
-        assert.equal(effects.includes("session-a:next"), false);
-        assert.equal(effects.includes("lifecycle:next"), false);
-        if (lane === "lifecycle") assert.equal(effects.includes("session-b:next"), false);
-        releaseFailure.resolve();
-        await observed(Promise.all([rejection, sameSession, otherSession, barrier]), row.signal);
-        assert.deepEqual(effects.filter((effect) => effect.startsWith("failed:")), ["failed:start", "failed:reject"]);
-        for (const effect of ["session-a:next", "session-b:next", "lifecycle:next"]) {
-          assert.equal(effects.filter((actual) => actual === effect).length, 1, `${effect} must execute exactly once`);
-        }
-        assert(effects.indexOf("failed:reject") < effects.indexOf("session-a:next"));
-        assert(effects.indexOf("session-a:next") < effects.indexOf("lifecycle:next"));
-        assert(effects.indexOf("session-b:next") < effects.indexOf("lifecycle:next"));
-        if (lane === "lifecycle") assert(effects.indexOf("failed:reject") < effects.indexOf("session-b:next"));
+        await observed(lifecycleEntered.promise, row.signal);
+        await checkpoint();
+        assert.deepEqual(effects, ["lifecycle:start"]);
+        releaseLifecycle.resolve();
+        await observed(Promise.all([prior, shutdown]), row.signal);
+        assert.deepEqual(effects, ["lifecycle:start", "lifecycle:end", "shutdown"]);
       } finally {
-        releaseFailure.resolve();
+        releaseLifecycle.resolve();
       }
-    });
+    },
+  );
+});
+
+test("async session and lifecycle failures preserve their errors without poisoning later work", {
+  timeout: 5_000,
+}, async (t) => {
+  for (const lane of ["session", "lifecycle"] as const) {
+    await t.test(
+      `${lane} rejection preserves later same-lane and cross-lane work`,
+      { timeout: 1_000 },
+      async (row) => {
+        const scheduler = new BridgeCommandScheduler();
+        const releaseFailure = deferred();
+        const failureEntered = deferred();
+        const originalError = new Error(`${lane} operation failed`);
+        const effects: string[] = [];
+        const failed = scheduler.schedule(
+          command(lane === "session" ? "set_model" : "new_session", "session-a"),
+          async () => {
+            effects.push("failed:start");
+            failureEntered.resolve();
+            await releaseFailure.promise;
+            effects.push("failed:reject");
+            throw originalError;
+          },
+        );
+        assert(failed);
+        // Observe the caller's rejection before allowing the operation to fail.
+        const rejection = assert.rejects(failed, (error: unknown) => error === originalError);
+        const sameSession = scheduler.schedule(command("set_mode", "session-a"), async () => {
+          effects.push("session-a:next");
+        });
+        const otherSession = scheduler.schedule(command("set_effort", "session-b"), async () => {
+          effects.push("session-b:next");
+        });
+        const barrier = scheduler.schedule(command("resume_session"), async () => {
+          effects.push("lifecycle:next");
+        });
+        try {
+          await observed(failureEntered.promise, row.signal);
+          assert.equal(effects.includes("session-a:next"), false);
+          assert.equal(effects.includes("lifecycle:next"), false);
+          if (lane === "lifecycle") assert.equal(effects.includes("session-b:next"), false);
+          releaseFailure.resolve();
+          await observed(Promise.all([rejection, sameSession, otherSession, barrier]), row.signal);
+          assert.deepEqual(
+            effects.filter((effect) => effect.startsWith("failed:")),
+            ["failed:start", "failed:reject"],
+          );
+          for (const effect of ["session-a:next", "session-b:next", "lifecycle:next"]) {
+            assert.equal(
+              effects.filter((actual) => actual === effect).length,
+              1,
+              `${effect} must execute exactly once`,
+            );
+          }
+          assert(effects.indexOf("failed:reject") < effects.indexOf("session-a:next"));
+          assert(effects.indexOf("session-a:next") < effects.indexOf("lifecycle:next"));
+          assert(effects.indexOf("session-b:next") < effects.indexOf("lifecycle:next"));
+          if (lane === "lifecycle")
+            assert(effects.indexOf("failed:reject") < effects.indexOf("session-b:next"));
+        } finally {
+          releaseFailure.resolve();
+        }
+      },
+    );
   }
 });
 
 // The runner's own timeout turns a lane stranded by the skipped command into a failure, not a hang.
-test("a command still queued at its deadline is answered once and skipped when its turn comes", { timeout: 5_000 }, async () => {
+test("a command still queued at its deadline is answered once and skipped when its turn comes", {
+  timeout: 5_000,
+}, async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const scheduler = new BridgeCommandScheduler();
@@ -459,12 +483,7 @@ test("a command still queued at its deadline is answered once and skipped when i
     // The earlier request finishes late: the expired command must not run after its answer.
     stalled.resolve();
     await Promise.all([blocker, queued, later]);
-    assert.deepEqual(order, [
-      "blocker:start",
-      "queued:expired",
-      "blocker:end",
-      "later",
-    ]);
+    assert.deepEqual(order, ["blocker:start", "queued:expired", "blocker:end", "later"]);
   } finally {
     mock.timers.reset();
   }

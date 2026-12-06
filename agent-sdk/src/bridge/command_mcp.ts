@@ -25,17 +25,10 @@ type McpCommand = Extract<
   }
 >;
 
-export async function handleMcpCommand(
-  command: McpCommand,
-  requestId?: string,
-): Promise<void> {
+export async function handleMcpCommand(command: McpCommand, requestId?: string): Promise<void> {
   const session = sessionById(command.session_id);
   if (!session) {
-    slashError(
-      command.session_id,
-      `unknown session: ${command.session_id}`,
-      requestId,
-    );
+    slashError(command.session_id, `unknown session: ${command.session_id}`, requestId);
     return;
   }
   switch (command.command) {

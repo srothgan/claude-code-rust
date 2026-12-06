@@ -2,10 +2,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import {
-  buildToolResultFields,
-  createToolCall,
-} from "../bridge.js";
+import { buildToolResultFields, createToolCall } from "../bridge.js";
 
 function assertTextProjection(
   fields: ReturnType<typeof buildToolResultFields>,
@@ -262,10 +259,7 @@ test("project and artifact titles identify the selected target while retaining c
 });
 
 test("buildToolResultFields extracts plain-text output", () => {
-  const fields = buildToolResultFields(false, [
-    { text: "line 1" },
-    { text: "line 2" },
-  ]);
+  const fields = buildToolResultFields(false, [{ text: "line 1" }, { text: "line 2" }]);
   assert.equal(fields.status, "completed");
   assert.equal(fields.raw_output, "line 1\nline 2");
   assert.deepEqual(fields.content, [
@@ -623,18 +617,13 @@ test("buildToolResultFields maps structured Edit output to whole-file diff conte
     { type: "diff", old_path: "src/main.ts", new_path: "src/main.ts", old, new: next },
   ];
 
-  assert.deepEqual(
-    editResult({}).content,
-    diff(original, "one\ntwo\nthree\n4a\n4b\nfive\n"),
-  );
+  assert.deepEqual(editResult({}).content, diff(original, "one\ntwo\nthree\n4a\n4b\nfive\n"));
 
   // Deleting a whole line takes its line break with it.
   assert.deepEqual(
     editResult({
       newString: "",
-      structuredPatch: [
-        { oldStart: 1, oldLines: 5, newStart: 1, newLines: 4, lines: [] },
-      ],
+      structuredPatch: [{ oldStart: 1, oldLines: 5, newStart: 1, newLines: 4, lines: [] }],
     }).content,
     diff(original, "one\ntwo\nthree\nfive\n"),
   );
@@ -644,9 +633,7 @@ test("buildToolResultFields maps structured Edit output to whole-file diff conte
       oldString: "e",
       newString: "E",
       replaceAll: true,
-      structuredPatch: [
-        { oldStart: 1, oldLines: 5, newStart: 1, newLines: 5, lines: [] },
-      ],
+      structuredPatch: [{ oldStart: 1, oldLines: 5, newStart: 1, newLines: 5, lines: [] }],
     }).content,
     diff(original, "onE\ntwo\nthrEE\nfour\nfivE\n"),
   );
@@ -657,9 +644,7 @@ test("buildToolResultFields maps structured Edit output to whole-file diff conte
       editResult({
         newString: "$& $1 $$",
         replaceAll,
-        structuredPatch: [
-          { oldStart: 1, oldLines: 5, newStart: 1, newLines: 5, lines: [] },
-        ],
+        structuredPatch: [{ oldStart: 1, oldLines: 5, newStart: 1, newLines: 5, lines: [] }],
       }).content,
       diff(original, "one\ntwo\nthree\n$& $1 $$\nfive\n"),
     );
@@ -669,9 +654,7 @@ test("buildToolResultFields maps structured Edit output to whole-file diff conte
   assert.deepEqual(
     editResult({
       originalFile: "one\r\nfour\r\nfive\r\n",
-      structuredPatch: [
-        { oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [] },
-      ],
+      structuredPatch: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [] }],
     }).content,
     diff("one\r\nfour\r\nfive\r\n", "one\r\n4a\n4b\r\nfive\r\n"),
   );
@@ -701,9 +684,7 @@ test("buildToolResultFields maps structured Edit output to whole-file diff conte
     { structuredPatch: [null] },
     { structuredPatch: [{ oldStart: 1, oldLines: "5", newStart: 1, newLines: 6 }] },
     {
-      structuredPatch: [
-        { oldStart: 1, oldLines: 5, newStart: 1, newLines: 9, lines: [] },
-      ],
+      structuredPatch: [{ oldStart: 1, oldLines: 5, newStart: 1, newLines: 9, lines: [] }],
     },
   ]) {
     assert.deepEqual(
@@ -1595,114 +1576,149 @@ test("bounded Grep and Glob previews account for locally omitted filenames separ
 });
 
 test("confirmed stop, worktree and literal REPL channels retain independent native receipts in direct and saved JSON representations", () => {
-	const rows = JSON.parse(
-		readFileSync(
-			new URL(
-				"../../../tests/fixtures/sdk-confirmed-tool-results.json",
-				import.meta.url,
-			),
-			"utf8",
-		),
-	) as Array<{
-		id: string;
-		tool: string;
-		input: Record<string, unknown>;
-		result: Record<string, unknown>;
-		fields: Array<[string, string]>;
-		text: string;
-	}>;
-	for (const row of rows)
-		for (const result of [row.result, JSON.stringify(row.result)]) {
-			const fields = buildToolResultFields(
-				false,
-				result,
-				createToolCall(row.id, row.tool, row.input),
-			);
-			assertTextProjection(fields, row.text);
-			assert.deepEqual(
-				fields.output_metadata?.presentation,
-				{
-					sections: [
-						{
-							fields: row.fields.map(([label, value]) => ({
-								label,
-								value: { type: "text", value },
-							})),
-						},
-					],
-				},
-				row.id,
-			);
-			assert.doesNotMatch(
-				JSON.stringify(fields),
-				/PRIVATE-IMAGE|PRIVATE-DOCUMENT|REQUESTED-CODE/,
-			);
-			if (row.tool === "ScheduleWakeup")
-				assert.doesNotMatch(
-					String(fields.raw_output),
-					/Scheduled for|Actual delay|requested future/,
-				);
-			const failed = buildToolResultFields(
-				true,
-				"INDEPENDENT-OPERATION-FAILURE",
-				createToolCall(row.id, row.tool, row.input),
-			);
-			assertTextProjection(failed, "INDEPENDENT-OPERATION-FAILURE", "failed");
-			assert.equal(failed.output_metadata?.presentation, undefined);
-		}
-	const scheduled = projectInUtc(
-		"ScheduleWakeup",
-		{ stop: true },
-		{
-			stopped: false,
-			scheduledFor: 1780662896000,
-			clampedDelaySeconds: 90,
-			wasClamped: true,
-		},
-	);
-	assertTextProjection(
-		scheduled,
-		"Scheduled for: 2026-06-05 12:34:56 local\nActual delay: 1m 30s\nClamped: yes",
-	);
-	assert.doesNotMatch(String(scheduled.raw_output), /Stopped|Cancelled/);
+  const rows = JSON.parse(
+    readFileSync(
+      new URL("../../../tests/fixtures/sdk-confirmed-tool-results.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Array<{
+    id: string;
+    tool: string;
+    input: Record<string, unknown>;
+    result: Record<string, unknown>;
+    fields: Array<[string, string]>;
+    text: string;
+  }>;
+  for (const row of rows)
+    for (const result of [row.result, JSON.stringify(row.result)]) {
+      const fields = buildToolResultFields(
+        false,
+        result,
+        createToolCall(row.id, row.tool, row.input),
+      );
+      assertTextProjection(fields, row.text);
+      assert.deepEqual(
+        fields.output_metadata?.presentation,
+        {
+          sections: [
+            {
+              fields: row.fields.map(([label, value]) => ({
+                label,
+                value: { type: "text", value },
+              })),
+            },
+          ],
+        },
+        row.id,
+      );
+      assert.doesNotMatch(JSON.stringify(fields), /PRIVATE-IMAGE|PRIVATE-DOCUMENT|REQUESTED-CODE/);
+      if (row.tool === "ScheduleWakeup")
+        assert.doesNotMatch(
+          String(fields.raw_output),
+          /Scheduled for|Actual delay|requested future/,
+        );
+      const failed = buildToolResultFields(
+        true,
+        "INDEPENDENT-OPERATION-FAILURE",
+        createToolCall(row.id, row.tool, row.input),
+      );
+      assertTextProjection(failed, "INDEPENDENT-OPERATION-FAILURE", "failed");
+      assert.equal(failed.output_metadata?.presentation, undefined);
+    }
+  const scheduled = projectInUtc(
+    "ScheduleWakeup",
+    { stop: true },
+    {
+      stopped: false,
+      scheduledFor: 1780662896000,
+      clampedDelaySeconds: 90,
+      wasClamped: true,
+    },
+  );
+  assertTextProjection(
+    scheduled,
+    "Scheduled for: 2026-06-05 12:34:56 local\nActual delay: 1m 30s\nClamped: yes",
+  );
+  assert.doesNotMatch(String(scheduled.raw_output), /Stopped|Cancelled/);
 });
-
 
 test("Bash owner wake metadata preserves true, false and absence independently", () => {
   for (const value of [true, false, undefined]) {
-    const fields = buildToolResultFields(false, "", createToolCall("bash", "Bash", { command: "echo ready" }),
-      { stdout: "ready", stderr: "", interrupted: false, ...(value === undefined ? {} : { backgroundWakesOwner: value }) });
+    const fields = buildToolResultFields(
+      false,
+      "",
+      createToolCall("bash", "Bash", { command: "echo ready" }),
+      {
+        stdout: "ready",
+        stderr: "",
+        interrupted: false,
+        ...(value === undefined ? {} : { backgroundWakesOwner: value }),
+      },
+    );
     assert.equal(fields.output_metadata?.bash?.background_wakes_owner, value);
     assert.match(String(fields.raw_output), /ready/);
   }
 });
 
-
 test("Glob and every Grep output mode preserve partial results and distinguish timed-out empty searches", () => {
   const cases = [
-    ["Glob", { pattern: "**/*" }, { filenames: ["partial.rs"], numFiles: 1, durationMs: 23 }, "partial.rs"],
+    [
+      "Glob",
+      { pattern: "**/*" },
+      { filenames: ["partial.rs"], numFiles: 1, durationMs: 23 },
+      "partial.rs",
+    ],
     ["Glob", { pattern: "**/*" }, { filenames: [], numFiles: 0, durationMs: 23 }, "No files found"],
-    ["Grep", { pattern: "needle", output_mode: "content" }, { mode: "content", content: "partial.rs:7:needle", numLines: 1, numFiles: 1 }, "partial.rs:7:needle"],
-    ["Grep", { pattern: "needle", output_mode: "files_with_matches" }, { mode: "files_with_matches", filenames: ["partial.rs"], numFiles: 1 }, "partial.rs"],
-    ["Grep", { pattern: "needle", output_mode: "count" }, { mode: "count", content: "partial.rs:3", numMatches: 3, numFiles: 1 }, "partial.rs:3"],
-    ["Grep", { pattern: "needle" }, { mode: "files_with_matches", filenames: [], numFiles: 0 }, "No matches found"],
+    [
+      "Grep",
+      { pattern: "needle", output_mode: "content" },
+      { mode: "content", content: "partial.rs:7:needle", numLines: 1, numFiles: 1 },
+      "partial.rs:7:needle",
+    ],
+    [
+      "Grep",
+      { pattern: "needle", output_mode: "files_with_matches" },
+      { mode: "files_with_matches", filenames: ["partial.rs"], numFiles: 1 },
+      "partial.rs",
+    ],
+    [
+      "Grep",
+      { pattern: "needle", output_mode: "count" },
+      { mode: "count", content: "partial.rs:3", numMatches: 3, numFiles: 1 },
+      "partial.rs:3",
+    ],
+    [
+      "Grep",
+      { pattern: "needle" },
+      { mode: "files_with_matches", filenames: [], numFiles: 0 },
+      "No matches found",
+    ],
   ] as const;
   for (const [name, input, result, expected] of cases) {
     for (const timedOut of [true, false, undefined]) {
-      const fields = buildToolResultFields(false, "", createToolCall("search", name, input), { ...result, ...(timedOut === undefined ? {} : { timedOut }) });
+      const fields = buildToolResultFields(false, "", createToolCall("search", name, input), {
+        ...result,
+        ...(timedOut === undefined ? {} : { timedOut }),
+      });
       assert.equal(fields.status, "completed");
       assert.ok(String(fields.raw_output).includes(expected), JSON.stringify(fields));
       assert.equal(String(fields.raw_output).includes("timed out"), timedOut === true);
-      assert.equal(String(fields.raw_output).includes("results may be incomplete"), timedOut === true);
+      assert.equal(
+        String(fields.raw_output).includes("results may be incomplete"),
+        timedOut === true,
+      );
     }
   }
 });
 
-
 test("CronDelete exposes a loop-wakeup ending only when the SDK reports one", () => {
   for (const value of [true, false, undefined]) {
-    const fields = buildToolResultFields(false, "", createToolCall("delete", "CronDelete", { id: "schedule-1" }),
-      { id: "schedule-1", ...(value === undefined ? {} : { endedLoopWakeup: value }) });
+    const fields = buildToolResultFields(
+      false,
+      "",
+      createToolCall("delete", "CronDelete", { id: "schedule-1" }),
+      { id: "schedule-1", ...(value === undefined ? {} : { endedLoopWakeup: value }) },
+    );
     assert.match(String(fields.raw_output), /schedule-1/);
     assert.equal(String(fields.raw_output).includes("Loop wakeup ended"), value === true);
   }

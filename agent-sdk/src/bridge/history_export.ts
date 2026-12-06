@@ -31,10 +31,7 @@ export async function exportSessionHistory(
   limits: HistoryExportLimits = DEFAULT_HISTORY_EXPORT_LIMITS,
 ): Promise<void> {
   try {
-    const messages = await getSessionTranscriptMessages(
-      sessionId,
-      cwd ? { dir: cwd } : {},
-    );
+    const messages = await getSessionTranscriptMessages(sessionId, cwd ? { dir: cwd } : {});
     const updates = mapSessionMessagesToUpdates(messages);
     let chunk: SessionUpdate[] = [];
     let chunkBytes = 0;
@@ -92,11 +89,7 @@ export async function exportSessionHistory(
       sessionId,
       fields: { error_message: message },
     });
-    emitHistoryExportFailure(
-      sessionId,
-      `failed to load session history: ${message}`,
-      requestId,
-    );
+    emitHistoryExportFailure(sessionId, `failed to load session history: ${message}`, requestId);
   }
 }
 

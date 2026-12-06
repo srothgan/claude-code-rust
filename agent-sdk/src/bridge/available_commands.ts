@@ -91,10 +91,7 @@ function shouldAcceptAvailableCommandsSnapshot(
       reason: "bootstrap source cannot replace dynamic command snapshot",
     };
   }
-  if (
-    source === "init_slash_commands" &&
-    current.source === "session_result_commands"
-  ) {
+  if (source === "init_slash_commands" && current.source === "session_result_commands") {
     return {
       accept: false,
       reason: "init names cannot replace full initialization command metadata",
@@ -120,11 +117,7 @@ export function updateAvailableCommands(
   source: AvailableCommandsSource,
   commands: AvailableCommand[],
 ): boolean {
-  const decision = shouldAcceptAvailableCommandsSnapshot(
-    session,
-    source,
-    commands,
-  );
+  const decision = shouldAcceptAvailableCommandsSnapshot(session, source, commands);
   const currentGeneration = session.availableCommands?.generation ?? 0;
   const nextGeneration = currentGeneration + 1;
   if (!decision.accept) {
@@ -139,8 +132,7 @@ export function updateAvailableCommands(
     return false;
   }
 
-  const dynamicSeen =
-    session.availableCommands?.dynamicSeen === true || isDynamicSource(source);
+  const dynamicSeen = session.availableCommands?.dynamicSeen === true || isDynamicSource(source);
   session.availableCommands = {
     generation: nextGeneration,
     source,
@@ -179,20 +171,15 @@ export function mapSdkSlashCommand(command: unknown): AvailableCommand | null {
         ),
       ]
     : [];
-  const argumentHint =
-    typeof record.argumentHint === "string" ? record.argumentHint : undefined;
+  const argumentHint = typeof record.argumentHint === "string" ? record.argumentHint : undefined;
   const normalizedHint = argumentHint?.trim().toLowerCase();
-  const hasArguments =
-    normalizedHint && normalizedHint !== "none" && normalizedHint !== "[none]";
+  const hasArguments = normalizedHint && normalizedHint !== "none" && normalizedHint !== "[none]";
   return {
     name,
-    description:
-      typeof record.description === "string" ? record.description : "",
+    description: typeof record.description === "string" ? record.description : "",
     input_hint: hasArguments ? argumentHint : undefined,
     ...(aliases.length > 0 ? { aliases } : {}),
-    ...(typeof record.builtin === "boolean"
-      ? { builtin: record.builtin }
-      : {}),
+    ...(typeof record.builtin === "boolean" ? { builtin: record.builtin } : {}),
   };
 }
 

@@ -94,7 +94,9 @@ test("MCP auth monitor cancellation interrupts the production delay before polli
   });
   try {
     let settled = false;
-    void task.then(() => { settled = true; });
+    void task.then(() => {
+      settled = true;
+    });
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(settled, false, "the active monitor must be waiting before cancellation");
     controller.abort();
@@ -152,10 +154,7 @@ test("successful MCP authentication stops polling and a fresh same-server cycle 
       name: "unrelated-pending",
       status: "pending",
     };
-    const status = (
-      state: McpServerStatus["status"],
-      version: string,
-    ): McpServerStatus[] => [
+    const status = (state: McpServerStatus["status"], version: string): McpServerStatus[] => [
       sibling,
       {
         name: "docs",
@@ -164,9 +163,7 @@ test("successful MCP authentication stops polling and a fresh same-server cycle 
       },
     ];
     const script: Array<McpServerStatus[] | Error> = [
-      ...(transientFailure
-        ? [new Error("recoverable selected status read")]
-        : []),
+      ...(transientFailure ? [new Error("recoverable selected status read")] : []),
       status("needs-auth", "first-pending"),
       status("connected", "first-connected"),
       status("pending", "second-pending"),
@@ -209,18 +206,12 @@ test("successful MCP authentication stops polling and a fresh same-server cycle 
         assert.equal(event.session_id, session.sessionId);
         assert.equal(event.source, "mcp_status");
         assert.equal(
-          event.servers.find((server) => server.name === "unrelated-pending")
-            ?.status,
+          event.servers.find((server) => server.name === "unrelated-pending")?.status,
           "pending",
         );
         const target = event.servers.find((server) => server.name === "docs");
-        assert.ok(
-          target,
-          "the selected server is present in its actual emitted snapshot",
-        );
-        return [
-          { status: target.status, version: target.server_info?.version },
-        ];
+        assert.ok(target, "the selected server is present in its actual emitted snapshot");
+        return [{ status: target.status, version: target.server_info?.version }];
       });
     try {
       const first = startMcpAuthSnapshotMonitor(session, "docs", timing);
@@ -228,17 +219,11 @@ test("successful MCP authentication stops polling and a fresh same-server cycle 
       if (transientFailure) {
         await clock.advance(20);
         assert.equal(reads, 1);
-        assert.deepEqual(
-          snapshots(),
-          [],
-          "a rejected read cannot publish a successful status",
-        );
+        assert.deepEqual(snapshots(), [], "a rejected read cannot publish a successful status");
       }
       await clock.advance(20);
       assert.equal(reads, transientFailure ? 2 : 1);
-      assert.deepEqual(snapshots(), [
-        { status: "needs-auth", version: "first-pending" },
-      ]);
+      assert.deepEqual(snapshots(), [{ status: "needs-auth", version: "first-pending" }]);
       await clock.advance(20);
       assert.deepEqual(
         await settles(
@@ -258,40 +243,21 @@ test("successful MCP authentication stops polling and a fresh same-server cycle 
       const firstReads = reads;
       const firstEvents = structuredClone(events);
       await clock.advance(10_000);
-      assert.equal(
-        reads,
-        firstReads,
-        "completed monitoring performs no more SDK reads",
-      );
-      assert.deepEqual(
-        reconnects,
-        [],
-        "completion must not reconnect the pending sibling",
-      );
-      assert.deepEqual(
-        events,
-        firstEvents,
-        "completed monitoring publishes no later snapshot",
-      );
+      assert.equal(reads, firstReads, "completed monitoring performs no more SDK reads");
+      assert.deepEqual(reconnects, [], "completion must not reconnect the pending sibling");
+      assert.deepEqual(events, firstEvents, "completed monitoring publishes no later snapshot");
 
       const second = startMcpAuthSnapshotMonitor(session, "docs", timing);
       tasks.push(second);
       await clock.advance(20);
-      assert.equal(
-        reads,
-        firstReads + 1,
-        "same-server restart must perform new query work",
-      );
+      assert.equal(reads, firstReads + 1, "same-server restart must perform new query work");
       assert.deepEqual(snapshots(), [
         ...firstSnapshots,
         { status: "pending", version: "second-pending" },
       ]);
       await clock.advance(20);
       assert.deepEqual(
-        await settles(
-          second,
-          "the new monitoring cycle must finish independently",
-        ),
+        await settles(second, "the new monitoring cycle must finish independently"),
         { outcome: "completed", attempts: 2 },
       );
       assert.deepEqual(snapshots(), [
@@ -307,8 +273,7 @@ test("successful MCP authentication stops polling and a fresh same-server cycle 
       assert.deepEqual(events, finalEvents);
     } finally {
       session.closing = true;
-      for (const monitor of session.mcpAuthMonitors.values())
-        monitor.controller.abort();
+      for (const monitor of session.mcpAuthMonitors.values()) monitor.controller.abort();
       clock.release();
       await Promise.allSettled(tasks);
       restore();

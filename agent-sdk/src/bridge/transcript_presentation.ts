@@ -19,16 +19,22 @@ export function messageText(message: Record<string, unknown>): string {
   const content = message.content;
   if (typeof content === "string") return content;
   return Array.isArray(content)
-    ? content.flatMap(block => {
-      const record = asRecordOrNull(block);
-      return record?.type === "text" && typeof record.text === "string" ? [record.text] : [];
-    }).join("")
+    ? content
+        .flatMap((block) => {
+          const record = asRecordOrNull(block);
+          return record?.type === "text" && typeof record.text === "string" ? [record.text] : [];
+        })
+        .join("")
     : "";
 }
 
 // Literal searches keep malformed or very large records linear to scan. Tag bodies
 // remain literal: command arguments and task summaries may themselves contain XML.
-function tagAt(text: string, offset: number, name: string): { body: string; end: number } | undefined {
+function tagAt(
+  text: string,
+  offset: number,
+  name: string,
+): { body: string; end: number } | undefined {
   const opening = `<${name}>`;
   if (!text.startsWith(opening, offset)) return undefined;
   const start = offset + opening.length;
@@ -50,8 +56,18 @@ function taskNotification(raw: unknown): Record<string, unknown> | undefined {
     const taskId = field("task-id");
     const status = field("status");
     // A background agent the user stopped is saved as "killed" (Claude Code 2.1.300).
-    if (taskId && (status === "completed" || status === "failed" || status === "stopped" || status === "killed")) {
-      return { subtype: "task_notification", task_id: taskId, status, tool_use_id: field("tool-use-id"), summary: field("summary"), output_file: field("output-file") };
+    if (
+      taskId &&
+      (status === "completed" || status === "failed" || status === "stopped" || status === "killed")
+    ) {
+      return {
+        subtype: "task_notification",
+        task_id: taskId,
+        status,
+        tool_use_id: field("tool-use-id"),
+        summary: field("summary"),
+        output_file: field("output-file"),
+      };
     }
   }
   return undefined;
@@ -88,29 +104,44 @@ export function transcriptPresentation(raw: unknown): TranscriptPresentation {
   if (record?.isCompactSummary === true) return { kind: "hidden" };
   if (record?.type !== "user") return { kind: "conversation" };
   const origin = asRecordOrNull(record.origin);
-  if (origin?.kind === "task-notification" && origin.subkind === undefined &&
-      (origin.producer === undefined || origin.producer === "session-task")) {
+  if (
+    origin?.kind === "task-notification" &&
+    origin.subkind === undefined &&
+    (origin.producer === undefined || origin.producer === "session-task")
+  ) {
     const notification = taskNotification(record.message);
-    return { kind: "task_notification", notification: notification ? { ...notification, run_id: origin.runId } : undefined };
+    return {
+      kind: "task_notification",
+      notification: notification ? { ...notification, run_id: origin.runId } : undefined,
+    };
   }
   // Explicitly authored and external messages retain their literal content,
   // including examples that happen to use Claude's internal tag names.
   if (origin) return { kind: "conversation" };
   for (const message of messageCandidates(record.message)) {
-    if (Array.isArray(message.content) && message.content.some(block => asRecordOrNull(block)?.type !== "text")) continue;
+    if (
+      Array.isArray(message.content) &&
+      message.content.some((block) => asRecordOrNull(block)?.type !== "text")
+    )
+      continue;
     const text = messageText(message).trim();
     // The SDK marks a reminder it adds to the context as metadata, which a
     // SessionMessage carries as `is_meta` (getSubagentMessages keeps such
     // records). A prompt is never marked, so a user who writes these tags keeps them.
     const reminder = tagAt(text, 0, "system-reminder");
-    if (record.is_meta === true && reminder?.end === text.length) return { kind: "system_reminder", text: reminder.body.trim() };
+    if (record.is_meta === true && reminder?.end === text.length)
+      return { kind: "system_reminder", text: reminder.body.trim() };
     const caveat = tagAt(text, 0, "local-command-caveat");
     if (record.isMeta === true && caveat?.end === text.length) return { kind: "hidden" };
     const command = commandText(text);
     if (command !== undefined) return { kind: "command", text: command };
-    for (const [tag, severity] of [["local-command-stdout", "info"], ["local-command-stderr", "error"]] as const) {
+    for (const [tag, severity] of [
+      ["local-command-stdout", "info"],
+      ["local-command-stderr", "error"],
+    ] as const) {
       const output = tagAt(text, 0, tag);
-      if (output?.end === text.length) return { kind: "command_output", text: output.body, severity };
+      if (output?.end === text.length)
+        return { kind: "command_output", text: output.body, severity };
     }
   }
   return { kind: "conversation" };

@@ -26,8 +26,16 @@ export function canonicalModelName(resolved: string | undefined): string | undef
   if (!resolved) return undefined;
   // Native effort persistence strips context and dated/provider spellings.
   // Accept only recognisable resolved Claude IDs; do not guess custom-model identities.
-  const name = resolved.toLowerCase().replace(/\[(?:1|2)m\]$/, "").split("/").at(-1) ?? "";
-  const match = /^(?:(?:[a-z-]+\.)?anthropic\.)?(claude-(?:[a-z]+-\d+(?:-\d{1,2})?|\d+(?:-\d{1,2})?-[a-z]+))(?:-latest|-fast)?(?:-v\d+@\d{8}|[-@]\d{8})?(?:-v\d+(?::\d+)?)?$/.exec(name);
+  const name =
+    resolved
+      .toLowerCase()
+      .replace(/\[(?:1|2)m\]$/, "")
+      .split("/")
+      .at(-1) ?? "";
+  const match =
+    /^(?:(?:[a-z-]+\.)?anthropic\.)?(claude-(?:[a-z]+-\d+(?:-\d{1,2})?|\d+(?:-\d{1,2})?-[a-z]+))(?:-latest|-fast)?(?:-v\d+@\d{8}|[-@]\d{8})?(?:-v\d+(?::\d+)?)?$/.exec(
+      name,
+    );
   return match?.[1];
 }
 
@@ -46,9 +54,7 @@ function normalizeModelKey(id: string): NormalizedModelKey {
   const lower = original.toLowerCase();
   const contextMatch = lower.match(/\[([^[\]]+)\]$/);
   const contextSuffix = contextMatch?.[1];
-  const withoutContext = contextMatch
-    ? lower.slice(0, contextMatch.index)
-    : lower;
+  const withoutContext = contextMatch ? lower.slice(0, contextMatch.index) : lower;
   const withoutPrefix = withoutContext.startsWith("claude-")
     ? withoutContext.slice("claude-".length)
     : withoutContext;
@@ -119,10 +125,7 @@ function modelKeysAreCompatible(leftId: string, rightId: string): boolean {
 function sameContextSuffix(leftId: string, rightId: string): boolean {
   const left = normalizeModelKey(leftId);
   const right = normalizeModelKey(rightId);
-  return (
-    (left.contextSuffix?.toLowerCase() ?? "") ===
-    (right.contextSuffix?.toLowerCase() ?? "")
-  );
+  return (left.contextSuffix?.toLowerCase() ?? "") === (right.contextSuffix?.toLowerCase() ?? "");
 }
 
 function sameFamilyAndVersion(leftId: string, rightId: string): boolean {
@@ -149,8 +152,7 @@ function hasVariantSiblingConflict(
     return false;
   }
 
-  const resolvedContext =
-    normalizeModelKey(resolvedId).contextSuffix?.toLowerCase() ?? "";
+  const resolvedContext = normalizeModelKey(resolvedId).contextSuffix?.toLowerCase() ?? "";
   if (!resolvedContext) {
     return false;
   }
@@ -162,8 +164,7 @@ function hasVariantSiblingConflict(
     if (!sameFamilyAndVersion(entry.id, resolvedId)) {
       return false;
     }
-    const entryContext =
-      normalizeModelKey(entry.id).contextSuffix?.toLowerCase() ?? "";
+    const entryContext = normalizeModelKey(entry.id).contextSuffix?.toLowerCase() ?? "";
     return entryContext === resolvedContext;
   });
 }
@@ -183,9 +184,7 @@ function humanizeModelId(id: string): string {
           ? "Sonnet"
           : "Haiku";
   const versionLabel =
-    normalized.versionParts.length > 0
-      ? ` ${normalized.versionParts.join(".")}`
-      : "";
+    normalized.versionParts.length > 0 ? ` ${normalized.versionParts.join(".")}` : "";
   const contextLabel =
     normalized.contextSuffix?.toLowerCase() === "1m"
       ? " [1M]"
@@ -199,9 +198,7 @@ function shortDisplayNameForModelId(id: string): string {
   return humanizeModelId(id);
 }
 
-function currentModelIsAuthoritative(
-  resolvedId: string,
-): boolean {
+function currentModelIsAuthoritative(resolvedId: string): boolean {
   const resolved = resolvedId.trim();
   if (!resolved || resolved === "Connecting...") {
     return false;
@@ -223,8 +220,7 @@ function resolveCatalogModel(
 
   if (requestedId) {
     const exactRequested = availableModels.find(
-      (entry) =>
-        entry.id === requestedId || entry.resolved_model === requestedId,
+      (entry) => entry.id === requestedId || entry.resolved_model === requestedId,
     );
     if (
       exactRequested &&
@@ -247,28 +243,23 @@ function resolveCatalogModel(
   return compatible.length === 1 ? compatible[0] : undefined;
 }
 
-export function mapAvailableModels(
-  models: ModelInfo[] | undefined,
-): AvailableModel[] {
+export function mapAvailableModels(models: ModelInfo[] | undefined): AvailableModel[] {
   if (!Array.isArray(models)) {
     return [];
   }
 
   return models
-    .filter(
-      (entry): entry is ModelInfo & { value: string; displayName: string } => {
-        return (
-          typeof entry?.value === "string" &&
-          entry.value.trim().length > 0 &&
-          typeof entry.displayName === "string" &&
-          entry.displayName.trim().length > 0
-        );
-      },
-    )
+    .filter((entry): entry is ModelInfo & { value: string; displayName: string } => {
+      return (
+        typeof entry?.value === "string" &&
+        entry.value.trim().length > 0 &&
+        typeof entry.displayName === "string" &&
+        entry.displayName.trim().length > 0
+      );
+    })
     .map((entry) => ({
       id: entry.value,
-      ...(typeof entry.resolvedModel === "string" &&
-      entry.resolvedModel.trim().length > 0
+      ...(typeof entry.resolvedModel === "string" && entry.resolvedModel.trim().length > 0
         ? { resolved_model: entry.resolvedModel.trim() }
         : {}),
       display_name: entry.displayName,
@@ -285,29 +276,19 @@ export function mapAvailableModels(
       ...(typeof entry.supportsAutoMode === "boolean"
         ? { supports_auto_mode: entry.supportsAutoMode }
         : {}),
-      ...(typeof entry.description === "string" &&
-      entry.description.trim().length > 0
+      ...(typeof entry.description === "string" && entry.description.trim().length > 0
         ? { description: entry.description }
         : {}),
     }));
 }
 
-export function resolveCurrentModel(
-  session: ModelMetadataSession,
-): CurrentModel {
+export function resolveCurrentModel(session: ModelMetadataSession): CurrentModel {
   const requestedId = session.requestedModelId?.trim() || undefined;
-  const resolvedId =
-    session.resolvedRuntimeModelId?.trim() ||
-    PENDING_MODEL_ID;
-  const catalogModel = resolveCatalogModel(
-    session.availableModels,
-    resolvedId,
-    requestedId,
-  );
+  const resolvedId = session.resolvedRuntimeModelId?.trim() || PENDING_MODEL_ID;
+  const catalogModel = resolveCatalogModel(session.availableModels, resolvedId, requestedId);
   const runtimeDisplayId = resolvedId || requestedId || PENDING_MODEL_ID;
   const displayNameShort = shortDisplayNameForModelId(runtimeDisplayId);
-  const displayNameLong =
-    catalogModel?.display_name ?? humanizeModelId(runtimeDisplayId);
+  const displayNameLong = catalogModel?.display_name ?? humanizeModelId(runtimeDisplayId);
   return {
     resolved_id: resolvedId,
     display_name_short: displayNameShort,
@@ -329,9 +310,6 @@ export function resolveCurrentModel(
   };
 }
 
-export function currentModelsEqual(
-  left: CurrentModel | undefined,
-  right: CurrentModel,
-): boolean {
+export function currentModelsEqual(left: CurrentModel | undefined, right: CurrentModel): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }

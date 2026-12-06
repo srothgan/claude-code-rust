@@ -8,7 +8,10 @@ const eventsModuleUrl = new URL("./events.js", import.meta.url).href;
 
 const childDeadlineMs = 10_000;
 
-function runWriterInChild(script: string, input: unknown): Promise<{
+function runWriterInChild(
+  script: string,
+  input: unknown,
+): Promise<{
   code: number | null;
   stdout: Buffer;
   stderr: string;
@@ -56,7 +59,9 @@ function runWriterInChild(script: string, input: unknown): Promise<{
       else stop(new Error("writer child exceeded stderr capture limit"));
     });
     child.on("error", (error) => stop(new Error("writer child spawn failed", { cause: error })));
-    child.stdin.on("error", (error) => stop(new Error("writer child input failed", { cause: error })));
+    child.stdin.on("error", (error) =>
+      stop(new Error("writer child input failed", { cause: error })),
+    );
     child.stdout.on("error", stop);
     child.stderr.on("error", stop);
     child.on("close", (code, signal) => {
@@ -64,7 +69,11 @@ function runWriterInChild(script: string, input: unknown): Promise<{
       const diagnostics = Buffer.concat(stderr).toString("utf8");
       // Close follows process exit and complete pipe drainage, including on failure.
       if (failure) {
-        reject(new Error(`${failure.message}; exit=${code}; signal=${signal}; stderr=${diagnostics}`, { cause: failure }));
+        reject(
+          new Error(`${failure.message}; exit=${code}; signal=${signal}; stderr=${diagnostics}`, {
+            cause: failure,
+          }),
+        );
       } else {
         resolve({ code, stdout: Buffer.concat(stdout), stderr: diagnostics });
       }
@@ -123,8 +132,9 @@ const nativeWriteScript = `
 `;
 
 test("protocol events larger than the pipe buffer reach the reader as one complete line", async () => {
-  const message = Array.from({ length: 32_768 }, (_, index) =>
-    `segment ${index}: 🧭漢字 café e\u0301 العربية\n"quoted" \\ end\r\n`,
+  const message = Array.from(
+    { length: 32_768 },
+    (_, index) => `segment ${index}: 🧭漢字 café e\u0301 العربية\n"quoted" \\ end\r\n`,
   ).join("");
   const event = { event: "connection_failed", message } satisfies BridgeEvent;
   const requestId = "large-event-request-evt1-東京";
@@ -143,7 +153,8 @@ test("protocol events larger than the pipe buffer reach the reader as one comple
 
 // This independent record includes multibyte characters before and after the
 // accepted prefix, which deliberately splits the first emoji's UTF-8 encoding.
-const nativeRecord = '{"message":"🧭漢e\u0301\\n\\"quoted\\"\\\\tail","request_id":"native-evt1"}\n';
+const nativeRecord =
+  '{"message":"🧭漢e\u0301\\n\\"quoted\\"\\\\tail","request_id":"native-evt1"}\n';
 const prefixBytes = 14;
 
 test("protocol writer preserves exact UTF-8 bytes across a short write and EAGAIN", async () => {
@@ -172,5 +183,8 @@ test("protocol writer propagates the original terminal error after an accepted p
   assert.equal(report.completed, false, "failed delivery must not report success");
   assert.equal(report.originalError, true, report.error);
   assert.equal(report.code, "EPIPE");
-  assert.deepEqual(Buffer.from(report.accepted, "base64"), Buffer.from(nativeRecord, "utf8").subarray(0, prefixBytes));
+  assert.deepEqual(
+    Buffer.from(report.accepted, "base64"),
+    Buffer.from(nativeRecord, "utf8").subarray(0, prefixBytes),
+  );
 });

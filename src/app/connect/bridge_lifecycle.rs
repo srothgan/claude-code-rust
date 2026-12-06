@@ -14,16 +14,16 @@ use tokio::sync::mpsc;
 use tracing::{Instrument as _, info_span};
 
 use super::event_dispatch::handle_bridge_event;
-use super::{ConnectionSlot, StartConnectionParams, extract_app_error};
+use super::{ConnectionSlot, PrestartedBridge, StartConnectionParams, extract_app_error};
 
-const BRIDGE_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const BRIDGE_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
 #[path = "bridge_lifecycle_audit_tests.rs"]
 mod audit_tests;
 
 pub(super) async fn run_connection_task(
-    params: StartConnectionParams,
+    mut params: StartConnectionParams,
     conn_slot_writer: Rc<std::cell::RefCell<Option<ConnectionSlot>>>,
     mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
 ) {
@@ -49,9 +49,11 @@ pub(super) async fn run_connection_task(
             session_id = %session_id,
         );
 
+        let prestarted = params.prestarted.take();
         let mut bridge = None;
         {
-            let connection = establish_and_drive_bridge(&params, &conn_slot_writer, &mut bridge);
+            let connection =
+                establish_and_drive_bridge(&params, prestarted, &conn_slot_writer, &mut bridge);
             tokio::pin!(connection);
             tokio::select! {
                 () = &mut connection => {}
@@ -84,14 +86,28 @@ pub(super) async fn run_connection_task(
 
 async fn establish_and_drive_bridge(
     params: &StartConnectionParams,
+    prestarted: Option<PrestartedBridge>,
     conn_slot_writer: &Rc<std::cell::RefCell<Option<ConnectionSlot>>>,
     bridge_owner: &mut Option<BridgeClient>,
 ) {
-    let Some(launcher) = resolve_launcher(params).await else {
-        return;
-    };
-    let Some(bridge) = spawn_bridge_client(&params.event_tx, &launcher).await else {
-        return;
+    let bridge = match prestarted {
+        Some(PrestartedBridge { client: Some(client), .. }) => client,
+        // `main` already resolved the launcher; only the early spawn failed.
+        Some(PrestartedBridge { launcher, client: None }) => {
+            let Some(bridge) = spawn_bridge_client(&params.event_tx, &launcher).await else {
+                return;
+            };
+            bridge
+        }
+        None => {
+            let Some(launcher) = resolve_launcher(params).await else {
+                return;
+            };
+            let Some(bridge) = spawn_bridge_client(&params.event_tx, &launcher).await else {
+                return;
+            };
+            bridge
+        }
     };
     let bridge = bridge_owner.insert(bridge);
     drive_bridge_connection(params, conn_slot_writer, bridge).await;
@@ -106,6 +122,15 @@ async fn drive_bridge_connection(
     let connection = bridge.connection();
 
     if !send_initialize_command(params, bridge).await {
+        return;
+    }
+    // The bridge runs lifecycle commands one at a time in arrival order, so the session command
+    // can follow initialize at once instead of a round trip later. The startup picker starts no
+    // session until the user chooses one: its history arrives with initialization. A bridge that
+    // refuses an unsupported SDK rejects the session command too, after the refusal below.
+    if let Some(command) = build_session_command(params)
+        && !send_session_command(params, bridge, command).await
+    {
         return;
     }
     match wait_for_bridge_initialized(
@@ -140,9 +165,6 @@ async fn drive_bridge_connection(
             .await;
             return;
         }
-    }
-    if !send_session_command(params, bridge).await {
-        return;
     }
     publish_connection_slot(conn_slot_writer, &connection);
 
@@ -240,8 +262,11 @@ async fn send_initialize_command(
     true
 }
 
-fn build_session_command(params: &StartConnectionParams) -> CommandEnvelope {
-    if let Some(resume) = params.launch.resume_id() {
+fn build_session_command(params: &StartConnectionParams) -> Option<CommandEnvelope> {
+    if matches!(params.launch, crate::StartupLaunch::SessionPicker) {
+        return None;
+    }
+    Some(if let Some(resume) = params.launch.resume_id() {
         CommandEnvelope {
             request_id: None,
             command: BridgeCommand::ResumeSession {
@@ -261,7 +286,7 @@ fn build_session_command(params: &StartConnectionParams) -> CommandEnvelope {
                 metadata: std::collections::BTreeMap::new(),
             },
         }
-    }
+    })
 }
 
 fn log_session_connect_command_sent(params: &StartConnectionParams, command: &BridgeCommand) {
@@ -291,8 +316,11 @@ fn log_session_connect_command_sent(params: &StartConnectionParams, command: &Br
     }
 }
 
-async fn send_session_command(params: &StartConnectionParams, bridge: &mut BridgeClient) -> bool {
-    let command = build_session_command(params);
+async fn send_session_command(
+    params: &StartConnectionParams,
+    bridge: &mut BridgeClient,
+    command: CommandEnvelope,
+) -> bool {
     if let Err(err) = bridge.send(command.clone()).await {
         emit_connection_failed(
             &params.event_tx,
@@ -498,6 +526,7 @@ mod tests {
             bridge_script: None,
             launch: crate::StartupLaunch::NewSession,
             session_launch_settings: SessionLaunchSettings::default(),
+            prestarted: None,
         };
         let connection = bridge.connection();
         let mut connected_once = false;
@@ -689,8 +718,16 @@ mod launch_command_tests {
                 &app,
                 SessionStartReason::Startup,
             ),
+            prestarted: None,
         };
         serde_json::to_value(build_session_command(&params)).expect("serialize command")
+    }
+
+    #[test]
+    fn the_startup_picker_starts_no_session_before_its_choice() {
+        for args in [&["claude-rs", "--resume"][..], &["claude-rs", "resume", "-n", "Picked"][..]] {
+            assert_eq!(startup_command(args), serde_json::Value::Null, "{args:?}");
+        }
     }
 
     #[test]

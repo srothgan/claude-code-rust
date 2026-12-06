@@ -24,7 +24,31 @@ import test, { mock } from "node:test";
 const { refreshSessionEffort } = await import("./bridge/effort.js");
 import assert from "node:assert/strict";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-const { AsyncQueue, buildApiRetryUpdate, buildRateLimitUpdate, buildRewindConversationPlan, buildQueryOptions, buildPromptUserMessage, resolveClaudeCodeSpawnCommand, generatePersistedSessionTitle, buildSessionMutationOptions, createToolCall, handleTaskSystemMessage, handleSdkMessage, mapRewindFilesResult, mapAvailableAgents, mapAvailableModels, mapSessionMessagesToUpdates, mapSdkSessions, mapMcpServerStatusConfig, parseCommandEnvelope, rewindTargetsFromSessionMessages, updateAvailableCommands, handleReloadPluginsCommand, scheduleBridgeCommand } = await import("./bridge.js");
+const {
+  AsyncQueue,
+  buildApiRetryUpdate,
+  buildRateLimitUpdate,
+  buildRewindConversationPlan,
+  buildQueryOptions,
+  buildPromptUserMessage,
+  resolveClaudeCodeSpawnCommand,
+  generatePersistedSessionTitle,
+  buildSessionMutationOptions,
+  createToolCall,
+  handleTaskSystemMessage,
+  handleSdkMessage,
+  mapRewindFilesResult,
+  mapAvailableAgents,
+  mapAvailableModels,
+  mapSessionMessagesToUpdates,
+  mapSdkSessions,
+  mapMcpServerStatusConfig,
+  parseCommandEnvelope,
+  rewindTargetsFromSessionMessages,
+  updateAvailableCommands,
+  handleReloadPluginsCommand,
+  scheduleBridgeCommand,
+} = await import("./bridge.js");
 import type { SessionState } from "./bridge.js";
 import {
   getSessionMessages,
@@ -32,13 +56,24 @@ import {
   type SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 const { refreshSupportedModesForSession } = await import("./bridge/commands.js");
-const { emitMcpSnapshotEvent, handleMcpSetServersCommand, startMcpAuthSnapshotMonitor } = await import("./bridge/mcp.js");
-const { awaitSessionInitialization, beginSessionClose, closeAllSessions, closeSession, commitDeferredSession, refreshCurrentModel, resolveCurrentModel, sessions, startSessionTasks, updateSessionId } = await import("./bridge/session_lifecycle.js");
+const { emitMcpSnapshotEvent, handleMcpSetServersCommand, startMcpAuthSnapshotMonitor } =
+  await import("./bridge/mcp.js");
+const {
+  awaitSessionInitialization,
+  beginSessionClose,
+  closeAllSessions,
+  closeSession,
+  commitDeferredSession,
+  refreshCurrentModel,
+  resolveCurrentModel,
+  sessions,
+  startSessionTasks,
+  updateSessionId,
+} = await import("./bridge/session_lifecycle.js");
 const { dispatchSideQuestion, closeSideQuestions } = await import("./bridge/side_questions.js");
-const { emitAuthRequired } = await import(
-  "./bridge/error_classification.js"
-);
-const { emitConnectEvent, emitSessionUpdate, replaceProtocolEventWriter, writeEvent } = await import("./bridge/events.js");
+const { emitAuthRequired } = await import("./bridge/error_classification.js");
+const { emitConnectEvent, emitSessionUpdate, replaceProtocolEventWriter, writeEvent } =
+  await import("./bridge/events.js");
 const { emitToolCall, emitToolProgressUpdate, emitToolResultUpdate } = await import(
   "./bridge/tool_calls.js"
 );
@@ -54,7 +89,7 @@ const { handleSessionDataCommand, normalizeStructuredUsage } = await import(
 );
 const { handleLifecycleCommand } = await import("./bridge/command_lifecycle.js");
 
-const {emitAvailableAgentsIfChanged,refreshAvailableAgents}=await import("./bridge/agents.js");
+const { emitAvailableAgentsIfChanged, refreshAvailableAgents } = await import("./bridge/agents.js");
 
 bridgeSdkLoader.deregister();
 const bridgeFixtureTimers = { setTimeout, clearTimeout };
@@ -302,8 +337,11 @@ test("invalid-request dispatch preserves its cause without classifying login gui
 function bridgeDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   let reject!: (reason?: unknown) => void;
-  const promise=new Promise<T>((accept,refuse)=>{resolve=accept;reject=refuse;});
-  return {promise,resolve,reject};
+  const promise = new Promise<T>((accept, refuse) => {
+    resolve = accept;
+    reject = refuse;
+  });
+  return { promise, resolve, reject };
 }
 
 async function boundedBridgeTask<T>(operation: Promise<T>): Promise<T> {
@@ -382,7 +420,7 @@ test("startup failure exclusively survives queued initialization rejection follo
 });
 test("late initialization success cannot reconnect or commit after startup failure before or during metadata reads", async () => {
   for (const deferred of [false, true]) {
-    for (const pause of ["before-initialize", "model-read"]) {
+    for (const pause of ["before-initialize", "settings-read"]) {
       const session = makeSessionState();
       session.connected = false;
       session.deferConnect = deferred;
@@ -405,7 +443,7 @@ test("late initialization success cannot reconnect or commit after startup failu
         initializationResult: () => initialized.promise,
         getSettings: async () => {
           reads++;
-          if (pause === "model-read" && reads === 2) {
+          if (pause === "settings-read" && reads === 1) {
             readEntered.resolve();
             await releaseRead.promise;
           }
@@ -424,7 +462,7 @@ test("late initialization success cannot reconnect or commit after startup failu
         async () => {
           try {
             startSessionTasks(session, "late-success-request");
-            if (pause === "model-read") {
+            if (pause === "settings-read") {
               initialized.resolve(result);
               await boundedBridgeTask(readEntered.promise);
             }
@@ -468,9 +506,7 @@ test("late initialization success cannot reconnect or commit after startup failu
 });
 
 function makeSessionState(): SessionState {
-  const input = new AsyncQueue<
-    import("@anthropic-ai/claude-agent-sdk").SDKUserMessage
-  >();
+  const input = new AsyncQueue<import("@anthropic-ai/claude-agent-sdk").SDKUserMessage>();
   return {
     sessionId: "session-1",
     cwd: "C:/work",
@@ -506,10 +542,17 @@ function makeSessionState(): SessionState {
 
 // The SDK assigns a fresh wrapper UUID per frame; message_start.message.id
 // scopes its ordered content-block boundaries to one API response.
-function activityStream(session: SessionState, event: Record<string, unknown>, parent: string | null = null): void {
+function activityStream(
+  session: SessionState,
+  event: Record<string, unknown>,
+  parent: string | null = null,
+): void {
   handleSdkMessage(session, {
-    type: "stream_event", uuid: crypto.randomUUID(), session_id: session.sessionId,
-    parent_tool_use_id: parent, event,
+    type: "stream_event",
+    uuid: crypto.randomUUID(),
+    session_id: session.sessionId,
+    parent_tool_use_id: parent,
+    event,
   } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
 }
 
@@ -543,7 +586,7 @@ function activityCheckpoint(
 }
 
 function activityPhases(events: ReturnType<typeof captureBridgeEvents>): string[] {
-  return events.flatMap(event => {
+  return events.flatMap((event) => {
     const update = event.update as Record<string, unknown> | undefined;
     return update?.type === "agent_activity_update" ? [String(update.phase)] : [];
   });
@@ -787,12 +830,33 @@ test("per-block assistant frames keep the response open for subsequent thinking 
   const session = makeSessionState();
   const events = captureBridgeEvents(() => {
     activityStream(session, { type: "message_start", message: { id: "msg-blocks" } });
-    activityStream(session, { type: "content_block_start", index: 0, content_block: { type: "thinking" } });
+    activityStream(session, {
+      type: "content_block_start",
+      index: 0,
+      content_block: { type: "thinking" },
+    });
     activityStream(session, { type: "content_block_stop", index: 0 });
-    handleSdkMessage(session, { type: "assistant", parent_tool_use_id: null, message: { id: "msg-blocks", stop_reason: null, content: [{ type: "thinking", thinking: "completed block" }] } } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+    handleSdkMessage(session, {
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-blocks",
+        stop_reason: null,
+        content: [{ type: "thinking", thinking: "completed block" }],
+      },
+    } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
     assert.equal(session.mainAgentResponse?.messageId, "msg-blocks");
-    activityStream(session, { type: "content_block_start", index: 1, content_block: { type: "thinking" } });
-    handleSdkMessage(session, { type: "assistant", parent_tool_use_id: null, aborted: true, message: { id: "msg-blocks", stop_reason: null, content: [] } } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+    activityStream(session, {
+      type: "content_block_start",
+      index: 1,
+      content_block: { type: "thinking" },
+    });
+    handleSdkMessage(session, {
+      type: "assistant",
+      parent_tool_use_id: null,
+      aborted: true,
+      message: { id: "msg-blocks", stop_reason: null, content: [] },
+    } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
   });
   assert.deepEqual(activityPhases(events), ["thinking", "working", "thinking", "working"]);
   assert.equal(session.mainAgentResponse, undefined);
@@ -1441,9 +1505,7 @@ function modeFixture(auto: boolean | undefined, bypass: boolean): SessionState {
   sessions.set(session.sessionId, session);
   return session;
 }
-function publishedModes(
-  events: Array<Record<string, unknown>>,
-): Array<{
+function publishedModes(events: Array<Record<string, unknown>>): Array<{
   session_id: unknown;
   mode: { current_mode_id: string; available_modes: Array<{ id: string; name: string }> };
 }> {
@@ -3036,9 +3098,7 @@ test("mapMcpServerStatusConfig maps unknown config types without throwing", () =
   const mapped = mapMcpServerStatusConfig({
     type: "future-transport",
     url: "future://server",
-  } as unknown as NonNullable<
-    import("@anthropic-ai/claude-agent-sdk").McpServerStatus["config"]
-  >);
+  } as unknown as NonNullable<import("@anthropic-ai/claude-agent-sdk").McpServerStatus["config"]>);
 
   assert.deepEqual(mapped, { type: "unknown", raw_type: "future-transport" });
 });
@@ -3186,14 +3246,7 @@ test("parsed folder reloads refuse malformed structures before dispatch and unsa
   });
 });
 
-
-
-
-
-
-
 // Runs the command against a stubbed query; `during` runs while the reload is in flight.
-
 
 test("parsed styles and skills reloads settle independently in cache-invalidation order with attributable partial failures", async () => {
   for (const failure of ["none", "styles-reject", "skills-throw", "skills-reject"]) {
@@ -3637,12 +3690,20 @@ test("native folder refusal preserves confirmed content and a corrected explicit
 test("an applied folder reload reports host reconciliation failure without offering native retry", async () => {
   const session = makeSessionState();
   let nativeCalls = 0;
-  session.query = { reloadPlugins: async () => {
-    nativeCalls += 1;
-    return { plugins: [{ name: "confirmed", path: session.cwd, source: "confirmed@inline" }], commands: [], agents: [], mcpServers: [], error_count: 1 };
-  } } as unknown as SessionState["query"];
+  session.query = {
+    reloadPlugins: async () => {
+      nativeCalls += 1;
+      return {
+        plugins: [{ name: "confirmed", path: session.cwd, source: "confirmed@inline" }],
+        commands: [],
+        agents: [],
+        mcpServers: [],
+        error_count: 1,
+      };
+    },
+  } as unknown as SessionState["query"];
   const events: Array<Record<string, unknown>> = [];
-  const restore = replaceProtocolEventWriter(line => {
+  const restore = replaceProtocolEventWriter((line) => {
     const event = JSON.parse(line);
     if (event.event === "mcp_snapshot") throw new Error("MCP snapshot delivery failed");
     events.push(event);
@@ -3650,10 +3711,21 @@ test("an applied folder reload reports host reconciliation failure without offer
   try {
     await handleReloadPluginsCommand(session, "reconcile", false, ["confirmed"]);
     assert.equal(nativeCalls, 1);
-    assert.ok(events.some(event => event.event === "plugin_inventory"));
-    assert.deepEqual(events.at(-1), { request_id: "reconcile", event: "runtime_reload_completed", session_id: session.sessionId, error_count: 1, reconciliation_error: "MCP snapshot delivery failed" });
-    assert.equal(events.some(event => event.event === "runtime_reload_failed"), false);
-  } finally { restore(); }
+    assert.ok(events.some((event) => event.event === "plugin_inventory"));
+    assert.deepEqual(events.at(-1), {
+      request_id: "reconcile",
+      event: "runtime_reload_completed",
+      session_id: session.sessionId,
+      error_count: 1,
+      reconciliation_error: "MCP snapshot delivery failed",
+    });
+    assert.equal(
+      events.some((event) => event.event === "runtime_reload_failed"),
+      false,
+    );
+  } finally {
+    restore();
+  }
 });
 
 test("closing during native folder reload suppresses late success and rejection while a live control still publishes", async () => {
@@ -3905,7 +3977,7 @@ test("handleReloadPluginsCommand emits MCP snapshot from reload result", async (
         request_id: "req-reload",
         event: "runtime_reload_completed",
         session_id: "session-1",
-      error_count: 0,
+        error_count: 0,
       },
     ],
   );
@@ -3983,12 +4055,29 @@ test("handleReloadPluginsCommand revalidates stale MCP auth statuses", async () 
   );
 });
 
-function dataCommandDeps():Parameters<typeof handleSessionDataCommand>[2] {
-  return {generatePersistedSessionTitle,buildSessionMutationOptions,rewindTargetsFromSessionMessages,handleRewind:async()=>assert.fail("unexpected rewind delegation")};
+function dataCommandDeps(): Parameters<typeof handleSessionDataCommand>[2] {
+  return {
+    generatePersistedSessionTitle,
+    buildSessionMutationOptions,
+    rewindTargetsFromSessionMessages,
+    handleRewind: async () => assert.fail("unexpected rewind delegation"),
+  };
 }
-async function dispatchData(session:SessionState,command:string,request:string):Promise<Array<Record<string,unknown>>> {
-  const parsed=parseCommandEnvelope(JSON.stringify({command,session_id:session.sessionId,request_id:request}));
-  return captureBridgeEventsAsync(async()=>handleSessionDataCommand(parsed.command as Parameters<typeof handleSessionDataCommand>[0],parsed.requestId,dataCommandDeps()));
+async function dispatchData(
+  session: SessionState,
+  command: string,
+  request: string,
+): Promise<Array<Record<string, unknown>>> {
+  const parsed = parseCommandEnvelope(
+    JSON.stringify({ command, session_id: session.sessionId, request_id: request }),
+  );
+  return captureBridgeEventsAsync(async () =>
+    handleSessionDataCommand(
+      parsed.command as Parameters<typeof handleSessionDataCommand>[0],
+      parsed.requestId,
+      dataCommandDeps(),
+    ),
+  );
 }
 
 test("parsed context requests publish independent bounded percentages and the returned model on the intended session", async () => {
@@ -5492,14 +5581,8 @@ test("a failed scheduled native interrupt reports an operation error and the sam
 });
 
 test("resolveClaudeCodeSpawnCommand preserves commands with path separators", () => {
-  assert.equal(
-    resolveClaudeCodeSpawnCommand("/opt/runtime/bun"),
-    "/opt/runtime/bun",
-  );
-  assert.equal(
-    resolveClaudeCodeSpawnCommand("C:\\runtime\\bun.exe"),
-    "C:\\runtime\\bun.exe",
-  );
+  assert.equal(resolveClaudeCodeSpawnCommand("/opt/runtime/bun"), "/opt/runtime/bun");
+  assert.equal(resolveClaudeCodeSpawnCommand("C:\\runtime\\bun.exe"), "C:\\runtime\\bun.exe");
 });
 
 function spawnOwnedBridgeChild(
@@ -5613,26 +5696,27 @@ test("the real spawn hook remaps bare bun and drains the child executable identi
   }
 });
 
-test("spawned children observe frozen SDK environment authority including absent, disabled and enabled Todo values", async () => {
+test("spawned children observe frozen SDK environment authority including Todo values and a nonblocking MCP default", async () => {
   const keys = ["AUDIT_PARENT_ONLY", "CLAUDE_CODE_ENABLE_TODO_TOOLS"] as const;
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   try {
     process.env.AUDIT_PARENT_ONLY = "MUST-NOT-LEAK";
     for (const row of [
-      { todo: undefined, parent: "1", expected: null },
-      { todo: "0", parent: "1", expected: "0" },
-      { todo: "1", parent: "0", expected: "1" },
+      { todo: undefined, parent: "1", expected: null, mcp: undefined, mcpExpected: "1" },
+      { todo: "0", parent: "1", expected: "0", mcp: "0", mcpExpected: "0" },
+      { todo: "1", parent: "0", expected: "1", mcp: undefined, mcpExpected: "1" },
     ]) {
       process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS = row.parent;
       const env = Object.freeze({
         AUDIT_SDK_SENTINEL: "independent-sdk-value",
         CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "0",
         ...(row.todo === undefined ? {} : { CLAUDE_CODE_ENABLE_TODO_TOOLS: row.todo }),
+        ...(row.mcp === undefined ? {} : { MCP_CONNECTION_NONBLOCKING: row.mcp }),
       });
       const owned = spawnOwnedBridgeChild(
         [
           "-e",
-          "process.stdout.write(JSON.stringify({sentinel:process.env.AUDIT_SDK_SENTINEL,parentOnly:process.env.AUDIT_PARENT_ONLY??null,startup:process.env.CLAUDE_CODE_STARTUP_FAILURE_RESULTS,todo:process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS??null}))",
+          "process.stdout.write(JSON.stringify({sentinel:process.env.AUDIT_SDK_SENTINEL,parentOnly:process.env.AUDIT_PARENT_ONLY??null,startup:process.env.CLAUDE_CODE_STARTUP_FAILURE_RESULTS,todo:process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS??null,mcp:process.env.MCP_CONNECTION_NONBLOCKING??null}))",
         ],
         { env },
       );
@@ -5646,11 +5730,13 @@ test("spawned children observe frozen SDK environment authority including absent
           parentOnly: null,
           startup: "1",
           todo: row.expected,
+          mcp: row.mcpExpected,
         });
         assert.deepEqual(env, {
           AUDIT_SDK_SENTINEL: "independent-sdk-value",
           CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "0",
           ...(row.todo === undefined ? {} : { CLAUDE_CODE_ENABLE_TODO_TOOLS: row.todo }),
+          ...(row.mcp === undefined ? {} : { MCP_CONNECTION_NONBLOCKING: row.mcp }),
         });
       } finally {
         await owned.dispose();
@@ -6101,9 +6187,7 @@ test("handleSdkMessage keeps real tool output when tool_use_summary arrives", ()
     handleSdkMessage(session, {
       type: "tool_use_summary",
       summary: "Show commits on this branch since diverging from main",
-      preceding_tool_use_ids: protectedTools.map(
-        (toolCall) => toolCall.tool_call_id,
-      ),
+      preceding_tool_use_ids: protectedTools.map((toolCall) => toolCall.tool_call_id),
       uuid: "message-summary",
       session_id: "session-1",
     } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
@@ -7741,8 +7825,19 @@ test("TaskCreate publishes its typed task only after the native result and keeps
   const created = publishedTool([...start, ...result], session.sessionId, "create-target");
   assert.equal(created.status, "completed");
   for (const frame of publishedToolFrames(result, session.sessionId, "create-target")) {
-    assert.equal(frame.raw_output, 'Description: Independent created detail\nMetadata: {"phase":"fixture","approved":false}');
-    assert.deepEqual(frame.content, [{ type: "content", content: { type: "text", text: 'Description: Independent created detail\nMetadata: {"phase":"fixture","approved":false}' } }]);
+    assert.equal(
+      frame.raw_output,
+      'Description: Independent created detail\nMetadata: {"phase":"fixture","approved":false}',
+    );
+    assert.deepEqual(frame.content, [
+      {
+        type: "content",
+        content: {
+          type: "text",
+          text: 'Description: Independent created detail\nMetadata: {"phase":"fixture","approved":false}',
+        },
+      },
+    ]);
   }
   assert.doesNotMatch(JSON.stringify(result), /NATIVE-CREATE-SUCCESS-PROSE/);
   const follow = captureBridgeEvents(() =>
@@ -10046,16 +10141,8 @@ test("buildRateLimitUpdate normalizes SDK overage boolean spellings", () => {
     ["new spelling true", { overageInUse: true }, true],
     ["new spelling false", { overageInUse: false }, false],
     ["both spellings true", { isUsingOverage: true, overageInUse: true }, true],
-    [
-      "both spellings false",
-      { isUsingOverage: false, overageInUse: false },
-      false,
-    ],
-    [
-      "conflicting spellings prefer new true",
-      { isUsingOverage: false, overageInUse: true },
-      true,
-    ],
+    ["both spellings false", { isUsingOverage: false, overageInUse: false }, false],
+    ["conflicting spellings prefer new true", { isUsingOverage: false, overageInUse: true }, true],
     [
       "conflicting spellings prefer new false",
       { isUsingOverage: true, overageInUse: false },
@@ -10858,7 +10945,7 @@ test("init plugin diagnostics bound every field and the accepted list while pres
   const oversized = Object.fromEntries(
     fields.map((field) => [
       field.key,
-      field.prefix + field.fill.repeat(1200) + `UNRETAINED-${field.key}-TAIL`,
+      `${field.prefix}${field.fill.repeat(1200)}UNRETAINED-${field.key}-TAIL`,
     ]),
   );
   const errors = [
@@ -10934,19 +11021,107 @@ test("init plugin diagnostics bound every field and the accepted list while pres
 
 for (const boundary of ["close", "identity-change", "conversation-reset"] as const) {
   test(`side-question ${boundary} aborts SDK work and suppresses late NDJSON results`, async () => {
-    const session=makeSessionState();session.sessionId=`side-question-${boundary}-${crypto.randomUUID()}`;const originalId=session.sessionId;sessions.set(originalId,session);
-    const native=commandInitQuery(session,async()=>[]),oldResult=bridgeDeferred<unknown>(),entered=bridgeDeferred<AbortSignal>(),inbox=bridgeEventInbox();
-    const query=session.query as SessionState["query"]&{askSideQuestion?:(question:string,options:{signal:AbortSignal})=>Promise<unknown>};
-    query.askSideQuestion=async function(question,options){assert.equal(this,query);if(question==="OWNED-OLD-QUESTION"){entered.resolve(options.signal);return oldResult.promise;}assert.equal(question,"OWNED-NEW-QUESTION");return {response:"OWNED-NEW-ANSWER",synthetic:false};};
-    const controlQuery={close:()=>{},askSideQuestion:async(question:string)=>{assert.equal(question,"OWNED-NEW-QUESTION");return {response:"OWNED-NEW-ANSWER",synthetic:false};}} as unknown as SessionState["query"];
-    const controlId=`fresh-close-control-${crypto.randomUUID()}`;let newOwner=originalId;
-    const events=await captureBridgeEventsAsync(async()=>{try{
-      dispatchSideQuestion(originalId,session.query,{btwId:"owned-old",question:"OWNED-OLD-QUESTION"});const signal=await boundedBridgeTask(entered.promise);assert.equal(signal.aborted,false);
-      if(boundary==="close")beginSessionClose(session);else if(boundary==="identity-change")updateSessionId(session,`${originalId}-replacement`);else handleSdkMessage(session,{type:"conversation_reset",new_conversation_id:"owned-reset-conversation",uuid:"side-question-reset-source",session_id:session.sessionId} as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
-      assert.equal(signal.aborted,true);oldResult.resolve({response:"MUST-NOT-PUBLISH-LATE-ANSWER",synthetic:false});await boundedBridgeTask(oldResult.promise);await eventLoopCheckpoint();await native.settle();
-      newOwner=boundary==="close"?controlId:session.sessionId;dispatchSideQuestion(newOwner,boundary==="close"?controlQuery:session.query,{btwId:"owned-new",question:"OWNED-NEW-QUESTION"});await boundedBridgeTask(inbox.next(event=>event.event==="btw_result"&&event.session_id===newOwner&&event.btw_id==="owned-new"));
-    }finally{closeSideQuestions(originalId,session.query);closeSideQuestions(session.sessionId,session.query);closeSideQuestions(controlId,controlQuery);beginSessionClose(session);oldResult.resolve({response:"CLEANUP-OLD-ANSWER",synthetic:false});await boundedBridgeTask(oldResult.promise);await eventLoopCheckpoint();await native.settle();await boundedBridgeTask(closeSession(session));for(const id of [originalId,session.sessionId])if(sessions.get(id)===session)sessions.delete(id);inbox.dispose();}},event=>inbox.observe(event));
-    assert.equal(events.some(event=>event.btw_id==="owned-old"),false);assert.doesNotMatch(JSON.stringify(events),/MUST-NOT-PUBLISH-LATE-ANSWER/);assert.deepEqual(events.filter(event=>event.btw_id==="owned-new"),[{event:"btw_result",session_id:newOwner,btw_id:"owned-new",question:"OWNED-NEW-QUESTION",answer:"OWNED-NEW-ANSWER",metadata:{synthetic:false}}]);
+    const session = makeSessionState();
+    session.sessionId = `side-question-${boundary}-${crypto.randomUUID()}`;
+    const originalId = session.sessionId;
+    sessions.set(originalId, session);
+    const native = commandInitQuery(session, async () => []),
+      oldResult = bridgeDeferred<unknown>(),
+      entered = bridgeDeferred<AbortSignal>(),
+      inbox = bridgeEventInbox();
+    const query = session.query as SessionState["query"] & {
+      askSideQuestion?: (question: string, options: { signal: AbortSignal }) => Promise<unknown>;
+    };
+    query.askSideQuestion = async function (question, options) {
+      assert.equal(this, query);
+      if (question === "OWNED-OLD-QUESTION") {
+        entered.resolve(options.signal);
+        return oldResult.promise;
+      }
+      assert.equal(question, "OWNED-NEW-QUESTION");
+      return { response: "OWNED-NEW-ANSWER", synthetic: false };
+    };
+    const controlQuery = {
+      close: () => {},
+      askSideQuestion: async (question: string) => {
+        assert.equal(question, "OWNED-NEW-QUESTION");
+        return { response: "OWNED-NEW-ANSWER", synthetic: false };
+      },
+    } as unknown as SessionState["query"];
+    const controlId = `fresh-close-control-${crypto.randomUUID()}`;
+    let newOwner = originalId;
+    const events = await captureBridgeEventsAsync(
+      async () => {
+        try {
+          dispatchSideQuestion(originalId, session.query, {
+            btwId: "owned-old",
+            question: "OWNED-OLD-QUESTION",
+          });
+          const signal = await boundedBridgeTask(entered.promise);
+          assert.equal(signal.aborted, false);
+          if (boundary === "close") beginSessionClose(session);
+          else if (boundary === "identity-change")
+            updateSessionId(session, `${originalId}-replacement`);
+          else
+            handleSdkMessage(session, {
+              type: "conversation_reset",
+              new_conversation_id: "owned-reset-conversation",
+              uuid: "side-question-reset-source",
+              session_id: session.sessionId,
+            } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+          assert.equal(signal.aborted, true);
+          oldResult.resolve({ response: "MUST-NOT-PUBLISH-LATE-ANSWER", synthetic: false });
+          await boundedBridgeTask(oldResult.promise);
+          await eventLoopCheckpoint();
+          await native.settle();
+          newOwner = boundary === "close" ? controlId : session.sessionId;
+          dispatchSideQuestion(newOwner, boundary === "close" ? controlQuery : session.query, {
+            btwId: "owned-new",
+            question: "OWNED-NEW-QUESTION",
+          });
+          await boundedBridgeTask(
+            inbox.next(
+              (event) =>
+                event.event === "btw_result" &&
+                event.session_id === newOwner &&
+                event.btw_id === "owned-new",
+            ),
+          );
+        } finally {
+          closeSideQuestions(originalId, session.query);
+          closeSideQuestions(session.sessionId, session.query);
+          closeSideQuestions(controlId, controlQuery);
+          beginSessionClose(session);
+          oldResult.resolve({ response: "CLEANUP-OLD-ANSWER", synthetic: false });
+          await boundedBridgeTask(oldResult.promise);
+          await eventLoopCheckpoint();
+          await native.settle();
+          await boundedBridgeTask(closeSession(session));
+          for (const id of [originalId, session.sessionId])
+            if (sessions.get(id) === session) sessions.delete(id);
+          inbox.dispose();
+        }
+      },
+      (event) => inbox.observe(event),
+    );
+    assert.equal(
+      events.some((event) => event.btw_id === "owned-old"),
+      false,
+    );
+    assert.doesNotMatch(JSON.stringify(events), /MUST-NOT-PUBLISH-LATE-ANSWER/);
+    assert.deepEqual(
+      events.filter((event) => event.btw_id === "owned-new"),
+      [
+        {
+          event: "btw_result",
+          session_id: newOwner,
+          btw_id: "owned-new",
+          question: "OWNED-NEW-QUESTION",
+          answer: "OWNED-NEW-ANSWER",
+          metadata: { synthetic: false },
+        },
+      ],
+    );
   });
 }
 
@@ -13132,8 +13307,13 @@ test("native result authentication failures preserve exact login guidance while 
 
 function deferredNotification(toolUseId: string, status = "completed", output = "Fetched page") {
   return {
-    type: "user", origin: { kind: "task-notification" }, uuid: "deferred-result",
-    message: { role: "user", content: `<task-notification>\n<tool-use-id>${toolUseId}</tool-use-id>\n<task-type>tool_call</task-type>\n<status>${status}</status>\n<summary>SDK continuation instructions</summary>\n<result>\n${output}\n</result>\n</task-notification>` },
+    type: "user",
+    origin: { kind: "task-notification" },
+    uuid: "deferred-result",
+    message: {
+      role: "user",
+      content: `<task-notification>\n<tool-use-id>${toolUseId}</tool-use-id>\n<task-type>tool_call</task-type>\n<status>${status}</status>\n<summary>SDK continuation instructions</summary>\n<result>\n${output}\n</result>\n</task-notification>`,
+    },
   };
 }
 
@@ -13809,43 +13989,76 @@ test("SDK package resolution admits compatible initialization and rejects mismat
   }
 });
 
-test("the pinned SDK forwards named options unchanged through the host to a real child", { timeout: 15000 }, async (context) => {
+test("the pinned SDK forwards named options unchanged through the host to a real child", {
+  timeout: 15000,
+}, async (context) => {
   const { fileURLToPath } = await import("node:url");
-  const fixture = fileURLToPath(new URL("../../tests/fixtures/sdk-compatibility-peer.js", import.meta.url));
+  const fixture = fileURLToPath(
+    new URL("../../tests/fixtures/sdk-compatibility-peer.js", import.meta.url),
+  );
   for (const special of [false, true]) {
     const session = makeSessionState();
-    const host = buildQueryOptions({ resolvedSettings: {}, cwd: process.cwd(), launchSettings: {},
-      provisionalSessionId: session.sessionId, input: session.input, canUseTool: async () => ({behavior:"deny",message:"unused"}),
-      claudeCodeExecutable: fixture, enableSdkDebug:false, enableSpawnDebug:false, sessionIdForLogs:()=>session.sessionId });
+    const host = buildQueryOptions({
+      resolvedSettings: {},
+      cwd: process.cwd(),
+      launchSettings: {},
+      provisionalSessionId: session.sessionId,
+      input: session.input,
+      canUseTool: async () => ({ behavior: "deny", message: "unused" }),
+      claudeCodeExecutable: fixture,
+      enableSdkDebug: false,
+      enableSpawnDebug: false,
+      sessionIdForLogs: () => session.sessionId,
+    });
     let generated: string[] | undefined;
-    const sdkQuery = query({prompt:session.input,options:{
-      ...host, executable:"node", persistSession:false, settings:{language:"value with = signs"},
-      ...(special ? {model:"-model with = signs",debugFile:"-debug path=example.log",permissionMode:"plan" as const,
-        settings:{language:""},settingSources:[]} : {}),
-      spawnClaudeCodeProcess(options) {
-        generated = [...options.args];
-        return host.spawnClaudeCodeProcess(options);
+    const sdkQuery = query({
+      prompt: session.input,
+      options: {
+        ...host,
+        executable: "node",
+        persistSession: false,
+        settings: { language: "value with = signs" },
+        ...(special
+          ? {
+              model: "-model with = signs",
+              debugFile: "-debug path=example.log",
+              permissionMode: "plan" as const,
+              settings: { language: "" },
+              settingSources: [],
+            }
+          : {}),
+        spawnClaudeCodeProcess(options) {
+          generated = [...options.args];
+          return host.spawnClaudeCodeProcess(options);
+        },
       },
-    }});
-    context.after(()=>sdkQuery.close());
+    });
+    context.after(() => sdkQuery.close());
     try {
       const commands = await sdkQuery.supportedCommands();
-      const report = commands.find(command=>command.name === "received-argv");
+      const report = commands.find((command) => command.name === "received-argv");
       assert.ok(report);
       assert.ok(generated);
-      assert.equal(generated[0],fixture);
-      assert.deepEqual(JSON.parse(report.description),generated.slice(1));
+      assert.equal(generated[0], fixture);
+      assert.deepEqual(JSON.parse(report.description), generated.slice(1));
       if (special) {
         assert.ok(generated.includes("--model=-model with = signs"));
         assert.ok(generated.includes("--debug-file=-debug path=example.log"));
         assert.ok(generated.includes("--permission-mode=plan"));
         assert.ok(generated.includes("--setting-sources="));
       } else {
-        assert.ok(!generated.some(arg=>arg.startsWith("--model=") || arg.startsWith("--debug-file=")));
+        assert.ok(
+          !generated.some((arg) => arg.startsWith("--model=") || arg.startsWith("--debug-file=")),
+        );
         assert.ok(generated.includes("--setting-sources=user,project,local"));
       }
-      assert.equal(generated[generated.indexOf("--settings")+1],special ? '{"language":""}' : '{"language":"value with = signs"}');
-    } finally {sdkQuery.close();}
+      assert.equal(
+        generated[generated.indexOf("--settings") + 1],
+        special ? '{"language":""}' : '{"language":"value with = signs"}',
+      );
+    } finally {
+      sdkQuery.close();
+    }
   }
 });
 
@@ -13896,51 +14109,120 @@ test("usage attribution preserves both windows and future keys in the emitted re
     assert.equal(snapshot.activity_week?.request_count, 100);
   });
 });
-test("pinned SDK preserves supplied citations and the host delivers streamed and saved text once", {timeout:15000}, async (context) => {
+test("pinned SDK preserves supplied citations and the host delivers streamed and saved text once", {
+  timeout: 15000,
+}, async (context) => {
   // This peer checks transport and host consumers. settings_runtime.test.ts
   // separately exercises the native producer with actual API citation deltas.
-  const {fileURLToPath} = await import("node:url");
-  const fixture = fileURLToPath(new URL("../../tests/fixtures/sdk-compatibility-peer.js",import.meta.url));
+  const { fileURLToPath } = await import("node:url");
+  const fixture = fileURLToPath(
+    new URL("../../tests/fixtures/sdk-compatibility-peer.js", import.meta.url),
+  );
   const session = makeSessionState();
-  const host = buildQueryOptions({resolvedSettings:{},cwd:process.cwd(),launchSettings:{},provisionalSessionId:session.sessionId,
-    input:session.input,canUseTool:async()=>({behavior:"deny",message:"unused"}),claudeCodeExecutable:fixture,
-    enableSdkDebug:false,enableSpawnDebug:false,sessionIdForLogs:()=>session.sessionId});
-  const sdkQuery = query({prompt:"COMPAT-CITATIONS",options:{...host,executable:"node",persistSession:false}});
-  context.after(()=>sdkQuery.close());
+  const host = buildQueryOptions({
+    resolvedSettings: {},
+    cwd: process.cwd(),
+    launchSettings: {},
+    provisionalSessionId: session.sessionId,
+    input: session.input,
+    canUseTool: async () => ({ behavior: "deny", message: "unused" }),
+    claudeCodeExecutable: fixture,
+    enableSdkDebug: false,
+    enableSpawnDebug: false,
+    sessionIdForLogs: () => session.sessionId,
+  });
+  const sdkQuery = query({
+    prompt: "COMPAT-CITATIONS",
+    options: { ...host, executable: "node", persistSession: false },
+  });
+  context.after(() => sdkQuery.close());
   const completed: SessionMessage[] = [];
   let citationDeltaSeen = false;
   try {
-    const events = await captureBridgeEventsAsync(async()=>{
+    const events = await captureBridgeEventsAsync(async () => {
       for await (const message of sdkQuery) {
-        if (message.type === "stream_event" && message.event.type === "content_block_delta" && message.event.delta.type === "citations_delta") citationDeltaSeen = true;
+        if (
+          message.type === "stream_event" &&
+          message.event.type === "content_block_delta" &&
+          message.event.delta.type === "citations_delta"
+        )
+          citationDeltaSeen = true;
         if (message.type === "assistant") {
-          assert.deepEqual(message.message.content,[{type:"text",text:"Evidence: [source](https://example.test/source).",citations:[{
-            type:"web_search_result_location",url:"https://example.test/citation-only",title:"Metadata source",encrypted_index:"fixture-only",cited_text:"Evidence",
-          }]}]);
-          completed.push({...message,parent_agent_id:null});
+          assert.deepEqual(message.message.content, [
+            {
+              type: "text",
+              text: "Evidence: [source](https://example.test/source).",
+              citations: [
+                {
+                  type: "web_search_result_location",
+                  url: "https://example.test/citation-only",
+                  title: "Metadata source",
+                  encrypted_index: "fixture-only",
+                  cited_text: "Evidence",
+                },
+              ],
+            },
+          ]);
+          completed.push({ ...message, parent_agent_id: null });
         }
-        handleSdkMessage(session,message);
+        handleSdkMessage(session, message);
         if (message.type === "result") break;
       }
     });
     assert.ok(citationDeltaSeen);
-    assert.equal(completed.length,1);
-    const live = events.flatMap(event=>{const update=event.update as import("./types.js").SessionUpdate|undefined;return update?.type === "agent_message_chunk" ? [update.content] : [];});
-    assert.deepEqual(live,[{type:"text",text:"Evidence: "},{type:"text",text:"[source](https://example.test/source)."}]);
-    assert.equal(events.filter(event=>event.event === "turn_complete").length,1);
-    const saved = await getSessionMessages("11111111-1111-4111-8111-111111111111",{dir:process.cwd(),sessionStore:{
-      load:async()=>[{type:"assistant",uuid:"22222222-2222-4222-8222-222222222222",parentUuid:null,
-        sessionId:"11111111-1111-4111-8111-111111111111",isSidechain:false,timestamp:"2026-10-18T12:00:00Z",message:completed[0].message}],
-      append:async()=>assert.fail("history reads must not write"),
-    }});
-    assert.equal(saved.length,1);
-    assert.deepEqual(saved[0].message,completed[0].message);
-    const replay = mapSessionMessagesToUpdates(saved).filter(update=>update.type === "agent_message_chunk");
-    assert.deepEqual(replay.map(update=>update.content),[{type:"text",text:"Evidence: [source](https://example.test/source)."}]);
+    assert.equal(completed.length, 1);
+    const live = events.flatMap((event) => {
+      const update = event.update as import("./types.js").SessionUpdate | undefined;
+      return update?.type === "agent_message_chunk" ? [update.content] : [];
+    });
+    assert.deepEqual(live, [
+      { type: "text", text: "Evidence: " },
+      { type: "text", text: "[source](https://example.test/source)." },
+    ]);
+    assert.equal(events.filter((event) => event.event === "turn_complete").length, 1);
+    const saved = await getSessionMessages("11111111-1111-4111-8111-111111111111", {
+      dir: process.cwd(),
+      sessionStore: {
+        load: async () => [
+          {
+            type: "assistant",
+            uuid: "22222222-2222-4222-8222-222222222222",
+            parentUuid: null,
+            sessionId: "11111111-1111-4111-8111-111111111111",
+            isSidechain: false,
+            timestamp: "2026-10-18T12:00:00Z",
+            message: completed[0].message,
+          },
+        ],
+        append: async () => assert.fail("history reads must not write"),
+      },
+    });
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].message, completed[0].message);
+    const replay = mapSessionMessagesToUpdates(saved).filter(
+      (update) => update.type === "agent_message_chunk",
+    );
+    assert.deepEqual(
+      replay.map((update) => update.content),
+      [{ type: "text", text: "Evidence: [source](https://example.test/source)." }],
+    );
     // Completed-only replies also keep the same visible text without needing deltas.
-    const fallback = captureBridgeEvents(()=>handleSdkMessage(makeSessionState(),completed[0] as import("@anthropic-ai/claude-agent-sdk").SDKMessage));
-    assert.deepEqual(fallback.flatMap(event=>{const update=event.update as import("./types.js").SessionUpdate|undefined;return update?.type === "agent_message_chunk" ? [update.content] : [];}),replay.map(update=>update.content));
-  } finally {sdkQuery.close();}
+    const fallback = captureBridgeEvents(() =>
+      handleSdkMessage(
+        makeSessionState(),
+        completed[0] as import("@anthropic-ai/claude-agent-sdk").SDKMessage,
+      ),
+    );
+    assert.deepEqual(
+      fallback.flatMap((event) => {
+        const update = event.update as import("./types.js").SessionUpdate | undefined;
+        return update?.type === "agent_message_chunk" ? [update.content] : [];
+      }),
+      replay.map((update) => update.content),
+    );
+  } finally {
+    sdkQuery.close();
+  }
 });
 
 function savedRecord(type: string, uuid: string, message: unknown): SessionMessage {
@@ -14183,9 +14465,7 @@ test("mapSessionMessagesToUpdates preserves parallel tool results", () => {
   ]);
 
   const toolCalls = updates.filter((update) => update.type === "tool_call");
-  const toolUpdates = updates.filter(
-    (update) => update.type === "tool_call_update",
-  );
+  const toolUpdates = updates.filter((update) => update.type === "tool_call_update");
 
   assert.deepEqual(
     toolCalls.map((update) => update.tool_call.tool_call_id),
@@ -14508,7 +14788,9 @@ test("native background inventory replaces only its own tasks and publishes ambi
   assert.deepEqual(Object.keys(byId).sort(), ["new-background", "retained-background"]);
   assert.equal(byId["retained-background"]?.description, "INDEPENDENT-AMBIENT-FALSE");
   assert.equal(byId["retained-background"]?.status, "in_progress");
-  const retainedMetadata = byId["retained-background"]?.metadata as Record<string, unknown> | undefined;
+  const retainedMetadata = byId["retained-background"]?.metadata as
+    | Record<string, unknown>
+    | undefined;
   const newMetadata = byId["new-background"]?.metadata as Record<string, unknown> | undefined;
   assert.ok(retainedMetadata);
   assert.ok(newMetadata);
@@ -15430,9 +15712,7 @@ test("observed runtime identity selects its own catalog capabilities instead of 
 });
 
 function userDialogHandlerForTest(): NonNullable<Options["onUserDialog"]> {
-  const input = new AsyncQueue<
-    import("@anthropic-ai/claude-agent-sdk").SDKUserMessage
-  >();
+  const input = new AsyncQueue<import("@anthropic-ai/claude-agent-sdk").SDKUserMessage>();
   const options = buildQueryOptions({
     resolvedSettings: {},
     cwd: "C:/work",
@@ -15857,7 +16137,13 @@ test("Ultracode commands validate explicit boolean payloads", () => {
     assert.deepEqual(parseCommandEnvelope(JSON.stringify(command)).command, command);
   }
   for (const enabled of [undefined, "on", 1, null]) {
-    assert.throws(() => parseCommandEnvelope(JSON.stringify({ command: "set_ultracode", session_id: "session-1", enabled })), /enabled must be a boolean/);
+    assert.throws(
+      () =>
+        parseCommandEnvelope(
+          JSON.stringify({ command: "set_ultracode", session_id: "session-1", enabled }),
+        ),
+      /enabled must be a boolean/,
+    );
   }
   const refresh = { command: "refresh_ultracode", session_id: "session-1" };
   assert.deepEqual(parseCommandEnvelope(JSON.stringify(refresh)).command, refresh);
@@ -16857,29 +17143,131 @@ test("native notice publications preserve scoped identity and future presentatio
 });
 
 test("historical SDK notices retain metadata in the replay projection", () => {
-  const updates = mapSessionMessagesToUpdates([{ type: "system", uuid: "old-notice", session_id: "session-1", message: {
-    type: "system", subtype: "notification", session_id: "session-1", uuid: "old-notice", key: "replaceable", text: "Historical notice", priority: "future-priority", timeout_ms: 0,
-  } }] as unknown as SessionMessage[]);
-  assert.deepEqual(updates, [{ type: "notification_update", replay: true, notification: {
-    origin: "sdk_notice", session_id: "session-1", uuid: "old-notice", key: "replaceable", text: "Historical notice", priority: "future-priority", timeout_ms: 0,
-  } }]);
+  const updates = mapSessionMessagesToUpdates([
+    {
+      type: "system",
+      uuid: "old-notice",
+      session_id: "session-1",
+      message: {
+        type: "system",
+        subtype: "notification",
+        session_id: "session-1",
+        uuid: "old-notice",
+        key: "replaceable",
+        text: "Historical notice",
+        priority: "future-priority",
+        timeout_ms: 0,
+      },
+    },
+  ] as unknown as SessionMessage[]);
+  assert.deepEqual(updates, [
+    {
+      type: "notification_update",
+      replay: true,
+      notification: {
+        origin: "sdk_notice",
+        session_id: "session-1",
+        uuid: "old-notice",
+        key: "replaceable",
+        text: "Historical notice",
+        priority: "future-priority",
+        timeout_ms: 0,
+      },
+    },
+  ]);
 });
 
 for (const action of ["accept", "decline", "cancel"] as const) {
-  test(`elicitation ${action} preserves published schema and parsed native answers without disturbing another callback`,async()=>{
-    await withCommandTargets(async(target)=>{
-      const {elicitation}=interactionCallbacks(target);const abort=new AbortController(),siblingAbort=new AbortController();const observed:Array<Record<string,unknown>>=[];
-      const events=await captureBridgeEventsAsync(async()=>{try{
-        let siblingSettled=false;const sibling=elicitation(typedForm,{requestId:"typed-sibling",signal:siblingAbort.signal}).then(value=>{siblingSettled=true;return value;});
-        const pending=elicitation(typedForm,{requestId:"typed-target",signal:abort.signal});const published=interactionRequest(observed,"elicitation_request","typed-target");
-        assert.deepEqual(published,{event:"elicitation_request",session_id:target.sessionId,request:{request_id:"typed-target",field_order:["zero","no","blank","tags"],server_name:"independent-forms",message:"Independent typed form",mode:"form",requested_schema:typedForm.requestedSchema}});
-        answerElicitation(published,action,typedAnswers);assert.deepEqual(await boundedBridgeTask(pending),action==="accept"?{action:"accept",content:typedAnswers}:{action});
-        const before=observed.length;answerElicitation(published,action,typedAnswers);abort.abort();await Promise.resolve();assert.equal(observed.length,before);assert.equal(siblingSettled,false);
-        answerElicitation(interactionRequest(observed,"elicitation_request","typed-sibling"),"accept",typedAnswers);assert.deepEqual(await boundedBridgeTask(sibling),{action:"accept",content:typedAnswers});
-        if(action==="accept")for(const content of [{},undefined]){const id=content===undefined?"omitted":"empty";const result=elicitation(typedForm,{requestId:id,signal:siblingAbort.signal});answerElicitation(interactionRequest(observed,"elicitation_request",id),"accept",content);assert.deepEqual(await boundedBridgeTask(result),content===undefined?{action:"accept"}:{action:"accept",content:{}});}
-      }finally{abort.abort();siblingAbort.abort();}},event=>observed.push(event));
-      const ids=action==="accept"?["typed-target","typed-sibling","empty","omitted"]:["typed-target","typed-sibling"];
-      assert.deepEqual(events.filter(event=>event.event==="elicitation_settled"),ids.map(request_id=>({event:"elicitation_settled",session_id:target.sessionId,settlement:{request_id,session_closing:false}})));
+  test(`elicitation ${action} preserves published schema and parsed native answers without disturbing another callback`, async () => {
+    await withCommandTargets(async (target) => {
+      const { elicitation } = interactionCallbacks(target);
+      const abort = new AbortController(),
+        siblingAbort = new AbortController();
+      const observed: Array<Record<string, unknown>> = [];
+      const events = await captureBridgeEventsAsync(
+        async () => {
+          try {
+            let siblingSettled = false;
+            const sibling = elicitation(typedForm, {
+              requestId: "typed-sibling",
+              signal: siblingAbort.signal,
+            }).then((value) => {
+              siblingSettled = true;
+              return value;
+            });
+            const pending = elicitation(typedForm, {
+              requestId: "typed-target",
+              signal: abort.signal,
+            });
+            const published = interactionRequest(observed, "elicitation_request", "typed-target");
+            assert.deepEqual(published, {
+              event: "elicitation_request",
+              session_id: target.sessionId,
+              request: {
+                request_id: "typed-target",
+                field_order: ["zero", "no", "blank", "tags"],
+                server_name: "independent-forms",
+                message: "Independent typed form",
+                mode: "form",
+                requested_schema: typedForm.requestedSchema,
+              },
+            });
+            answerElicitation(published, action, typedAnswers);
+            assert.deepEqual(
+              await boundedBridgeTask(pending),
+              action === "accept" ? { action: "accept", content: typedAnswers } : { action },
+            );
+            const before = observed.length;
+            answerElicitation(published, action, typedAnswers);
+            abort.abort();
+            await Promise.resolve();
+            assert.equal(observed.length, before);
+            assert.equal(siblingSettled, false);
+            answerElicitation(
+              interactionRequest(observed, "elicitation_request", "typed-sibling"),
+              "accept",
+              typedAnswers,
+            );
+            assert.deepEqual(await boundedBridgeTask(sibling), {
+              action: "accept",
+              content: typedAnswers,
+            });
+            if (action === "accept")
+              for (const content of [{}, undefined]) {
+                const id = content === undefined ? "omitted" : "empty";
+                const result = elicitation(typedForm, {
+                  requestId: id,
+                  signal: siblingAbort.signal,
+                });
+                answerElicitation(
+                  interactionRequest(observed, "elicitation_request", id),
+                  "accept",
+                  content,
+                );
+                assert.deepEqual(
+                  await boundedBridgeTask(result),
+                  content === undefined ? { action: "accept" } : { action: "accept", content: {} },
+                );
+              }
+          } finally {
+            abort.abort();
+            siblingAbort.abort();
+          }
+        },
+        (event) => observed.push(event),
+      );
+      const ids =
+        action === "accept"
+          ? ["typed-target", "typed-sibling", "empty", "omitted"]
+          : ["typed-target", "typed-sibling"];
+      assert.deepEqual(
+        events.filter((event) => event.event === "elicitation_settled"),
+        ids.map((request_id) => ({
+          event: "elicitation_settled",
+          session_id: target.sessionId,
+          settlement: { request_id, session_closing: false },
+        })),
+      );
     });
   });
 }
@@ -17378,281 +17766,271 @@ test("elicitation answer values never enter detailed bridge diagnostics", async 
     logBridgeCommandReceived(command);
     handleElicitationResponse(command);
   `;
-  const result = spawnSync(process.execPath,["--input-type=module","-e",script],{env:{...process.env,CLAUDE_RS_BRIDGE_DIAGNOSTICS:"1"},encoding:"utf8"});
-  assert.equal(result.status,0,result.stderr);
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    env: { ...process.env, CLAUDE_RS_BRIDGE_DIAGNOSTICS: "1" },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
   assert.ok(result.stderr.includes("elicitation_response_applied"));
   assert.ok(!result.stderr.includes("DO-NOT-LOG-THIS"));
   assert.ok(!result.stderr.includes("password"));
 });
 
 test("Ultracode completion after the effort refresh cannot report obsolete inactive-request feedback", async () => {
-	for (const transition of ["observation", "replacement", "close"])
-		await withCommandTargets(async (target, peer) => {
-			const fixture = commandInitQuery(target, async () => []);
-			const entered = bridgeDeferred<void>(),
-				release = bridgeDeferred<void>();
-			const inactive = {
-				applied: {
-					model: "haiku",
-					effort: "medium",
-					ultracodeAvailable: false,
-					ultracodeRequested: true,
-					ultracode: false,
-				},
-			};
-			const disabled = {
-				applied: {
-					model: "haiku",
-					effort: "low",
-					ultracodeAvailable: true,
-					ultracodeRequested: false,
-					ultracode: false,
-				},
-			};
-			let reads = 0,
-				pending: Promise<void> | undefined;
-			const calls: unknown[] = [];
-			Object.assign(target.query, {
-				applyFlagSettings: async (flags: unknown) => {
-					calls.push(flags);
-				},
-				getSettings: async () => {
-					if (++reads === 1) return inactive;
-					if (reads === 2) {
-						entered.resolve();
-						await release.promise;
-						return inactive;
-					}
-					return disabled;
-				},
-			});
-			const observed: Array<Record<string, unknown>> = [];
-			const events = await captureBridgeEventsAsync(
-				async () => {
-					try {
-						pending = dispatchControl({
-							command: "set_ultracode",
-							session_id: target.sessionId,
-							request_id: "old-inactive-request",
-							enabled: true,
-						});
-						await boundedBridgeTask(entered.promise);
-						assert.deepEqual(calls, [{ ultracode: true }]);
-						assert.ok(
-							observed.some(
-								(event) =>
-									(
-										event.update as
-											| { ultracode?: { requested: boolean } }
-											| undefined
-									)?.ultracode?.requested === true,
-							),
-						);
-						if (transition === "observation") {
-							handleSdkMessage(target, {
-								type: "conversation_reset",
-								new_conversation_id: "new-ultracode-conversation",
-							} as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
-							await fixture.settle();
-							assert.ok(
-								observed.some(
-									(event) =>
-										(
-											event.update as
-												| { ultracode?: { requested: boolean } }
-												| undefined
-										)?.ultracode?.requested === false,
-								),
-							);
-						} else if (transition === "replacement")
-							updateSessionId(
-								target,
-								`effort-replacement-${crypto.randomUUID()}`,
-							);
-						else beginSessionClose(target);
-						release.resolve();
-						await boundedBridgeTask(pending);
-						await fixture.settle();
-					} finally {
-						release.resolve();
-						if (pending) await boundedBridgeTask(pending);
-						await fixture.settle();
-					}
-				},
-				(event) => observed.push(event),
-			);
-			assert.equal(
-				events.some(
-					(event) =>
-						event.event === "slash_error" &&
-						event.request_id === "old-inactive-request",
-				),
-				false,
-			);
-			const live = transition === "close" ? peer : target;
-			Object.assign(live.query, {
-				applyFlagSettings: async () => {},
-				getSettings: async () => inactive,
-			});
-			const control = await captureBridgeEventsAsync(() =>
-				dispatchControl({
-					command: "set_ultracode",
-					session_id: live.sessionId,
-					request_id: "current-inactive-request",
-					enabled: true,
-				}),
-			);
-			assert.ok(
-				control.some(
-					(event) =>
-						event.event === "slash_error" &&
-						event.session_id === live.sessionId &&
-						event.request_id === "current-inactive-request",
-				),
-			);
-		});
+  for (const transition of ["observation", "replacement", "close"])
+    await withCommandTargets(async (target, peer) => {
+      const fixture = commandInitQuery(target, async () => []);
+      const entered = bridgeDeferred<void>(),
+        release = bridgeDeferred<void>();
+      const inactive = {
+        applied: {
+          model: "haiku",
+          effort: "medium",
+          ultracodeAvailable: false,
+          ultracodeRequested: true,
+          ultracode: false,
+        },
+      };
+      const disabled = {
+        applied: {
+          model: "haiku",
+          effort: "low",
+          ultracodeAvailable: true,
+          ultracodeRequested: false,
+          ultracode: false,
+        },
+      };
+      let reads = 0,
+        pending: Promise<void> | undefined;
+      const calls: unknown[] = [];
+      Object.assign(target.query, {
+        applyFlagSettings: async (flags: unknown) => {
+          calls.push(flags);
+        },
+        getSettings: async () => {
+          if (++reads === 1) return inactive;
+          if (reads === 2) {
+            entered.resolve();
+            await release.promise;
+            return inactive;
+          }
+          return disabled;
+        },
+      });
+      const observed: Array<Record<string, unknown>> = [];
+      const events = await captureBridgeEventsAsync(
+        async () => {
+          try {
+            pending = dispatchControl({
+              command: "set_ultracode",
+              session_id: target.sessionId,
+              request_id: "old-inactive-request",
+              enabled: true,
+            });
+            await boundedBridgeTask(entered.promise);
+            assert.deepEqual(calls, [{ ultracode: true }]);
+            assert.ok(
+              observed.some(
+                (event) =>
+                  (event.update as { ultracode?: { requested: boolean } } | undefined)?.ultracode
+                    ?.requested === true,
+              ),
+            );
+            if (transition === "observation") {
+              handleSdkMessage(target, {
+                type: "conversation_reset",
+                new_conversation_id: "new-ultracode-conversation",
+              } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+              await fixture.settle();
+              assert.ok(
+                observed.some(
+                  (event) =>
+                    (event.update as { ultracode?: { requested: boolean } } | undefined)?.ultracode
+                      ?.requested === false,
+                ),
+              );
+            } else if (transition === "replacement")
+              updateSessionId(target, `effort-replacement-${crypto.randomUUID()}`);
+            else beginSessionClose(target);
+            release.resolve();
+            await boundedBridgeTask(pending);
+            await fixture.settle();
+          } finally {
+            release.resolve();
+            if (pending) await boundedBridgeTask(pending);
+            await fixture.settle();
+          }
+        },
+        (event) => observed.push(event),
+      );
+      assert.equal(
+        events.some(
+          (event) => event.event === "slash_error" && event.request_id === "old-inactive-request",
+        ),
+        false,
+      );
+      const live = transition === "close" ? peer : target;
+      Object.assign(live.query, {
+        applyFlagSettings: async () => {},
+        getSettings: async () => inactive,
+      });
+      const control = await captureBridgeEventsAsync(() =>
+        dispatchControl({
+          command: "set_ultracode",
+          session_id: live.sessionId,
+          request_id: "current-inactive-request",
+          enabled: true,
+        }),
+      );
+      assert.ok(
+        control.some(
+          (event) =>
+            event.event === "slash_error" &&
+            event.session_id === live.sessionId &&
+            event.request_id === "current-inactive-request",
+        ),
+      );
+    });
 });
 
 test("confirmed native receipts and literal REPL channels survive live wire delivery and saved result projection", async () => {
-	const { readFileSync } = await import("node:fs");
-	const rows = JSON.parse(
-		readFileSync(
-			new URL(
-				"../../tests/fixtures/sdk-confirmed-tool-results.json",
-				import.meta.url,
-			),
-			"utf8",
-		),
-	) as Array<{
-		id: string;
-		tool: string;
-		input: Record<string, unknown>;
-		result: Record<string, unknown>;
-		fields: Array<[string, string]>;
-		text: string;
-	}>;
-	const session = makeSessionState();
-	session.sessionId = "confirmed-receipt-wire";
-	for (const row of rows) {
-		const launch = {
-			type: "assistant",
-			uuid: `${row.id}-launch`,
-			session_id: session.sessionId,
-			parent_tool_use_id: null,
-			message: {
-				role: "assistant",
-				content: [
-					{ type: "tool_use", id: row.id, name: row.tool, input: row.input },
-				],
-			},
-		};
-		const completion = {
-			type: "user",
-			uuid: `${row.id}-result`,
-			session_id: session.sessionId,
-			parent_tool_use_id: null,
-			message: {
-				role: "user",
-				content: [
-					{
-						type: "tool_result",
-						tool_use_id: row.id,
-						content: "MODEL-FACING-FALLBACK",
-					},
-				],
-			},
-			toolUseResult: row.result,
-		};
-		const events = captureBridgeEvents(() => {
-			for (const frame of [launch, completion])
-				handleSdkMessage(
-					session,
-					frame as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage,
-				);
-		});
-		const live = publishedTool(events, session.sessionId, row.id);
-		const replay = mapSessionMessagesToUpdates([
-			launch,
-			{
-				...completion,
-				toolUseResult: undefined,
-				message: {
-					role: "user",
-					content: [
-						{
-							type: "tool_result",
-							tool_use_id: row.id,
-							content: JSON.stringify(row.result),
-						},
-					],
-				},
-			},
-		] as unknown as SessionMessage[]);
-		const saved = replay
-			.filter(
-				(update) =>
-					update.type === "tool_call_update" &&
-					update.tool_call_update.tool_call_id === row.id,
-			)
-			.at(-1);
-		assert.ok(saved?.type === "tool_call_update");
-		for (const output of [live, saved.tool_call_update.fields]) {
-			assert.equal(output.status, "completed");
-			assert.equal(output.raw_output, row.text);
-			assert.deepEqual(
-				(
-					output.output_metadata as
-						| import("./types.js").ToolOutputMetadata
-						| undefined
-				)?.presentation,
-				{
-					sections: [
-						{
-							fields: row.fields.map(([label, value]) => ({
-								label,
-								value: { type: "text", value },
-							})),
-						},
-					],
-				},
-			);
-			assert.doesNotMatch(
-				JSON.stringify({
-					content: output.content,
-					raw_output: output.raw_output,
-					metadata: output.output_metadata,
-				}),
-				/MODEL-FACING-FALLBACK|PRIVATE-IMAGE|PRIVATE-DOCUMENT|REQUESTED-CODE/,
-			);
-		}
-	}
+  const { readFileSync } = await import("node:fs");
+  const rows = JSON.parse(
+    readFileSync(
+      new URL("../../tests/fixtures/sdk-confirmed-tool-results.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Array<{
+    id: string;
+    tool: string;
+    input: Record<string, unknown>;
+    result: Record<string, unknown>;
+    fields: Array<[string, string]>;
+    text: string;
+  }>;
+  const session = makeSessionState();
+  session.sessionId = "confirmed-receipt-wire";
+  for (const row of rows) {
+    const launch = {
+      type: "assistant",
+      uuid: `${row.id}-launch`,
+      session_id: session.sessionId,
+      parent_tool_use_id: null,
+      message: {
+        role: "assistant",
+        content: [{ type: "tool_use", id: row.id, name: row.tool, input: row.input }],
+      },
+    };
+    const completion = {
+      type: "user",
+      uuid: `${row.id}-result`,
+      session_id: session.sessionId,
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: row.id,
+            content: "MODEL-FACING-FALLBACK",
+          },
+        ],
+      },
+      toolUseResult: row.result,
+    };
+    const events = captureBridgeEvents(() => {
+      for (const frame of [launch, completion])
+        handleSdkMessage(
+          session,
+          frame as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage,
+        );
+    });
+    const live = publishedTool(events, session.sessionId, row.id);
+    const replay = mapSessionMessagesToUpdates([
+      launch,
+      {
+        ...completion,
+        toolUseResult: undefined,
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: row.id,
+              content: JSON.stringify(row.result),
+            },
+          ],
+        },
+      },
+    ] as unknown as SessionMessage[]);
+    const saved = replay
+      .filter(
+        (update) =>
+          update.type === "tool_call_update" && update.tool_call_update.tool_call_id === row.id,
+      )
+      .at(-1);
+    assert.ok(saved?.type === "tool_call_update");
+    for (const output of [live, saved.tool_call_update.fields]) {
+      assert.equal(output.status, "completed");
+      assert.equal(output.raw_output, row.text);
+      assert.deepEqual(
+        (output.output_metadata as import("./types.js").ToolOutputMetadata | undefined)
+          ?.presentation,
+        {
+          sections: [
+            {
+              fields: row.fields.map(([label, value]) => ({
+                label,
+                value: { type: "text", value },
+              })),
+            },
+          ],
+        },
+      );
+      assert.doesNotMatch(
+        JSON.stringify({
+          content: output.content,
+          raw_output: output.raw_output,
+          metadata: output.output_metadata,
+        }),
+        /MODEL-FACING-FALLBACK|PRIVATE-IMAGE|PRIVATE-DOCUMENT|REQUESTED-CODE/,
+      );
+    }
+  }
 });
 
-
 test("usage recommendations distinguish unavailable, empty, and partially valid data", () => {
-  const window = (recommendations: unknown) => normalizeStructuredUsage({
-    behaviors: { day: { request_count: 2, session_count: 1, recommendations } },
-  }).activity_day;
+  const window = (recommendations: unknown) =>
+    normalizeStructuredUsage({
+      behaviors: { day: { request_count: 2, session_count: 1, recommendations } },
+    }).activity_day;
   for (const missing of [undefined, null, "invalid"]) {
     assert.equal(window(missing)?.recommendations, undefined);
   }
   assert.deepEqual(window([])?.recommendations, []);
-  assert.deepEqual(window([
-    null,
-    { key: "plugin", pct: 30, title: "" },
-    { key: "plugin", pct: Number.NaN, title: "Invalid share" },
-    { key: "future", pct: 150, title: " Keep SDK wording ", detail: " Explanation " },
-    { key: "plugin", pct: -1, title: "Review this plugin", detail: 42 },
-  ])?.recommendations, [
-    { key: "future", pct: 100, title: "Keep SDK wording", detail: "Explanation" },
-    { key: "plugin", pct: 0, title: "Review this plugin" },
-  ]);
+  assert.deepEqual(
+    window([
+      null,
+      { key: "plugin", pct: 30, title: "" },
+      { key: "plugin", pct: Number.NaN, title: "Invalid share" },
+      { key: "future", pct: 150, title: " Keep SDK wording ", detail: " Explanation " },
+      { key: "plugin", pct: -1, title: "Review this plugin", detail: 42 },
+    ])?.recommendations,
+    [
+      { key: "future", pct: 100, title: "Keep SDK wording", detail: "Explanation" },
+      { key: "plugin", pct: 0, title: "Review this plugin" },
+    ],
+  );
 });
-
 
 test("usage requests deliver day/week recommendations without applying SDK fixes", async () => {
   const { readFileSync } = await import("node:fs");
-  const raw = JSON.parse(readFileSync(new URL("../../tests/fixtures/sdk-usage-recommendations.json", import.meta.url), "utf8"));
+  const raw = JSON.parse(
+    readFileSync(
+      new URL("../../tests/fixtures/sdk-usage-recommendations.json", import.meta.url),
+      "utf8",
+    ),
+  );
   const session = makeSessionState();
   const query = {
     async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {
@@ -17664,25 +18042,52 @@ test("usage requests deliver day/week recommendations without applying SDK fixes
   session.input.enqueue = () => assert.fail("usage must never enqueue corrective messages");
   sessions.set(session.sessionId, session);
   try {
-    const request = parseCommandEnvelope(JSON.stringify({ command: "get_usage", session_id: session.sessionId, request_id: "recommendations" }));
+    const request = parseCommandEnvelope(
+      JSON.stringify({
+        command: "get_usage",
+        session_id: session.sessionId,
+        request_id: "recommendations",
+      }),
+    );
     assert.ok(request.command.command === "get_usage");
-    const events = await captureBridgeEventsAsync(() => handleSessionDataCommand(
-      request.command as Extract<import("./types.js").BridgeCommand, { command: "get_usage" }>, request.requestId, {
-        generatePersistedSessionTitle, buildSessionMutationOptions, rewindTargetsFromSessionMessages,
-        handleRewind: async () => assert.fail("unused"),
-      },
-    ));
+    const events = await captureBridgeEventsAsync(() =>
+      handleSessionDataCommand(
+        request.command as Extract<import("./types.js").BridgeCommand, { command: "get_usage" }>,
+        request.requestId,
+        {
+          generatePersistedSessionTitle,
+          buildSessionMutationOptions,
+          rewindTargetsFromSessionMessages,
+          handleRewind: async () => assert.fail("unused"),
+        },
+      ),
+    );
     assert.equal(events.length, 1);
     assert.equal(events[0].session_id, session.sessionId);
     assert.equal(events[0].request_id, "recommendations");
     const snapshot = events[0].snapshot as import("./types.js").StructuredUsageSnapshot;
     assert.deepEqual(snapshot.activity_day?.recommendations, [
-      { key: "max_effort", pct: 71, title: "Lower effort for routine work", detail: "Review /effort before your next task." },
-      { key: "plugin", pct: 53, title: "Review the Alpha plugin", detail: "Alpha contributes instructions to local requests." },
+      {
+        key: "max_effort",
+        pct: 71,
+        title: "Lower effort for routine work",
+        detail: "Review /effort before your next task.",
+      },
+      {
+        key: "plugin",
+        pct: 53,
+        title: "Review the Alpha plugin",
+        detail: "Alpha contributes instructions to local requests.",
+      },
       { key: "plugin", pct: 35, title: "Review the Beta plugin" },
     ]);
     assert.deepEqual(snapshot.activity_week?.recommendations, [
-      { key: "future_behavior", pct: 81, title: "Review the weekly workflow", detail: "This suggestion applies to the last seven days." },
+      {
+        key: "future_behavior",
+        pct: 81,
+        title: "Review the weekly workflow",
+        detail: "This suggestion applies to the last seven days.",
+      },
     ]);
     assert.equal(snapshot.five_hour?.utilization, 42);
     assert.equal(snapshot.session?.total_cost_usd, 1.25);
@@ -17691,24 +18096,39 @@ test("usage requests deliver day/week recommendations without applying SDK fixes
   }
 });
 
-
 test("closing drains an available write-loss frame after the final result without changing success", async () => {
   const session = makeSessionState();
   session.connected = true;
   let closeQuery!: () => void;
   let reachedFinalResult!: () => void;
   let initialize!: (value: object) => void;
-  const closed = new Promise<void>(resolve => { closeQuery = resolve; });
-  const resultDelivered = new Promise<void>(resolve => { reachedFinalResult = resolve; });
-  const initialization = new Promise<object>(resolve => { initialize = resolve; });
+  const closed = new Promise<void>((resolve) => {
+    closeQuery = resolve;
+  });
+  const resultDelivered = new Promise<void>((resolve) => {
+    reachedFinalResult = resolve;
+  });
+  const initialization = new Promise<object>((resolve) => {
+    initialize = resolve;
+  });
   session.query = {
     initializationResult: () => initialization,
-    close: () => { closeQuery(); initialize({}); },
+    close: () => {
+      closeQuery();
+      initialize({});
+    },
     async *[Symbol.asyncIterator]() {
       yield { type: "result", subtype: "success", is_error: false, result: "Valid answer" };
       reachedFinalResult();
       await closed;
-      yield { type: "system", subtype: "session_writes_lost", uuid: "close-loss", error_code: "ENOSPC", lost: ["transcript"], transcript_session_ids: ["saved-before-clear"] };
+      yield {
+        type: "system",
+        subtype: "session_writes_lost",
+        uuid: "close-loss",
+        error_code: "ENOSPC",
+        lost: ["transcript"],
+        transcript_session_ids: ["saved-before-clear"],
+      };
     },
   } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
   const events = await captureBridgeEventsAsync(async () => {
@@ -17716,39 +18136,83 @@ test("closing drains an available write-loss frame after the final result withou
     await resultDelivered;
     await closeSession(session);
   });
-  const complete = events.findIndex(event => event.event === "turn_complete");
-  const warning = events.findIndex(event => (event.update as { type?: string })?.type === "system_notice_update");
+  const complete = events.findIndex((event) => event.event === "turn_complete");
+  const warning = events.findIndex(
+    (event) => (event.update as { type?: string })?.type === "system_notice_update",
+  );
   assert.ok(complete >= 0 && warning > complete);
-  assert.match(String((events[warning].update as { message: string }).message), /saved-before-clear/);
-  assert.equal(events.some(event => event.event === "turn_error" || event.event === "connection_failed"), false);
+  assert.match(
+    String((events[warning].update as { message: string }).message),
+    /saved-before-clear/,
+  );
+  assert.equal(
+    events.some((event) => event.event === "turn_error" || event.event === "connection_failed"),
+    false,
+  );
 });
-
 
 test("note-only answers stay free text while blank answers use the advertised skip protocol", async () => {
   for (const advertised of [true, false]) {
     for (const notes of ["  Use the canary deployment instead  ", "  "]) {
       const session = makeSessionState();
       session.sdkCapabilities = new Set(advertised ? ["ask_user_question_unanswered_v1"] : []);
-      session.query = { getSettings: async () => ({ sources: [] }) } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
-      const input = { questions: [{ question: "Where?", header: "Target", multiSelect: false, options: [{ label: "Production", description: "", preview: "Production preview" }, { label: "Staging", description: "" }] }] };
+      session.query = {
+        getSettings: async () => ({ sources: [] }),
+      } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
+      const input = {
+        questions: [
+          {
+            question: "Where?",
+            header: "Target",
+            multiSelect: false,
+            options: [
+              { label: "Production", description: "", preview: "Production preview" },
+              { label: "Staging", description: "" },
+            ],
+          },
+        ],
+      };
       const base = createToolCall("note-question", "AskUserQuestion", input);
       const events = await captureBridgeEventsAsync(async () => {
         const pending = requestAskUserQuestionAnswers(session, base.tool_call_id, input, base);
-        await new Promise(resolve => setImmediate(resolve));
-        session.pendingQuestions.get(base.tool_call_id)?.onOutcome({ outcome: "answered", selected_option_ids: [], annotation: { notes } });
+        await new Promise((resolve) => setImmediate(resolve));
+        session.pendingQuestions
+          .get(base.tool_call_id)
+          ?.onOutcome({ outcome: "answered", selected_option_ids: [], annotation: { notes } });
         const result = await pending;
         assert.equal(result.behavior, "allow");
         if (result.behavior !== "allow") throw new Error("expected answer");
         assert.deepEqual(result.updatedInput?.answers, { "Where?": notes.trim() || "Skipped" });
-        assert.deepEqual(result.updatedInput?.annotations, notes.trim()
-          ? { "Where?": { notes: notes.trim() } }
-          : advertised ? { "Where?": { unanswered: "skipped" } } : undefined);
+        assert.deepEqual(
+          result.updatedInput?.annotations,
+          notes.trim()
+            ? { "Where?": { notes: notes.trim() } }
+            : advertised
+              ? { "Where?": { unanswered: "skipped" } }
+              : undefined,
+        );
       });
-      const completed = events.map(event => event.update as { tool_call_update?: { fields?: { status?: string; raw_input?: { question_results?: Array<{ selected_options: unknown[]; annotation?: unknown }> } } } })
-        .find(update => update?.tool_call_update?.fields?.status === "completed")?.tool_call_update?.fields;
+      const completed = events
+        .map(
+          (event) =>
+            event.update as {
+              tool_call_update?: {
+                fields?: {
+                  status?: string;
+                  raw_input?: {
+                    question_results?: Array<{ selected_options: unknown[]; annotation?: unknown }>;
+                  };
+                };
+              };
+            },
+        )
+        .find((update) => update?.tool_call_update?.fields?.status === "completed")
+        ?.tool_call_update?.fields;
       assert.deepEqual(completed?.raw_input?.question_results?.[0]?.selected_options, []);
-      assert.deepEqual(completed?.raw_input?.question_results?.[0]?.annotation, notes.trim()
-        ? { notes: notes.trim() } : advertised ? { unanswered: "skipped" } : undefined);
+      assert.deepEqual(
+        completed?.raw_input?.question_results?.[0]?.annotation,
+        notes.trim() ? { notes: notes.trim() } : advertised ? { unanswered: "skipped" } : undefined,
+      );
     }
   }
 });

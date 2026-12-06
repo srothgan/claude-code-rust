@@ -59,6 +59,7 @@ impl Fixture {
             bridge_script: None,
             launch: crate::StartupLaunch::NewSession,
             session_launch_settings: SessionLaunchSettings::default(),
+            prestarted: None,
         }
     }
 }
@@ -249,10 +250,12 @@ async fn initialization_reports_the_original_structured_failure_once() {
         rx.try_recv().is_err(),
         "one failure and one fatal outcome, without generic follow-on errors"
     );
-    assert_eq!(
-        fixture.commands(),
-        [json!({"command":"initialize","cwd":params.cwd_raw}), json!({"command":"shutdown"})]
-    );
+    // The session command follows initialize without waiting for the reply; the refusal of
+    // initialize is the only failure reported, and the bridge is shut down.
+    let commands = fixture.commands();
+    let names: Vec<_> = commands.iter().map(|c| c["command"].as_str().unwrap()).collect();
+    assert_eq!(names, ["initialize", "create_session", "shutdown"]);
+    assert_eq!(commands[0], json!({"command":"initialize","cwd":params.cwd_raw}));
 }
 
 #[tokio::test]
@@ -367,6 +370,7 @@ async fn shutdown_cancels_observed_failure_reporting_without_draining_the_full_q
         bridge_script: Some(root.path().join("missing.js")),
         launch: crate::StartupLaunch::NewSession,
         session_launch_settings: SessionLaunchSettings::default(),
+        prestarted: None,
     };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
     let task = run_connection_task(params, Rc::new(RefCell::new(None)), shutdown_rx);
@@ -384,7 +388,8 @@ async fn shutdown_cancels_observed_failure_reporting_without_draining_the_full_q
 }
 
 #[tokio::test]
-async fn driver_gates_session_commands_and_publishes_a_usable_connection_only_after_initialized() {
+async fn driver_sends_the_session_command_with_initialize_and_publishes_the_connection_only_after_initialized()
+ {
     for resume in [false, true] {
         let fixture = Fixture::new("handshake");
         let mut bridge = fixture.spawn();
@@ -405,15 +410,22 @@ async fn driver_gates_session_commands_and_publishes_a_usable_connection_only_af
                 value = fixture.mark("initialize") => value,
             };
             assert_eq!(initialize, json!({"command":"initialize","cwd":params.cwd_raw}));
+            // The session command does not wait for the initialized reply, which the fixture
+            // holds back until release.json exists.
+            let session = tokio::select! {
+                () = &mut drive => panic!("driver exited before readiness"),
+                value = fixture.mark("session") => value,
+            };
             connection.cancel("before-ready".into()).unwrap();
             tokio::select! {
                 () = &mut drive => panic!("driver exited before readiness"),
                 _ = fixture.mark("before-ready") => {},
             }
-            assert!(slot.borrow().is_none());
+            assert!(slot.borrow().is_none(), "the connection is published only after initialized");
+            assert!(rx.try_recv().is_err(), "the session answers only after initialized");
             assert_eq!(
                 fixture.commands(),
-                [initialize, json!({"command":"cancel_turn","session_id":"before-ready"})]
+                [initialize, session, json!({"command":"cancel_turn","session_id":"before-ready"})]
             );
             fs::write(fixture.0.path().join("release.json"), b"true").unwrap();
             let event = tokio::select! {
@@ -449,7 +461,7 @@ async fn driver_gates_session_commands_and_publishes_a_usable_connection_only_af
 }
 
 #[tokio::test]
-async fn driver_reports_eof_before_ready_without_publishing_or_requesting_a_session() {
+async fn driver_reports_eof_before_ready_without_publishing_a_connection() {
     let fixture = Fixture::new("eof");
     let mut bridge = fixture.spawn();
     let (tx, mut rx) = mpsc::channel(8);
@@ -515,4 +527,56 @@ async fn control_delivery_proceeds_while_a_correlated_application_event_waits_fo
             json!({"command":"shutdown"})
         ]
     );
+}
+
+#[tokio::test]
+async fn the_connection_drives_the_prestarted_bridge_without_resolving_or_spawning_again() {
+    let fixture = Fixture::new("handshake");
+    let missing = fixture.0.path().join("missing.js");
+    let (tx, _rx) = mpsc::channel(8);
+    let mut params = fixture.params(tx);
+    // Resolving or spawning again would fail on these paths, so only the prestarted child can
+    // receive initialize.
+    params.bridge_script = Some(missing.clone());
+    params.prestarted = Some(PrestartedBridge {
+        launcher: BridgeLauncher { runtime_path: "node".into(), script_path: missing },
+        client: Some(fixture.spawn()),
+    });
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let task = run_connection_task(params, Rc::new(RefCell::new(None)), shutdown_rx);
+    tokio::pin!(task);
+    let initialize = tokio::select! {
+        () = &mut task => panic!("connection task exited before initialize"),
+        value = fixture.mark("initialize") => value,
+    };
+    assert_eq!(initialize["command"], "initialize");
+    shutdown_tx.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(8), task).await.unwrap();
+    let names: Vec<_> = fixture.commands().iter().map(|c| c["command"].clone()).collect();
+    assert_eq!(names, [json!("initialize"), json!("create_session"), json!("shutdown")]);
+}
+
+#[tokio::test]
+async fn shutdown_before_any_connection_stops_the_prestarted_bridge_gracefully() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new("handshake");
+            let mut app = crate::app::App::test_default();
+            super::super::attach_prestarted_bridge(
+                &mut app,
+                PrestartedBridge::start(BridgeLauncher {
+                    runtime_path: "node".into(),
+                    script_path: fixture.0.path().join("worker.cjs"),
+                }),
+            );
+            fixture.mark("ready").await;
+            let mut shutdown = super::super::begin_shutdown_connection(&mut app)
+                .expect("the prestarted bridge needs a shutdown");
+            tokio::time::timeout(Duration::from_secs(8), shutdown.wait()).await.unwrap();
+            assert!(app.prestarted_bridge.is_none());
+            let names: Vec<_> = fixture.commands().iter().map(|c| c["command"].clone()).collect();
+            assert_eq!(names, [json!("shutdown")]);
+            assert!(super::super::begin_shutdown_connection(&mut app).is_none());
+        })
+        .await;
 }

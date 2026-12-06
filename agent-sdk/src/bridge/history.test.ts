@@ -6,173 +6,182 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { mapSessionMessagesToEntries, mapSessionMessagesToUpdates } from "./history.js";
 
-for (const rewritten of [false, true]) test(`saved Write results ${rewritten ? "honor plugin-rewritten content" : "restore confirmed structured bytes"} through SDK transcript loading`, () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "claude-rs-write-history-")));
-  try {
-    const configDir = join(directory, "config");
-    const cwd = join(directory, "project");
-    const projectName = "confirmed-write-history";
-    const projectDir = join(configDir, "projects", projectName);
-    mkdirSync(projectDir, { recursive: true });
-    mkdirSync(cwd);
-    const sessionId = "14714714-7147-4147-8147-147147147147";
-    const records = [
-      {
-        uuid: "prompt",
-        parentUuid: null,
-        type: "user",
-        message: { role: "user", content: "Write the file" },
-      },
-      {
-        uuid: "tool-source",
-        parentUuid: "prompt",
-        type: "assistant",
-        message: {
-          id: "assistant-write",
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "saved-write",
-              name: "Write",
-              input: { file_path: "requested.ts", content: "REQUESTED-A\n" },
-            },
-            {
-              type: "tool_use",
-              id: "saved-sibling",
-              name: "Write",
-              input: { file_path: "sibling.ts", content: "SIBLING-PREVIEW" },
-            },
-          ],
+for (const rewritten of [false, true])
+  test(`saved Write results ${rewritten ? "honor plugin-rewritten content" : "restore confirmed structured bytes"} through SDK transcript loading`, () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "claude-rs-write-history-")));
+    try {
+      const configDir = join(directory, "config");
+      const cwd = join(directory, "project");
+      const projectName = "confirmed-write-history";
+      const projectDir = join(configDir, "projects", projectName);
+      mkdirSync(projectDir, { recursive: true });
+      mkdirSync(cwd);
+      const sessionId = "14714714-7147-4147-8147-147147147147";
+      const records = [
+        {
+          uuid: "prompt",
+          parentUuid: null,
+          type: "user",
+          message: { role: "user", content: "Write the file" },
         },
-      },
-      {
-        uuid: "write-result",
-        parentUuid: "tool-source",
-        type: "user",
-        toolResultRewritten: rewritten,
-        toolUseResult: {
-          type: "update",
-          filePath: "actual/saved.ts",
-          originalFile: "SAVED-ORIGINAL-B\r\n",
-          content: "SAVED-CONFIRMED-C\n\tend  \r\n",
-          userModified: true,
-          structuredPatch: [],
-          gitDiff: { repository: "saved/repository" },
+        {
+          uuid: "tool-source",
+          parentUuid: "prompt",
+          type: "assistant",
+          message: {
+            id: "assistant-write",
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                id: "saved-write",
+                name: "Write",
+                input: { file_path: "requested.ts", content: "REQUESTED-A\n" },
+              },
+              {
+                type: "tool_use",
+                id: "saved-sibling",
+                name: "Write",
+                input: { file_path: "sibling.ts", content: "SIBLING-PREVIEW" },
+              },
+            ],
+          },
         },
-        message: {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "saved-write",
-              content: "Readable saved confirmation",
-            },
-          ],
+        {
+          uuid: "write-result",
+          parentUuid: "tool-source",
+          type: "user",
+          toolResultRewritten: rewritten,
+          toolUseResult: {
+            type: "update",
+            filePath: "actual/saved.ts",
+            originalFile: "SAVED-ORIGINAL-B\r\n",
+            content: "SAVED-CONFIRMED-C\n\tend  \r\n",
+            userModified: true,
+            structuredPatch: [],
+            gitDiff: { repository: "saved/repository" },
+          },
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "saved-write",
+                content: "Readable saved confirmation",
+              },
+            ],
+          },
         },
-      },
-      {
-        uuid: "sibling-result",
-        parentUuid: "write-result",
-        type: "user",
-        toolUseResult: {
-          type: "create",
-          filePath: "sibling.ts",
-          originalFile: null,
-          content: "SIBLING-CONFIRMED",
-          structuredPatch: [],
+        {
+          uuid: "sibling-result",
+          parentUuid: "write-result",
+          type: "user",
+          toolUseResult: {
+            type: "create",
+            filePath: "sibling.ts",
+            originalFile: null,
+            content: "SIBLING-CONFIRMED",
+            structuredPatch: [],
+          },
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "saved-sibling", content: "Sibling saved" },
+            ],
+          },
         },
-        message: {
-          role: "user",
-          content: [
-            { type: "tool_result", tool_use_id: "saved-sibling", content: "Sibling saved" },
-          ],
+        {
+          uuid: "answer",
+          parentUuid: "sibling-result",
+          type: "assistant",
+          message: {
+            id: "assistant-answer",
+            role: "assistant",
+            content: [{ type: "text", text: "Files saved" }],
+          },
         },
-      },
-      {
-        uuid: "answer",
-        parentUuid: "sibling-result",
-        type: "assistant",
-        message: {
-          id: "assistant-answer",
-          role: "assistant",
-          content: [{ type: "text", text: "Files saved" }],
+      ].map((record, index) => ({
+        ...record,
+        sessionId,
+        cwd,
+        timestamp: `2026-10-06T10:00:0${index}.000Z`,
+      }));
+      const transcript = join(projectDir, `${sessionId}.jsonl`);
+      const before = `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
+      writeFileSync(transcript, before);
+      const child = spawnSync(process.execPath, ["--input-type=module", "-"], {
+        input: `import {getSessionTranscriptMessages,mapSessionMessagesToUpdates} from ${JSON.stringify(new URL("./history.js", import.meta.url).href)}; const messages=await getSessionTranscriptMessages(${JSON.stringify(sessionId)}); console.log(JSON.stringify(mapSessionMessagesToUpdates(messages)));`,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          CLAUDE_CONFIG_DIR: configDir,
+          CLAUDE_CODE_PROJECT_DIR_NAME: projectName,
         },
-      },
-    ].map((record, index) => ({
-      ...record,
-      sessionId,
-      cwd,
-      timestamp: `2026-10-06T10:00:0${index}.000Z`,
-    }));
-    const transcript = join(projectDir, `${sessionId}.jsonl`);
-    const before = `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
-    writeFileSync(transcript, before);
-    const child = spawnSync(process.execPath, ["--input-type=module", "-"], {
-      input: `import {getSessionTranscriptMessages,mapSessionMessagesToUpdates} from ${JSON.stringify(new URL("./history.js", import.meta.url).href)}; const messages=await getSessionTranscriptMessages(${JSON.stringify(sessionId)}); console.log(JSON.stringify(mapSessionMessagesToUpdates(messages)));`,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        CLAUDE_CONFIG_DIR: configDir,
-        CLAUDE_CODE_PROJECT_DIR_NAME: projectName,
-      },
-      windowsHide: true,
-      timeout: 15_000,
-    });
-    assert.equal(child.error, undefined);
-    assert.equal(child.status, 0, child.stderr);
-    const updates = JSON.parse(child.stdout) as Array<{
-      type: string;
-      tool_call_update?: { tool_call_id: string; fields: Record<string, unknown> };
-    }>;
-    const patches = updates.flatMap((update) =>
-      update.type === "tool_call_update" && update.tool_call_update
-        ? [update.tool_call_update]
-        : [],
-    );
-    const target = Object.assign(
-      {},
-      ...patches
-        .filter((patch) => patch.tool_call_id === "saved-write")
-        .map((patch) => patch.fields),
-    );
-    assert.equal(target.status, "completed");
-    if (rewritten) {
-      assert.equal(target.raw_output, "Readable saved confirmation");
-      assert.deepEqual(target.content, [{ type: "content", content: { type: "text", text: "Readable saved confirmation" } }]);
-      for (const removed of ["SAVED-ORIGINAL-B", "SAVED-CONFIRMED-C", "actual/saved.ts", "saved/repository"])
-        assert.ok(!JSON.stringify(target).includes(removed));
-    } else assert.deepEqual(target.content, [
-      {
-        type: "diff",
-        old_path: "actual/saved.ts",
-        new_path: "actual/saved.ts",
-        old: "SAVED-ORIGINAL-B\r\n",
-        new: "SAVED-CONFIRMED-C\n\tend  \r\n",
-        repository: "saved/repository",
-      },
-    ]);
-    const sibling = Object.assign(
-      {},
-      ...patches
-        .filter((patch) => patch.tool_call_id === "saved-sibling")
-        .map((patch) => patch.fields),
-    );
-    assert.equal(sibling.status, "completed");
-    assert.deepEqual(sibling.content, [
-      {
-        type: "diff",
-        old_path: "sibling.ts",
-        new_path: "sibling.ts",
-        old: "",
-        new: "SIBLING-CONFIRMED",
-      },
-    ]);
-    assert.equal(readFileSync(transcript, "utf8"), before);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
+        windowsHide: true,
+        timeout: 15_000,
+      });
+      assert.equal(child.error, undefined);
+      assert.equal(child.status, 0, child.stderr);
+      const updates = JSON.parse(child.stdout) as Array<{
+        type: string;
+        tool_call_update?: { tool_call_id: string; fields: Record<string, unknown> };
+      }>;
+      const patches = updates.flatMap((update) =>
+        update.type === "tool_call_update" && update.tool_call_update
+          ? [update.tool_call_update]
+          : [],
+      );
+      const target = Object.assign(
+        {},
+        ...patches
+          .filter((patch) => patch.tool_call_id === "saved-write")
+          .map((patch) => patch.fields),
+      );
+      assert.equal(target.status, "completed");
+      if (rewritten) {
+        assert.equal(target.raw_output, "Readable saved confirmation");
+        assert.deepEqual(target.content, [
+          { type: "content", content: { type: "text", text: "Readable saved confirmation" } },
+        ]);
+        for (const removed of [
+          "SAVED-ORIGINAL-B",
+          "SAVED-CONFIRMED-C",
+          "actual/saved.ts",
+          "saved/repository",
+        ])
+          assert.ok(!JSON.stringify(target).includes(removed));
+      } else
+        assert.deepEqual(target.content, [
+          {
+            type: "diff",
+            old_path: "actual/saved.ts",
+            new_path: "actual/saved.ts",
+            old: "SAVED-ORIGINAL-B\r\n",
+            new: "SAVED-CONFIRMED-C\n\tend  \r\n",
+            repository: "saved/repository",
+          },
+        ]);
+      const sibling = Object.assign(
+        {},
+        ...patches
+          .filter((patch) => patch.tool_call_id === "saved-sibling")
+          .map((patch) => patch.fields),
+      );
+      assert.equal(sibling.status, "completed");
+      assert.deepEqual(sibling.content, [
+        {
+          type: "diff",
+          old_path: "sibling.ts",
+          new_path: "sibling.ts",
+          old: "",
+          new: "SIBLING-CONFIRMED",
+        },
+      ]);
+      assert.equal(readFileSync(transcript, "utf8"), before);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
 test("replay preserves independently accepted A and B outputs while rejecting stale run-A evidence", () => {
   const base = { session_id: "fixture", parent_tool_use_id: null, parent_agent_id: null };
@@ -813,8 +822,6 @@ test("resume notifications preserve terminal outcomes, linked tools and optional
   assert.equal(foregroundRows.at(-1)?.description, "Finished work");
 });
 
-
-
 // Claude Code 2.1.300 saves no task_started record for a background Agent call
 // (measured 2026-10-16): only the tool_use, its async-launch result and one
 // task-notification per outcome. A user-stopped agent is saved as "killed".
@@ -1051,16 +1058,55 @@ test("resume skips malformed internal notifications and restores later conversat
     "<task-notification><task-id>bad</task-id></status><status>completed</task-notification>",
   ];
   const updates = mapSessionMessagesToUpdates([
-    ...malformed.map((content, index) => ({ ...base, type: "user" as const, uuid: `broken-${index}`, origin: { kind: "task-notification" }, message: { role: "user", content } })),
-    { ...base, type: "user", uuid: "after", message: { role: "user", content: "Continue after the damaged record" } },
-    { ...base, type: "assistant", uuid: "reply", message: { role: "assistant", content: "Conversation restored" } },
-    { ...base, type: "user", uuid: "valid", ...{ origin: { kind: "task-notification" } }, message: { role: "user", content: "<task-notification><task-id>valid</task-id><status>completed</status></task-notification>" } },
+    ...malformed.map((content, index) => ({
+      ...base,
+      type: "user" as const,
+      uuid: `broken-${index}`,
+      origin: { kind: "task-notification" },
+      message: { role: "user", content },
+    })),
+    {
+      ...base,
+      type: "user",
+      uuid: "after",
+      message: { role: "user", content: "Continue after the damaged record" },
+    },
+    {
+      ...base,
+      type: "assistant",
+      uuid: "reply",
+      message: { role: "assistant", content: "Conversation restored" },
+    },
+    {
+      ...base,
+      type: "user",
+      uuid: "valid",
+      ...{ origin: { kind: "task-notification" } },
+      message: {
+        role: "user",
+        content:
+          "<task-notification><task-id>valid</task-id><status>completed</status></task-notification>",
+      },
+    },
   ]);
-  assert.deepEqual(updates.filter(update => update.type === "user_message_chunk" || update.type === "agent_message_chunk").map(update => [update.source_message_uuid, update.content]), [
-    ["after", { type: "text", text: "Continue after the damaged record" }],
-    ["reply", { type: "text", text: "Conversation restored" }],
-  ]);
-  assert.deepEqual(updates.filter(update => update.type === "task_state_update").flatMap(update => update.tasks).map(task => [task.task_id, task.status]), [["valid", "completed"]]);
+  assert.deepEqual(
+    updates
+      .filter(
+        (update) => update.type === "user_message_chunk" || update.type === "agent_message_chunk",
+      )
+      .map((update) => [update.source_message_uuid, update.content]),
+    [
+      ["after", { type: "text", text: "Continue after the damaged record" }],
+      ["reply", { type: "text", text: "Conversation restored" }],
+    ],
+  );
+  assert.deepEqual(
+    updates
+      .filter((update) => update.type === "task_state_update")
+      .flatMap((update) => update.tasks)
+      .map((task) => [task.task_id, task.status]),
+    [["valid", "completed"]],
+  );
 });
 
 test("resume handles many unclosed notification and field tags without blocking the remaining transcript", () => {
@@ -1097,10 +1143,18 @@ test("resume handles many unclosed notification and field tags without blocking 
     { uuid: "broken-command", preserved: true },
     { uuid: "after", preserved: false, tail: { type: "text", text: "Still restored" } },
   ]);
-  assert.deepEqual(result.tasks.map((task: { task_id: string; status: string; source_tool_call_id?: string; description?: string }) => [task.task_id, task.status, task.source_tool_call_id, task.description]), [["valid", "completed", undefined, undefined]]);
+  assert.deepEqual(
+    result.tasks.map(
+      (task: {
+        task_id: string;
+        status: string;
+        source_tool_call_id?: string;
+        description?: string;
+      }) => [task.task_id, task.status, task.source_tool_call_id, task.description],
+    ),
+    [["valid", "completed", undefined, undefined]],
+  );
 });
-
-
 
 // A background subagent still running when the CLI exited has a launch and no
 // notification. On resume nothing owns its process.
@@ -1209,40 +1263,109 @@ test("a background subagent with no recorded outcome is rebuilt as interrupted, 
   );
 });
 
-
 test("restored TaskCreate cards use saved descriptions without replacing original input", () => {
   for (const description of ["Saved by the SDK", "", undefined]) {
     const base = { session_id: "fixture", parent_tool_use_id: null, parent_agent_id: null };
     const messages = [
-      { ...base, type: "assistant" as const, uuid: "create", message: { role: "assistant", content: [{ type: "tool_use", id: "task", name: "TaskCreate", input: { subject: "Review", description: "Original input" } }] } },
-      { ...base, type: "user" as const, uuid: "result", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "task", content: "Task created" }] }, toolUseResult: { task: { id: "1", subject: "Review", ...(description === undefined ? {} : { description }) } } },
+      {
+        ...base,
+        type: "assistant" as const,
+        uuid: "create",
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "task",
+              name: "TaskCreate",
+              input: { subject: "Review", description: "Original input" },
+            },
+          ],
+        },
+      },
+      {
+        ...base,
+        type: "user" as const,
+        uuid: "result",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "task", content: "Task created" }],
+        },
+        toolUseResult: {
+          task: {
+            id: "1",
+            subject: "Review",
+            ...(description === undefined ? {} : { description }),
+          },
+        },
+      },
     ];
     for (const subagentTranscript of [false, true]) {
-    const updates = mapSessionMessagesToEntries(messages, subagentTranscript);
-    const original = updates.find(update => update.type === "tool_call");
-    assert.ok(original?.type === "tool_call");
-    assert.deepEqual(original.tool_call.raw_input, { subject: "Review", description: "Original input" });
-    const result = updates.find(update => update.type === "tool_call_update" && update.tool_call_update.fields.status === "completed");
-    assert.ok(result?.type === "tool_call_update");
-    const fields = result.tool_call_update.fields.output_metadata?.presentation?.sections.flatMap(section => section.fields ?? []);
-    const expected = description ?? "Original input";
-    assert.deepEqual(fields?.filter(field => field.label === "Description").map(field => field.value), expected ? [{ type: "text", value: expected }] : []);
+      const updates = mapSessionMessagesToEntries(messages, subagentTranscript);
+      const original = updates.find((update) => update.type === "tool_call");
+      assert.ok(original?.type === "tool_call");
+      assert.deepEqual(original.tool_call.raw_input, {
+        subject: "Review",
+        description: "Original input",
+      });
+      const result = updates.find(
+        (update) =>
+          update.type === "tool_call_update" &&
+          update.tool_call_update.fields.status === "completed",
+      );
+      assert.ok(result?.type === "tool_call_update");
+      const fields = result.tool_call_update.fields.output_metadata?.presentation?.sections.flatMap(
+        (section) => section.fields ?? [],
+      );
+      const expected = description ?? "Original input";
+      assert.deepEqual(
+        fields?.filter((field) => field.label === "Description").map((field) => field.value),
+        expected ? [{ type: "text", value: expected }] : [],
+      );
     }
   }
 });
-
 
 test("retained search results keep partial matches and their timeout warning", () => {
   const base = { session_id: "fixture", parent_tool_use_id: null, parent_agent_id: null };
   for (const name of ["Glob", "Grep"]) {
     const messages = [
-      { ...base, type: "assistant" as const, uuid: "search", message: { role: "assistant", content: [{ type: "tool_use", id: "search", name, input: { pattern: "needle" } }] } },
-      { ...base, type: "user" as const, uuid: "result", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "search", content: "partial result" }] }, toolUseResult: { mode: "files_with_matches", filenames: ["partial.rs"], numFiles: 1, timedOut: true, truncated: true } },
+      {
+        ...base,
+        type: "assistant" as const,
+        uuid: "search",
+        message: {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "search", name, input: { pattern: "needle" } }],
+        },
+      },
+      {
+        ...base,
+        type: "user" as const,
+        uuid: "result",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "search", content: "partial result" }],
+        },
+        toolUseResult: {
+          mode: "files_with_matches",
+          filenames: ["partial.rs"],
+          numFiles: 1,
+          timedOut: true,
+          truncated: true,
+        },
+      },
     ];
     const updates = mapSessionMessagesToUpdates(messages);
-    const result = updates.find(update => update.type === "tool_call_update" && update.tool_call_update.fields.status === "completed");
+    const result = updates.find(
+      (update) =>
+        update.type === "tool_call_update" && update.tool_call_update.fields.status === "completed",
+    );
     assert.ok(result?.type === "tool_call_update");
     assert.match(String(result.tool_call_update.fields.raw_output), /partial\.rs/);
-    assert.match(String(result.tool_call_update.fields.raw_output), /timed out; results may be incomplete/);
+    assert.match(
+      String(result.tool_call_update.fields.raw_output),
+      /timed out; results may be incomplete/,
+    );
   }
 });

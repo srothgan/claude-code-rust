@@ -61,15 +61,11 @@ type DiagnosticEvent = {
   fields?: DiagnosticFields;
 };
 
-function definedFields(
-  fields?: DiagnosticFields,
-): DiagnosticFields | undefined {
+function definedFields(fields?: DiagnosticFields): DiagnosticFields | undefined {
   if (!fields) {
     return undefined;
   }
-  const entries = Object.entries(fields).filter(
-    ([, value]) => value !== undefined,
-  );
+  const entries = Object.entries(fields).filter(([, value]) => value !== undefined);
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
@@ -114,9 +110,7 @@ function writeDiagnostic(level: LogLevel, event: DiagnosticEvent): void {
     ...(event.terminalId ? { terminal_id: event.terminalId } : {}),
     ...(event.errorKind ? { error_kind: event.errorKind } : {}),
     ...(event.errorCode ? { error_code: event.errorCode } : {}),
-    ...(event.durationMs !== undefined
-      ? { duration_ms: event.durationMs }
-      : {}),
+    ...(event.durationMs !== undefined ? { duration_ms: event.durationMs } : {}),
     ...(event.count !== undefined ? { count: event.count } : {}),
     ...(event.sizeBytes !== undefined ? { size_bytes: event.sizeBytes } : {}),
   };
@@ -404,22 +398,15 @@ export function logSdkStderrLine(line: string, sessionId?: string): void {
   });
 }
 
-export function logBridgeCommandReceived(
-  command: BridgeCommand,
-  requestId?: string,
-): void {
+export function logBridgeCommandReceived(command: BridgeCommand, requestId?: string): void {
   writeDiagnostic(protocolCommandLevel(command), {
     target: LOG_TARGETS.BRIDGE_PROTOCOL,
     eventName: "bridge_command_received",
     message: "bridge command received",
     outcome: "success",
     ...(requestId ? { requestId } : {}),
-    ...(commandSessionId(command)
-      ? { sessionId: commandSessionId(command) }
-      : {}),
-    ...(commandToolCallId(command)
-      ? { toolCallId: commandToolCallId(command) }
-      : {}),
+    ...(commandSessionId(command) ? { sessionId: commandSessionId(command) } : {}),
+    ...(commandToolCallId(command) ? { toolCallId: commandToolCallId(command) } : {}),
     fields: { bridge_command: command.command },
   });
 }

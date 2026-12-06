@@ -3,7 +3,7 @@ import type { UltracodeSnapshot } from "../types.js";
 import { emitSessionUpdate } from "./events.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 import type { SessionState } from "./session_lifecycle.js";
-import { readAppliedSettings } from "./query_settings.js";
+import { readAppliedSettings, type AppliedSettingsRead } from "./query_settings.js";
 import { SessionObservations } from "./session_observations.js";
 
 const observations = new SessionObservations();
@@ -13,12 +13,17 @@ export function beginUltracodeRead(session: SessionState): () => boolean {
 
 export class UltracodeVerificationError extends Error {
   constructor(cause: unknown) {
-    super("The SDK accepted the Ultracode change, but its resulting state could not be verified.", { cause });
+    super("The SDK accepted the Ultracode change, but its resulting state could not be verified.", {
+      cause,
+    });
   }
 }
 
 export async function readUltracodeState(query: Query): Promise<UltracodeSnapshot> {
-  const applied = await readAppliedSettings(query);
+  return parseUltracodeState(await readAppliedSettings(query));
+}
+
+function parseUltracodeState(applied: Record<string, unknown>): UltracodeSnapshot {
   const available = applied?.ultracodeAvailable;
   const requested = applied?.ultracodeRequested;
   const effective = applied?.ultracode;
@@ -28,7 +33,9 @@ export async function readUltracodeState(query: Query): Promise<UltracodeSnapsho
     typeof effective !== "boolean" ||
     effective !== (available && requested)
   ) {
-    throw new Error(`Invalid Ultracode settings: ${JSON.stringify({ available, requested, effective })}`);
+    throw new Error(
+      `Invalid Ultracode settings: ${JSON.stringify({ available, requested, effective })}`,
+    );
   }
   return { available, requested, effective };
 }
@@ -38,7 +45,9 @@ export function ultracodeError(error: unknown): string {
   if (message.includes("ultracode is not available for this session (dynamic workflows are off)")) {
     return "Cannot enable Ultracode: dynamic workflows are disabled for this session.";
   }
-  const model = /ultracode is not available for this session \((.+) does not support it\)/.exec(message)?.[1];
+  const model = /ultracode is not available for this session \((.+) does not support it\)/.exec(
+    message,
+  )?.[1];
   if (model) {
     return `Cannot enable Ultracode: ${model} does not support it.`;
   }
@@ -78,16 +87,21 @@ export function logUltracodeFailure(session: SessionState, error: unknown): void
     sessionId: session.sessionId,
     fields: {
       error_message: error instanceof Error ? error.message : String(error),
-      cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
+      cause:
+        error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
     },
   });
 }
 
-export async function refreshUltracode(session: SessionState, emit = true): Promise<boolean> {
-  const current = beginUltracodeRead(session);
+export async function refreshUltracode(
+  session: SessionState,
+  emit = true,
+  read?: AppliedSettingsRead,
+): Promise<boolean> {
+  const current = read?.current ?? beginUltracodeRead(session);
   let state: UltracodeSnapshot | undefined;
   try {
-    state = await readUltracodeState(session.query);
+    state = parseUltracodeState(await (read?.applied ?? readAppliedSettings(session.query)));
   } catch (error) {
     logUltracodeFailure(session, error);
   }

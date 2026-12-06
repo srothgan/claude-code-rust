@@ -1,6 +1,7 @@
 import {
   getSessionMessages,
   listSessions,
+  type SDKSessionInfo,
   renameSession,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { BridgeCommand } from "../types.js";
@@ -10,6 +11,7 @@ import {
   emitSessionResumeFailed,
   emitSessionsList,
   failConnection,
+  listSessionsJoiningInFlight,
   setSessionListingDir,
   slashError,
   writeEvent,
@@ -83,28 +85,19 @@ async function resumeAt(
   ) => RewindConversationPlan | null,
 ): Promise<void> {
   if (!requestId) {
-    slashError(
-      command.session_id,
-      "resume before a selected message requires an operation id",
-    );
+    slashError(command.session_id, "resume before a selected message requires an operation id");
     return;
   }
   const targetUserMessageId = command.target_user_message_id.trim();
   if (!targetUserMessageId) {
-    emitSessionResumeFailed(
-      command.session_id,
-      requestId,
-      "resume target cannot be empty",
-    );
+    emitSessionResumeFailed(command.session_id, requestId, "resume target cannot be empty");
     return;
   }
 
   let candidate: import("./session_lifecycle.js").SessionState | undefined;
   try {
     const sdkSessions = await listSessions(currentSessionListOptions());
-    const matched = sdkSessions.find(
-      (entry) => entry.sessionId === command.session_id,
-    );
+    const matched = sdkSessions.find((entry) => entry.sessionId === command.session_id);
     if (!matched) {
       emitSessionResumeFailed(
         command.session_id,
@@ -121,16 +114,13 @@ async function resumeAt(
     });
     const plan = buildPlan(historyMessages, targetUserMessageId);
     if (!plan) {
-      throw new Error(
-        `stale or inconsistent resume target: ${targetUserMessageId}`,
-      );
+      throw new Error(`stale or inconsistent resume target: ${targetUserMessageId}`);
     }
 
     const staleSessions = Array.from(sessions.values());
     const previous = sessions.get(command.session_id);
     const pluginPaths = previous ? sessionPluginFolders(previous) : [];
-    const connectEvent =
-      staleSessions.length > 0 ? "session_replaced" : "connected";
+    const connectEvent = staleSessions.length > 0 ? "session_replaced" : "connected";
     candidate = plan.resumeSessionAtUuid
       ? await createSession({
           cwd,
@@ -170,12 +160,30 @@ async function resumeAt(
         return;
       }
     }
-    const userMessage = message.startsWith(
-      "Resume rejected by --resume-drops-turn:",
-    )
+    const userMessage = message.startsWith("Resume rejected by --resume-drops-turn:")
       ? "The session changed while you were selecting a message, so Claude Code refused to discard the newer turn. Reopen Resume and try again."
       : `Failed to fork before selected message: ${message}`;
     emitSessionResumeFailed(command.session_id, requestId, userMessage);
+  }
+}
+
+/**
+ * The app starts the bridge in the bridge's own directory, before the user trusts the project,
+ * so the runtime reads no project configuration at startup. `initialize` arrives only after
+ * trust; from then on the bridge works in the project, as relative paths and fallbacks expect.
+ */
+function enterProjectDirectory(cwd: string, requestId: string | undefined): void {
+  try {
+    process.chdir(cwd);
+  } catch (error) {
+    bridgeLogger.warn({
+      target: LOG_TARGETS.BRIDGE_LIFECYCLE,
+      eventName: "bridge_project_directory_unavailable",
+      message: "bridge could not enter the project directory",
+      outcome: "failure",
+      ...(requestId ? { requestId } : {}),
+      fields: { error_message: error instanceof Error ? error.message : String(error) },
+    });
   }
 }
 
@@ -196,6 +204,7 @@ async function initialize(
     failConnection(sdkVersionError, requestId);
     return;
   }
+  enterProjectDirectory(command.cwd, requestId);
   setSessionListingDir(command.cwd);
   writeEvent(
     {
@@ -220,7 +229,12 @@ async function initialize(
     },
     requestId,
   );
-  await emitSessionsList(requestId);
+  // The listing answers this request, but session startup must not wait for it: the lifecycle
+  // lane is serial, so awaiting here would hold the following create or resume command until the
+  // history scan finished. The list options are captured before the first await.
+  void emitSessionsList(requestId).catch(() => {
+    // emitSessionsList reports its own failures.
+  });
 }
 
 async function create(
@@ -243,10 +257,21 @@ async function create(
     if (command.resume) {
       throw new Error("continue_session cannot be combined with resume");
     }
-    const recent = (await listSessions(currentSessionListOptions()))
-      .sort((a, b) => b.lastModified - a.lastModified)[0];
+    const recent = [...(await listSessionsJoiningInFlight())].sort(
+      (a, b) => b.lastModified - a.lastModified,
+    )[0];
     if (recent) {
-      await resume({ command: "resume_session", session_id: recent.sessionId, launch_settings: command.launch_settings }, requestId);
+      // The listing that picked the session already carries its record and cwd; resuming from it
+      // directly avoids listing the project a second time.
+      await resumeMatched(
+        {
+          command: "resume_session",
+          session_id: recent.sessionId,
+          launch_settings: command.launch_settings,
+        },
+        requestId,
+        recent,
+      );
       return;
     }
   }
@@ -264,6 +289,14 @@ async function resume(
   command: Extract<LifecycleCommand, { command: "resume_session" }>,
   requestId: string | undefined,
 ): Promise<void> {
+  await resumeMatched(command, requestId, undefined);
+}
+
+async function resumeMatched(
+  command: Extract<LifecycleCommand, { command: "resume_session" }>,
+  requestId: string | undefined,
+  known: SDKSessionInfo | undefined,
+): Promise<void> {
   bridgeLogger.info({
     target: LOG_TARGETS.APP_SESSION,
     eventName: "session_resume_requested",
@@ -273,10 +306,11 @@ async function resume(
     sessionId: command.session_id,
   });
   try {
-    const sdkSessions = await listSessions(currentSessionListOptions());
-    const matched = sdkSessions.find(
-      (entry) => entry.sessionId === command.session_id,
-    );
+    const matched =
+      known ??
+      (await listSessions(currentSessionListOptions())).find(
+        (entry) => entry.sessionId === command.session_id,
+      );
     if (!matched) {
       bridgeLogger.warn({
         target: LOG_TARGETS.APP_SESSION,
@@ -287,19 +321,13 @@ async function resume(
         sessionId: command.session_id,
         fields: { reason: "unknown_session" },
       });
-      slashError(
-        command.session_id,
-        `unknown session: ${command.session_id}`,
-        requestId,
-      );
+      slashError(command.session_id, `unknown session: ${command.session_id}`, requestId);
       return;
     }
     setSessionListingDir(matched.cwd ?? process.cwd());
     const historyMessages = await getSessionTranscriptMessages(
       command.session_id,
-      matched.cwd
-        ? { dir: matched.cwd }
-        : {},
+      matched.cwd ? { dir: matched.cwd } : {},
     );
     const resumeUpdates = mapSessionMessagesToUpdates(historyMessages);
     const staleSessions = Array.from(sessions.values());
@@ -325,9 +353,7 @@ async function resume(
       ...(resumeUpdates.length > 0 ? { resumeUpdates } : {}),
       connectEvent: hadActiveSession ? "session_replaced" : "connected",
       requestId,
-      ...(hadActiveSession
-        ? { sessionsToCloseAfterConnect: staleSessions }
-        : {}),
+      ...(hadActiveSession ? { sessionsToCloseAfterConnect: staleSessions } : {}),
     });
     await renameResumedSession(command, matched.cwd, requestId, session);
   } catch (error) {
@@ -341,11 +367,7 @@ async function resume(
       sessionId: command.session_id,
       fields: { error_message: message },
     });
-    slashError(
-      command.session_id,
-      `failed to resume session: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to resume session: ${message}`, requestId);
   }
 }
 
