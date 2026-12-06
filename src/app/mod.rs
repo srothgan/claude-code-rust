@@ -66,7 +66,7 @@ pub use cache_policy::{
     find_text_split,
 };
 pub use config::{ConfigHelpSection, ConfigState, ConfigTab};
-pub use connect::{create_app, start_connection};
+pub use connect::{PrestartedBridge, attach_prestarted_bridge, create_app, start_connection};
 pub use events::{handle_client_event, handle_terminal_event};
 pub use focus::{FocusManager, FocusOwner, FocusTarget};
 pub use input::InputState;

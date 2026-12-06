@@ -1,6 +1,7 @@
 import { inspectSettings, mutateSetting } from "./bridge/settings_service.js";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve as resolvePluginPath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
@@ -1123,7 +1124,9 @@ function main(): void {
     outcome: "start",
     fields: { pid: process.pid },
   });
-  void warmSettingsResolver();
+  // The app starts the bridge before the user trusts the folder, so the warm-up must not read
+  // the project's settings. Any folder loads the same resolver code.
+  void warmSettingsResolver(homedir());
 
   const commandScheduler = new BridgeCommandScheduler();
 

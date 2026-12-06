@@ -259,7 +259,7 @@ const DEFAULT_SETTING_SOURCES: SettingSource[] = ["user", "project", "local"];
  * its first commands. The result is discarded: each session still resolves its own folder's
  * settings when it starts.
  */
-export function warmSettingsResolver(cwd: string = process.cwd()): Promise<void> {
+export function warmSettingsResolver(cwd: string): Promise<void> {
   return resolveSettings({ cwd, settingSources: DEFAULT_SETTING_SOURCES }).then(
     () => undefined,
     () => undefined,

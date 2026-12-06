@@ -180,6 +180,26 @@ async function resumeAt(
   }
 }
 
+/**
+ * The app starts the bridge in the bridge's own directory, before the user trusts the project,
+ * so the runtime reads no project configuration at startup. `initialize` arrives only after
+ * trust; from then on the bridge works in the project, as relative paths and fallbacks expect.
+ */
+function enterProjectDirectory(cwd: string, requestId: string | undefined): void {
+  try {
+    process.chdir(cwd);
+  } catch (error) {
+    bridgeLogger.warn({
+      target: LOG_TARGETS.BRIDGE_LIFECYCLE,
+      eventName: "bridge_project_directory_unavailable",
+      message: "bridge could not enter the project directory",
+      outcome: "failure",
+      ...(requestId ? { requestId } : {}),
+      fields: { error_message: error instanceof Error ? error.message : String(error) },
+    });
+  }
+}
+
 async function initialize(
   command: Extract<LifecycleCommand, { command: "initialize" }>,
   requestId: string | undefined,
@@ -197,6 +217,7 @@ async function initialize(
     failConnection(sdkVersionError, requestId);
     return;
   }
+  enterProjectDirectory(command.cwd, requestId);
   setSessionListingDir(command.cwd);
   writeEvent(
     {

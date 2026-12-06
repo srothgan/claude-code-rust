@@ -14,16 +14,16 @@ use tokio::sync::mpsc;
 use tracing::{Instrument as _, info_span};
 
 use super::event_dispatch::handle_bridge_event;
-use super::{ConnectionSlot, StartConnectionParams, extract_app_error};
+use super::{ConnectionSlot, PrestartedBridge, StartConnectionParams, extract_app_error};
 
-const BRIDGE_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const BRIDGE_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
 #[path = "bridge_lifecycle_audit_tests.rs"]
 mod audit_tests;
 
 pub(super) async fn run_connection_task(
-    params: StartConnectionParams,
+    mut params: StartConnectionParams,
     conn_slot_writer: Rc<std::cell::RefCell<Option<ConnectionSlot>>>,
     mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
 ) {
@@ -49,9 +49,11 @@ pub(super) async fn run_connection_task(
             session_id = %session_id,
         );
 
+        let prestarted = params.prestarted.take();
         let mut bridge = None;
         {
-            let connection = establish_and_drive_bridge(&params, &conn_slot_writer, &mut bridge);
+            let connection =
+                establish_and_drive_bridge(&params, prestarted, &conn_slot_writer, &mut bridge);
             tokio::pin!(connection);
             tokio::select! {
                 () = &mut connection => {}
@@ -84,14 +86,28 @@ pub(super) async fn run_connection_task(
 
 async fn establish_and_drive_bridge(
     params: &StartConnectionParams,
+    prestarted: Option<PrestartedBridge>,
     conn_slot_writer: &Rc<std::cell::RefCell<Option<ConnectionSlot>>>,
     bridge_owner: &mut Option<BridgeClient>,
 ) {
-    let Some(launcher) = resolve_launcher(params).await else {
-        return;
-    };
-    let Some(bridge) = spawn_bridge_client(&params.event_tx, &launcher).await else {
-        return;
+    let bridge = match prestarted {
+        Some(PrestartedBridge { client: Some(client), .. }) => client,
+        // `main` already resolved the launcher; only the early spawn failed.
+        Some(PrestartedBridge { launcher, client: None }) => {
+            let Some(bridge) = spawn_bridge_client(&params.event_tx, &launcher).await else {
+                return;
+            };
+            bridge
+        }
+        None => {
+            let Some(launcher) = resolve_launcher(params).await else {
+                return;
+            };
+            let Some(bridge) = spawn_bridge_client(&params.event_tx, &launcher).await else {
+                return;
+            };
+            bridge
+        }
     };
     let bridge = bridge_owner.insert(bridge);
     drive_bridge_connection(params, conn_slot_writer, bridge).await;
@@ -510,6 +526,7 @@ mod tests {
             bridge_script: None,
             launch: crate::StartupLaunch::NewSession,
             session_launch_settings: SessionLaunchSettings::default(),
+            prestarted: None,
         };
         let connection = bridge.connection();
         let mut connected_once = false;
@@ -701,6 +718,7 @@ mod launch_command_tests {
                 &app,
                 SessionStartReason::Startup,
             ),
+            prestarted: None,
         };
         serde_json::to_value(build_session_command(&params)).expect("serialize command")
     }
