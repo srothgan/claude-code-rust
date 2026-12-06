@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
-import {
-  applyUltracode,
-  readUltracodeState,
-  UltracodeVerificationError,
-} from "./ultracode.js";
+import { applyUltracode, readUltracodeState, UltracodeVerificationError } from "./ultracode.js";
 
 function queryWithSettings(applied: unknown): Query {
   return { getSettings: async () => ({ applied }) } as unknown as Query;

@@ -9,14 +9,25 @@ export async function questionIdleTimeout(query: Query): Promise<number | undefi
     const settings = await readQuerySettings(query);
     const sources = Array.isArray(settings.sources) ? settings.sources : [];
     for (const name of ["policySettings", "flagSettings", "userSettings"]) {
-      const source = sources.map(asRecordOrNull).find(source => source?.source === name);
+      const source = sources.map(asRecordOrNull).find((source) => source?.source === name);
       const value = asRecordOrNull(source?.settings)?.askUserQuestionTimeout;
       if (value !== undefined) {
-        return value === "60s" ? 60_000 : value === "5m" ? 300_000 : value === "10m" ? 600_000 : undefined;
+        return value === "60s"
+          ? 60_000
+          : value === "5m"
+            ? 300_000
+            : value === "10m"
+              ? 600_000
+              : undefined;
       }
     }
   } catch {
-    bridgeLogger.warn({ target: LOG_TARGETS.BRIDGE_PERMISSION, eventName: "question_timing_unavailable", message: "Question timing could not be verified; awaiting explicit answers", outcome: "unavailable" });
+    bridgeLogger.warn({
+      target: LOG_TARGETS.BRIDGE_PERMISSION,
+      eventName: "question_timing_unavailable",
+      message: "Question timing could not be verified; awaiting explicit answers",
+      outcome: "unavailable",
+    });
   }
   return undefined;
 }

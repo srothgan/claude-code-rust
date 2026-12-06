@@ -85,28 +85,19 @@ async function resumeAt(
   ) => RewindConversationPlan | null,
 ): Promise<void> {
   if (!requestId) {
-    slashError(
-      command.session_id,
-      "resume before a selected message requires an operation id",
-    );
+    slashError(command.session_id, "resume before a selected message requires an operation id");
     return;
   }
   const targetUserMessageId = command.target_user_message_id.trim();
   if (!targetUserMessageId) {
-    emitSessionResumeFailed(
-      command.session_id,
-      requestId,
-      "resume target cannot be empty",
-    );
+    emitSessionResumeFailed(command.session_id, requestId, "resume target cannot be empty");
     return;
   }
 
   let candidate: import("./session_lifecycle.js").SessionState | undefined;
   try {
     const sdkSessions = await listSessions(currentSessionListOptions());
-    const matched = sdkSessions.find(
-      (entry) => entry.sessionId === command.session_id,
-    );
+    const matched = sdkSessions.find((entry) => entry.sessionId === command.session_id);
     if (!matched) {
       emitSessionResumeFailed(
         command.session_id,
@@ -123,16 +114,13 @@ async function resumeAt(
     });
     const plan = buildPlan(historyMessages, targetUserMessageId);
     if (!plan) {
-      throw new Error(
-        `stale or inconsistent resume target: ${targetUserMessageId}`,
-      );
+      throw new Error(`stale or inconsistent resume target: ${targetUserMessageId}`);
     }
 
     const staleSessions = Array.from(sessions.values());
     const previous = sessions.get(command.session_id);
     const pluginPaths = previous ? sessionPluginFolders(previous) : [];
-    const connectEvent =
-      staleSessions.length > 0 ? "session_replaced" : "connected";
+    const connectEvent = staleSessions.length > 0 ? "session_replaced" : "connected";
     candidate = plan.resumeSessionAtUuid
       ? await createSession({
           cwd,
@@ -172,9 +160,7 @@ async function resumeAt(
         return;
       }
     }
-    const userMessage = message.startsWith(
-      "Resume rejected by --resume-drops-turn:",
-    )
+    const userMessage = message.startsWith("Resume rejected by --resume-drops-turn:")
       ? "The session changed while you were selecting a message, so Claude Code refused to discard the newer turn. Reopen Resume and try again."
       : `Failed to fork before selected message: ${message}`;
     emitSessionResumeFailed(command.session_id, requestId, userMessage);
@@ -271,13 +257,18 @@ async function create(
     if (command.resume) {
       throw new Error("continue_session cannot be combined with resume");
     }
-    const recent = [...(await listSessionsJoiningInFlight())]
-      .sort((a, b) => b.lastModified - a.lastModified)[0];
+    const recent = [...(await listSessionsJoiningInFlight())].sort(
+      (a, b) => b.lastModified - a.lastModified,
+    )[0];
     if (recent) {
       // The listing that picked the session already carries its record and cwd; resuming from it
       // directly avoids listing the project a second time.
       await resumeMatched(
-        { command: "resume_session", session_id: recent.sessionId, launch_settings: command.launch_settings },
+        {
+          command: "resume_session",
+          session_id: recent.sessionId,
+          launch_settings: command.launch_settings,
+        },
         requestId,
         recent,
       );
@@ -315,9 +306,11 @@ async function resumeMatched(
     sessionId: command.session_id,
   });
   try {
-    const matched = known ?? (await listSessions(currentSessionListOptions())).find(
-      (entry) => entry.sessionId === command.session_id,
-    );
+    const matched =
+      known ??
+      (await listSessions(currentSessionListOptions())).find(
+        (entry) => entry.sessionId === command.session_id,
+      );
     if (!matched) {
       bridgeLogger.warn({
         target: LOG_TARGETS.APP_SESSION,
@@ -328,19 +321,13 @@ async function resumeMatched(
         sessionId: command.session_id,
         fields: { reason: "unknown_session" },
       });
-      slashError(
-        command.session_id,
-        `unknown session: ${command.session_id}`,
-        requestId,
-      );
+      slashError(command.session_id, `unknown session: ${command.session_id}`, requestId);
       return;
     }
     setSessionListingDir(matched.cwd ?? process.cwd());
     const historyMessages = await getSessionTranscriptMessages(
       command.session_id,
-      matched.cwd
-        ? { dir: matched.cwd }
-        : {},
+      matched.cwd ? { dir: matched.cwd } : {},
     );
     const resumeUpdates = mapSessionMessagesToUpdates(historyMessages);
     const staleSessions = Array.from(sessions.values());
@@ -366,9 +353,7 @@ async function resumeMatched(
       ...(resumeUpdates.length > 0 ? { resumeUpdates } : {}),
       connectEvent: hadActiveSession ? "session_replaced" : "connected",
       requestId,
-      ...(hadActiveSession
-        ? { sessionsToCloseAfterConnect: staleSessions }
-        : {}),
+      ...(hadActiveSession ? { sessionsToCloseAfterConnect: staleSessions } : {}),
     });
     await renameResumedSession(command, matched.cwd, requestId, session);
   } catch (error) {
@@ -382,11 +367,7 @@ async function resumeMatched(
       sessionId: command.session_id,
       fields: { error_message: message },
     });
-    slashError(
-      command.session_id,
-      `failed to resume session: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to resume session: ${message}`, requestId);
   }
 }
 

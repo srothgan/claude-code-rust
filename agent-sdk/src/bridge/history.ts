@@ -7,15 +7,15 @@ import type {
   SessionStore,
   SessionStoreEntry,
 } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  SessionListEntry,
-  SessionUpdate,
-  TaskItem,
-  ToolCall,
-} from "../types.js";
+import type { SessionListEntry, SessionUpdate, TaskItem, ToolCall } from "../types.js";
 import { asRecordOrNull } from "./shared.js";
 import { messageCandidates, transcriptPresentation } from "./transcript_presentation.js";
-import { applyFieldsToBase, normalizeToolCallUpdateFields, toolAcceptsTaskLifecycle, toolNameFromMeta } from "./tool_calls.js";
+import {
+  applyFieldsToBase,
+  normalizeToolCallUpdateFields,
+  toolAcceptsTaskLifecycle,
+  toolNameFromMeta,
+} from "./tool_calls.js";
 import { interruptedTaskPatch, taskLifecyclePatch, upsertTask } from "./tasks.js";
 import { linkTaskToolUse } from "./task_links.js";
 import type { SessionState } from "./session_lifecycle.js";
@@ -41,13 +41,17 @@ export async function getSessionTranscriptMessages(
 ): Promise<SessionMessage[]> {
   const entries: SessionStoreEntry[] = [];
   const store: SessionStore = {
-    append: async (_key, batch) => { entries.push(...batch); },
+    append: async (_key, batch) => {
+      entries.push(...batch);
+    },
     load: async () => {
-      const uuids = new Set(entries.map(entry => entry.uuid));
-      return entries.map(entry => {
+      const uuids = new Set(entries.map((entry) => entry.uuid));
+      return entries.map((entry) => {
         if (
-          entry.type !== "system" || entry.subtype !== "compact_boundary" ||
-          typeof entry.logicalParentUuid !== "string" || !uuids.has(entry.logicalParentUuid)
+          entry.type !== "system" ||
+          entry.subtype !== "compact_boundary" ||
+          typeof entry.logicalParentUuid !== "string" ||
+          !uuids.has(entry.logicalParentUuid)
         ) {
           return entry;
         }
@@ -62,9 +66,13 @@ export async function getSessionTranscriptMessages(
   };
   // Import streams the complete file, including history before the SDK's large-file cutoff.
   await importSessionToStore(sessionId, store, { ...options, includeSubagents: false });
-  const messages = await getSessionMessages(sessionId, { ...options, includeSystemMessages: true, sessionStore: store });
-  const records = new Map(entries.map(entry => [entry.uuid, entry]));
-  return messages.map(message => {
+  const messages = await getSessionMessages(sessionId, {
+    ...options,
+    includeSystemMessages: true,
+    sessionStore: store,
+  });
+  const records = new Map(entries.map((entry) => [entry.uuid, entry]));
+  return messages.map((message) => {
     const record = records.get(message.uuid);
     const rawResult = record?.toolUseResult ?? record?.tool_use_result;
     return rawResult === undefined ? message : { ...message, tool_use_result: rawResult };
@@ -112,18 +120,44 @@ function pushResumeTaskSystemUpdate(
   const toolUseId = explicitToolUseId ?? taskToolUseIds.get(taskId);
   const tool = toolUseId ? toolCalls.get(toolUseId) : undefined;
   // The record's own fields win over what the launching call implies.
-  const patch = taskLifecyclePatch(tasksById.get(taskId), subtype, { ...agentTaskLaunchFields(tool), ...msg }, toolUseId);
+  const patch = taskLifecyclePatch(
+    tasksById.get(taskId),
+    subtype,
+    { ...agentTaskLaunchFields(tool), ...msg },
+    toolUseId,
+  );
   if (!patch) return true;
   if (patch.resetExecution) taskToolUseIds.delete(taskId);
   if (explicitToolUseId) taskToolUseIds.set(taskId, explicitToolUseId);
   const task = upsertTask({ tasksById, taskOrder: [] }, patch);
-  updates.push({ type: "task_state_update", source: "task_lifecycle", tasks: [task], removed_task_ids: [], is_complete_snapshot: false });
-  if ((!patch.resetExecution || explicitToolUseId) && tool && toolUseId && toolAcceptsTaskLifecycle(tool)) {
+  updates.push({
+    type: "task_state_update",
+    source: "task_lifecycle",
+    tasks: [task],
+    removed_task_ids: [],
+    is_complete_snapshot: false,
+  });
+  if (
+    (!patch.resetExecution || explicitToolUseId) &&
+    tool &&
+    toolUseId &&
+    toolAcceptsTaskLifecycle(tool)
+  ) {
     const fields = taskSystemToolFields(tool, subtype, msg);
-    if (!normalizeToolCallUpdateFields(tool, fields ?? {}, subtype as "task_started" | "task_progress" | "task_updated" | "task_notification")) return true;
+    if (
+      !normalizeToolCallUpdateFields(
+        tool,
+        fields ?? {},
+        subtype as "task_started" | "task_progress" | "task_updated" | "task_notification",
+      )
+    )
+      return true;
     if (fields) {
       applyFieldsToBase(tool, fields);
-      updates.push({ type: "tool_call_update", tool_call_update: { tool_call_id: toolUseId, fields } });
+      updates.push({
+        type: "tool_call_update",
+        tool_call_update: { tool_call_id: toolUseId, fields },
+      });
     }
   }
 
@@ -194,35 +228,58 @@ function pushResumeToolResult(
   taskToolUseIds: Map<string, string>,
   tasksById: Map<string, TaskItem>,
 ): void {
-  const toolUseId =
-    typeof block.tool_use_id === "string" ? block.tool_use_id : "";
+  const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : "";
   if (!toolUseId) {
     return;
   }
   const blockType = typeof block.type === "string" ? block.type : "";
-  if (
-    isToolSearchToolResultType(blockType) ||
-    hiddenToolUseIds.has(toolUseId)
-  ) {
+  if (isToolSearchToolResultType(blockType) || hiddenToolUseIds.has(toolUseId)) {
     hiddenToolUseIds.add(toolUseId);
     return;
   }
   const isError = Boolean(block.is_error);
   const base = toolCalls.get(toolUseId);
   const resultMetadata = resultMetadataByToolUseId.get(toolUseId);
-  const fields = buildToolResultFields(isError, block.content, base, rawResult ?? block, resultMetadata);
+  const fields = buildToolResultFields(
+    isError,
+    block.content,
+    base,
+    rawResult ?? block,
+    resultMetadata,
+  );
   applyToolNonExecutionMetadata(fields, resultMetadata?.nonExecution);
   if (!normalizeToolCallUpdateFields(base, fields, "result")) return;
-  const taskId = !isError && !resultMetadata?.rewrittenByPlugin ? backgroundToolLaunchTaskIdFromResult(
-    toolNameFromMeta(base?.meta) ?? "", rawResult ?? block, block.content,
-  ) : undefined;
+  const taskId =
+    !isError && !resultMetadata?.rewrittenByPlugin
+      ? backgroundToolLaunchTaskIdFromResult(
+          toolNameFromMeta(base?.meta) ?? "",
+          rawResult ?? block,
+          block.content,
+        )
+      : undefined;
   if (taskId) {
-    const patch = taskLifecyclePatch(tasksById.get(taskId), "task_started", {
-      ...agentTaskLaunchFields(base), task_id: taskId, tool_use_id: toolUseId, description: base?.title, is_backgrounded: true, synthesized_launch: true,
-    }, toolUseId);
+    const patch = taskLifecyclePatch(
+      tasksById.get(taskId),
+      "task_started",
+      {
+        ...agentTaskLaunchFields(base),
+        task_id: taskId,
+        tool_use_id: toolUseId,
+        description: base?.title,
+        is_backgrounded: true,
+        synthesized_launch: true,
+      },
+      toolUseId,
+    );
     if (!patch) return;
     taskToolUseIds.set(taskId, toolUseId);
-    updates.push({ type: "task_state_update", source: "task_lifecycle", tasks: [upsertTask({ tasksById, taskOrder: [] }, patch)], removed_task_ids: [], is_complete_snapshot: false });
+    updates.push({
+      type: "task_state_update",
+      source: "task_lifecycle",
+      tasks: [upsertTask({ tasksById, taskOrder: [] }, patch)],
+      removed_task_ids: [],
+      is_complete_snapshot: false,
+    });
   }
   updates.push({
     type: "tool_call_update",
@@ -255,22 +312,13 @@ export function mapSdkSessionInfo(info: SDKSessionInfo): SessionListEntry {
     last_modified_ms: info.lastModified,
     file_size_bytes: info.fileSize ?? 0,
     ...(nonEmptyTrimmed(info.cwd) ? { cwd: info.cwd?.trim() } : {}),
-    ...(nonEmptyTrimmed(info.gitBranch)
-      ? { git_branch: info.gitBranch?.trim() }
-      : {}),
-    ...(nonEmptyTrimmed(info.customTitle)
-      ? { custom_title: info.customTitle?.trim() }
-      : {}),
-    ...(nonEmptyTrimmed(info.firstPrompt)
-      ? { first_prompt: info.firstPrompt?.trim() }
-      : {}),
+    ...(nonEmptyTrimmed(info.gitBranch) ? { git_branch: info.gitBranch?.trim() } : {}),
+    ...(nonEmptyTrimmed(info.customTitle) ? { custom_title: info.customTitle?.trim() } : {}),
+    ...(nonEmptyTrimmed(info.firstPrompt) ? { first_prompt: info.firstPrompt?.trim() } : {}),
   };
 }
 
-export function mapSdkSessions(
-  infos: SDKSessionInfo[],
-  limit = 50,
-): SessionListEntry[] {
+export function mapSdkSessions(infos: SDKSessionInfo[], limit = 50): SessionListEntry[] {
   const sorted = [...infos].sort((a, b) => b.lastModified - a.lastModified);
   const entries: SessionListEntry[] = [];
   const seen = new Set<string>();
@@ -288,10 +336,10 @@ export function mapSdkSessions(
 }
 
 /** Saved history as the chat's session updates. */
-export function mapSessionMessagesToUpdates(
-  messages: SessionMessage[],
-): SessionUpdate[] {
-  return mapSessionMessagesToEntries(messages).filter((entry): entry is SessionUpdate => entry.type !== "system_reminder");
+export function mapSessionMessagesToUpdates(messages: SessionMessage[]): SessionUpdate[] {
+  return mapSessionMessagesToEntries(messages).filter(
+    (entry): entry is SessionUpdate => entry.type !== "system_reminder",
+  );
 }
 
 /** Saved history as session updates and the SDK reminders between them, in order. */
@@ -315,34 +363,38 @@ export function mapSessionMessagesToEntries(
     }
     if (presentation.kind === "task_notification") {
       const notification = presentation.notification;
-      if (notification) pushResumeTaskSystemUpdate(updates, tasksById, taskToolUseIds, toolCalls, notification);
+      if (notification)
+        pushResumeTaskSystemUpdate(updates, tasksById, taskToolUseIds, toolCalls, notification);
       continue;
     }
     if (presentation.kind === "command_output") {
-      if (presentation.text.trim()) updates.push({ type: "system_notice_update", severity: presentation.severity, message: presentation.text });
+      if (presentation.text.trim())
+        updates.push({
+          type: "system_notice_update",
+          severity: presentation.severity,
+          message: presentation.text,
+        });
       continue;
     }
     const fallbackRole = entry.type === "assistant" ? "assistant" : "user";
-    const entrySourceMessageUuid =
-      typeof entry.uuid === "string" ? entry.uuid : undefined;
-    const candidates = presentation.kind === "command"
-      ? [{ role: "user", content: presentation.text }]
-      : messageCandidates(entry.message);
+    const entrySourceMessageUuid = typeof entry.uuid === "string" ? entry.uuid : undefined;
+    const candidates =
+      presentation.kind === "command"
+        ? [{ role: "user", content: presentation.text }]
+        : messageCandidates(entry.message);
     if (entry.type === "system") {
       for (const message of candidates) {
         if (message.subtype === "notification") {
           const notification = nativeNotification({ ...entry, ...message });
-          if (notification) updates.push({ type: "notification_update", notification, replay: true });
+          if (notification)
+            updates.push({ type: "notification_update", notification, replay: true });
           break;
         }
         if (
-          pushResumeTaskSystemUpdate(
-            updates,
-            tasksById,
-            taskToolUseIds,
-            toolCalls,
-            { ...record, ...message },
-          )
+          pushResumeTaskSystemUpdate(updates, tasksById, taskToolUseIds, toolCalls, {
+            ...record,
+            ...message,
+          })
         ) {
           break;
         }
@@ -351,26 +403,28 @@ export function mapSessionMessagesToEntries(
     }
     for (const message of candidates) {
       const sourceMessageUuid =
-        typeof message.uuid === "string"
-          ? message.uuid
-          : entrySourceMessageUuid;
+        typeof message.uuid === "string" ? message.uuid : entrySourceMessageUuid;
       const roleCandidate = message.role;
       const role =
-        roleCandidate === "assistant" || roleCandidate === "user"
-          ? roleCandidate
-          : fallbackRole;
+        roleCandidate === "assistant" || roleCandidate === "user" ? roleCandidate : fallbackRole;
       const producer = nonEmptyTrimmed(record?.agent_id) ?? nonEmptyTrimmed(message.agent_id);
       const parentToolUseId =
         typeof entry.parent_tool_use_id === "string"
           ? entry.parent_tool_use_id
           : typeof message.parent_tool_use_id === "string"
             ? message.parent_tool_use_id
-            : producer ? tasksById.get(producer)?.source_tool_call_id ?? null : null;
-      const child = !subagentTranscript && Boolean(record?.agent_id || message.agent_id || parentToolUseId);
+            : producer
+              ? (tasksById.get(producer)?.source_tool_call_id ?? null)
+              : null;
+      const child =
+        !subagentTranscript && Boolean(record?.agent_id || message.agent_id || parentToolUseId);
 
-      const content = typeof message.content === "string"
-        ? [{ type: "text", text: message.content }]
-        : Array.isArray(message.content) ? message.content : [];
+      const content =
+        typeof message.content === "string"
+          ? [{ type: "text", text: message.content }]
+          : Array.isArray(message.content)
+            ? message.content
+            : [];
       const resultMetadataByToolUseId = parseToolResultMetadata(
         Object.hasOwn(entry, "tool_result_meta")
           ? (entry as unknown as Record<string, unknown>).tool_result_meta
@@ -419,7 +473,10 @@ export function mapSessionMessagesToEntries(
         }
       }
     }
-    const metadata = record?.agent_id || record?.parent_tool_use_id ? undefined : messageMetadata({ ...entry, ...asRecordOrNull(entry.message) }, fallbackRole);
+    const metadata =
+      record?.agent_id || record?.parent_tool_use_id
+        ? undefined
+        : messageMetadata({ ...entry, ...asRecordOrNull(entry.message) }, fallbackRole);
     if (metadata) updates.push(metadata);
   }
 
@@ -429,7 +486,14 @@ export function mapSessionMessagesToEntries(
   const interrupted = [...tasksById.values()]
     .filter((task) => task.status === "in_progress")
     .map((task) => upsertTask({ tasksById, taskOrder: [] }, interruptedTaskPatch(task)));
-  if (interrupted.length > 0) updates.push({ type: "task_state_update", source: "task_lifecycle", tasks: interrupted, removed_task_ids: [], is_complete_snapshot: false });
+  if (interrupted.length > 0)
+    updates.push({
+      type: "task_state_update",
+      source: "task_lifecycle",
+      tasks: interrupted,
+      removed_task_ids: [],
+      is_complete_snapshot: false,
+    });
 
   return updates;
 }
@@ -437,7 +501,8 @@ export function mapSessionMessagesToEntries(
 /** Restore runtime correlations from the same chronological updates shown by the UI. */
 export function restoreResumedToolState(session: SessionState, updates: SessionUpdate[]): void {
   for (const update of updates) {
-    if (update.type === "tool_call") session.toolCalls.set(update.tool_call.tool_call_id, structuredClone(update.tool_call));
+    if (update.type === "tool_call")
+      session.toolCalls.set(update.tool_call.tool_call_id, structuredClone(update.tool_call));
     if (update.type === "tool_call_update") {
       const base = session.toolCalls.get(update.tool_call_update.tool_call_id);
       if (base) applyFieldsToBase(base, structuredClone(update.tool_call_update.fields), true);
@@ -448,7 +513,14 @@ export function restoreResumedToolState(session: SessionState, updates: SessionU
     }
   }
   for (const task of session.tasksById.values()) {
-    const tool = task.source_tool_call_id ? session.toolCalls.get(task.source_tool_call_id) : undefined;
-    if (tool && (!task.run_id || task.source_tool_call_run_id === task.run_id) && !["completed", "failed", "killed"].includes(tool.status)) linkTaskToolUse(session, task.task_id, tool.tool_call_id);
+    const tool = task.source_tool_call_id
+      ? session.toolCalls.get(task.source_tool_call_id)
+      : undefined;
+    if (
+      tool &&
+      (!task.run_id || task.source_tool_call_run_id === task.run_id) &&
+      !["completed", "failed", "killed"].includes(tool.status)
+    )
+      linkTaskToolUse(session, task.task_id, tool.tool_call_id);
   }
 }

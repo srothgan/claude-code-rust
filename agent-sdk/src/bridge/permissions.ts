@@ -18,14 +18,10 @@ const PERSISTENT_PERMISSION_DESTINATIONS = new Set([
 ]);
 
 function formatPermissionRule(rule: PermissionRuleValue): string {
-  return rule.ruleContent === undefined
-    ? rule.toolName
-    : `${rule.toolName}(${rule.ruleContent})`;
+  return rule.ruleContent === undefined ? rule.toolName : `${rule.toolName}(${rule.ruleContent})`;
 }
 
-export function formatPermissionUpdates(
-  updates: PermissionUpdate[] | undefined,
-): string {
+export function formatPermissionUpdates(updates: PermissionUpdate[] | undefined): string {
   if (!updates || updates.length === 0) {
     return "<none>";
   }
@@ -36,9 +32,7 @@ export function formatPermissionUpdates(
         update.type === "replaceRules" ||
         update.type === "removeRules"
       ) {
-        const rules = update.rules
-          .map((rule) => formatPermissionRule(rule))
-          .join(", ");
+        const rules = update.rules.map((rule) => formatPermissionRule(rule)).join(", ");
         return `${update.type}:${update.behavior}:${update.destination}=[${rules}]`;
       }
       if (update.type === "setMode") {
@@ -123,9 +117,7 @@ export function permissionResultFromOutcome(
       return {
         behavior: "allow",
         updatedInput: inputData,
-        ...(sessionSuggestions.length > 0
-          ? { updatedPermissions: sessionSuggestions }
-          : {}),
+        ...(sessionSuggestions.length > 0 ? { updatedPermissions: sessionSuggestions } : {}),
         toolUseID: toolCallId,
       };
     }

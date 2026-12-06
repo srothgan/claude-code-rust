@@ -32,14 +32,14 @@ export async function applySessionFastMode(
     result = await query.reinitialize();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new FastModeVerificationError(`SDK accepted the fast-mode change but state verification failed: ${message}`);
+    throw new FastModeVerificationError(
+      `SDK accepted the fast-mode change but state verification failed: ${message}`,
+    );
   }
 
   const state = parseFastModeState(result.fast_mode_state);
   if (state) {
-    const disabledReason = parseFastModeDisabledReason(
-      result.fast_mode_disabled_reason,
-    );
+    const disabledReason = parseFastModeDisabledReason(result.fast_mode_disabled_reason);
     return {
       state,
       ...(disabledReason ? { disabled_reason: disabledReason } : {}),
@@ -48,24 +48,19 @@ export async function applySessionFastMode(
   if (!enabled && result.fast_mode_state === undefined) {
     return { state: "off" };
   }
-  throw new FastModeVerificationError("SDK accepted the fast-mode change but did not report its resulting state");
+  throw new FastModeVerificationError(
+    "SDK accepted the fast-mode change but did not report its resulting state",
+  );
 }
 
-export async function applySessionAgent(
-  query: Query,
-  agent: string | null,
-): Promise<void> {
+export async function applySessionAgent(query: Query, agent: string | null): Promise<void> {
   await query.applyFlagSettings({ agent });
 }
 
-export function emitAgentConfigOptionUpdate(
-  sessionId: string,
-  agent: string | null,
-): void {
+export function emitAgentConfigOptionUpdate(sessionId: string, agent: string | null): void {
   emitSessionUpdate(sessionId, {
     type: "config_option_update",
     option_id: "agent",
     value: agent,
   });
 }
-

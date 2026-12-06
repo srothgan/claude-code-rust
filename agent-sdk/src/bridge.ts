@@ -42,14 +42,8 @@ import {
 } from "./bridge/session_lifecycle.js";
 import { mapSessionMessagesToUpdates } from "./bridge/history.js";
 import { messageText, transcriptPresentation } from "./bridge/transcript_presentation.js";
-import {
-  emitAvailableAgentsIfChanged,
-  mapAvailableAgents,
-} from "./bridge/agents.js";
-import {
-  mapSdkSlashCommands,
-  updateAvailableCommands,
-} from "./bridge/available_commands.js";
+import { emitAvailableAgentsIfChanged, mapAvailableAgents } from "./bridge/agents.js";
+import { mapSdkSlashCommands, updateAvailableCommands } from "./bridge/available_commands.js";
 import {
   MCP_STALE_STATUS_REVALIDATION_COOLDOWN_MS,
   emitReconciledMcpSnapshotFromStatuses,
@@ -72,7 +66,12 @@ import {
 import { handleSessionDataCommand } from "./bridge/command_session_data.js";
 import { handleSubagentCommand } from "./bridge/subagents.js";
 import { dispatchSideQuestion } from "./bridge/side_questions.js";
-import { applySessionEffort, applySessionAgent, applySessionFastMode, emitAgentConfigOptionUpdate } from "./bridge/session_preferences.js";
+import {
+  applySessionEffort,
+  applySessionAgent,
+  applySessionFastMode,
+  emitAgentConfigOptionUpdate,
+} from "./bridge/session_preferences.js";
 
 // Re-exports: all symbols that tests and external consumers import from bridge.js.
 export { AsyncQueue } from "./bridge/shared.js";
@@ -155,9 +154,7 @@ type UserTextParts = {
   inputText: string;
 };
 
-function userTextPartsFromSessionMessage(
-  message: SessionMessage,
-): UserTextParts | undefined {
+function userTextPartsFromSessionMessage(message: SessionMessage): UserTextParts | undefined {
   const record = message as unknown as Record<string, unknown>;
   if (record.type !== "user" || transcriptPresentation(message).kind !== "conversation") {
     return undefined;
@@ -171,9 +168,7 @@ function userTextPartsFromSessionMessage(
   return firstText ? { firstText, inputText } : undefined;
 }
 
-export function rewindTargetsFromSessionMessages(
-  messages: SessionMessage[],
-): RewindTarget[] {
+export function rewindTargetsFromSessionMessages(messages: SessionMessage[]): RewindTarget[] {
   const targets: RewindTarget[] = [];
   let previousAssistantUuid: string | undefined;
 
@@ -197,33 +192,25 @@ export function rewindTargetsFromSessionMessages(
       first_text: textParts.firstText,
       input_text: textParts.inputText,
       index,
-      ...(previousAssistantUuid
-        ? { previous_assistant_uuid: previousAssistantUuid }
-        : {}),
-      ...(plan.resumeSessionAtUuid
-        ? { resume_anchor_uuid: plan.resumeSessionAtUuid }
-        : {}),
+      ...(previousAssistantUuid ? { previous_assistant_uuid: previousAssistantUuid } : {}),
+      ...(plan.resumeSessionAtUuid ? { resume_anchor_uuid: plan.resumeSessionAtUuid } : {}),
     });
   });
 
   return targets.reverse();
 }
 
-type SessionTitleGeneratingQuery =
-  import("@anthropic-ai/claude-agent-sdk").Query & {
-    generateSessionTitle: (
-      description: string,
-      options?: { persist?: boolean },
-    ) => Promise<string | null | undefined>;
-  };
+type SessionTitleGeneratingQuery = import("@anthropic-ai/claude-agent-sdk").Query & {
+  generateSessionTitle: (
+    description: string,
+    options?: { persist?: boolean },
+  ) => Promise<string | null | undefined>;
+};
 
 export function canGenerateSessionTitle(
   query: import("@anthropic-ai/claude-agent-sdk").Query,
 ): query is SessionTitleGeneratingQuery {
-  return (
-    typeof (query as { generateSessionTitle?: unknown })
-      .generateSessionTitle === "function"
-  );
+  return typeof (query as { generateSessionTitle?: unknown }).generateSessionTitle === "function";
 }
 
 export async function generatePersistedSessionTitle(
@@ -307,14 +294,23 @@ export async function handleReloadPluginsCommand(
 ): Promise<void> {
   let result: Awaited<ReturnType<SessionState["query"]["reloadPlugins"]>>;
   try {
-    if (addPlugins.some(folder => /[\p{Cc}\p{Cf}\p{Cs}]/u.test(folder))) {
+    if (addPlugins.some((folder) => /[\p{Cc}\p{Cf}\p{Cs}]/u.test(folder))) {
       throw new Error("Local plugin folder paths cannot contain control or format characters.");
     }
     const options = {
       ...(!force ? { holdOnCacheImpact: true } : {}),
-      ...(addPlugins.length ? { addPlugins: addPlugins.map(folder => ({ type: "local" as const, path: resolvePluginPath(session.cwd, folder) })) } : {}),
+      ...(addPlugins.length
+        ? {
+            addPlugins: addPlugins.map((folder) => ({
+              type: "local" as const,
+              path: resolvePluginPath(session.cwd, folder),
+            })),
+          }
+        : {}),
     };
-    result = Object.keys(options).length ? await session.query.reloadPlugins(options) : await session.query.reloadPlugins();
+    result = Object.keys(options).length
+      ? await session.query.reloadPlugins(options)
+      : await session.query.reloadPlugins();
   } catch (error) {
     if (session.closing) return;
     const message = error instanceof Error ? error.message : String(error);
@@ -325,15 +321,16 @@ export async function handleReloadPluginsCommand(
   updateSessionPlugins(session, result.plugins);
   const errorCount = result.error_count ?? 0;
   if (result.held === true) {
-    emitRuntimeReloadHeld(session.sessionId, sanitizeRuntimeReloadCacheImpact(result.cache_impact), requestId, errorCount);
+    emitRuntimeReloadHeld(
+      session.sessionId,
+      sanitizeRuntimeReloadCacheImpact(result.cache_impact),
+      requestId,
+      errorCount,
+    );
     return;
   }
   try {
-    updateAvailableCommands(
-      session,
-      "reload_plugins",
-      mapSdkSlashCommands(result.commands),
-    );
+    updateAvailableCommands(session, "reload_plugins", mapSdkSlashCommands(result.commands));
     emitAvailableAgentsIfChanged(session, mapAvailableAgents(result.agents));
     await emitReconciledMcpSnapshotFromStatuses(
       session,
@@ -366,9 +363,7 @@ const UNSAFE_SERVER_NAME_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Z}]/u;
 function sanitizeRuntimeReloadCacheImpact(
   value: unknown,
 ): import("./types.js").RuntimeReloadCacheImpact {
-  const impact = value && typeof value === "object"
-    ? (value as Record<string, unknown>)
-    : {};
+  const impact = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   let invalidServerNameCount = 0;
   const sanitizeNames = (names: unknown): string[] => {
     if (!Array.isArray(names)) {
@@ -432,11 +427,7 @@ function resolveRewindTarget(
   const seenUuids = new Set<string>();
   for (const message of messages) {
     const uuid = (message as unknown as Record<string, unknown>).uuid;
-    if (
-      typeof uuid !== "string" ||
-      uuid.trim().length === 0 ||
-      seenUuids.has(uuid.trim())
-    ) {
+    if (typeof uuid !== "string" || uuid.trim().length === 0 || seenUuids.has(uuid.trim())) {
       return null;
     }
     seenUuids.add(uuid.trim());
@@ -463,10 +454,7 @@ function resolveRewindTarget(
         .slice(index + 1)
         .some((candidate) => userTextPartsFromSessionMessage(candidate) !== undefined);
       if (previousTextUserIndex !== undefined) {
-        const anchorRecord = messages[index - 1] as unknown as Record<
-          string,
-          unknown
-        >;
+        const anchorRecord = messages[index - 1] as unknown as Record<string, unknown>;
         const resumeSessionAtUuid =
           typeof anchorRecord.uuid === "string" ? anchorRecord.uuid.trim() : "";
         if (!resumeSessionAtUuid || index - 1 < previousTextUserIndex) {
@@ -509,9 +497,7 @@ export function buildRewindConversationPlan(
   };
 }
 
-export function mapRewindFilesResult(
-  result: SdkRewindFilesResult,
-): RewindFilesResult {
+export function mapRewindFilesResult(result: SdkRewindFilesResult): RewindFilesResult {
   const skippedLinks =
     Number.isFinite(result.skippedLinks) &&
     Number.isInteger(result.skippedLinks) &&
@@ -522,9 +508,7 @@ export function mapRewindFilesResult(
     can_rewind: result.canRewind,
     ...(result.error ? { error: result.error } : {}),
     files_changed: result.filesChanged ?? [],
-    ...(result.insertions !== undefined
-      ? { insertions: result.insertions }
-      : {}),
+    ...(result.insertions !== undefined ? { insertions: result.insertions } : {}),
     ...(result.deletions !== undefined ? { deletions: result.deletions } : {}),
     ...(skippedLinks !== undefined ? { skipped_links: skippedLinks } : {}),
   };
@@ -542,9 +526,7 @@ async function rewindFiles(
       files_changed: [],
     };
   }
-  return mapRewindFilesResult(
-    await session.query.rewindFiles(targetUserMessageId, { dryRun }),
-  );
+  return mapRewindFilesResult(await session.query.rewindFiles(targetUserMessageId, { dryRun }));
 }
 
 function emitRewindResult(
@@ -591,10 +573,7 @@ async function prepareConversationRewindCandidate(
     dir: session.cwd,
     includeSystemMessages: true,
   });
-  const resolved = buildRewindConversationPlan(
-    historyMessages,
-    targetUserMessageId,
-  );
+  const resolved = buildRewindConversationPlan(historyMessages, targetUserMessageId);
   if (!resolved) {
     bridgeLogger.warn({
       target: LOG_TARGETS.APP_SESSION,
@@ -639,8 +618,7 @@ async function prepareConversationRewindCandidate(
       bridgeLogger.info({
         target: LOG_TARGETS.APP_SESSION,
         eventName: "rewind_first_message_branch",
-        message:
-          "conversation rewind target is first user message; creating fresh replacement",
+        message: "conversation rewind target is first user message; creating fresh replacement",
         outcome: "start",
         ...(requestId ? { requestId } : {}),
         sessionId: session.sessionId,
@@ -658,9 +636,7 @@ async function prepareConversationRewindCandidate(
         requestId,
         deferConnect: true,
         restoredInput: resolved.inputText,
-        ...(staleSessions.length > 0
-          ? { sessionsToCloseAfterConnect: staleSessions }
-          : {}),
+        ...(staleSessions.length > 0 ? { sessionsToCloseAfterConnect: staleSessions } : {}),
       });
     } else {
       candidate = await createSession({
@@ -676,17 +652,14 @@ async function prepareConversationRewindCandidate(
         deferConnect: true,
         ...(resumeUpdates.length > 0 ? { resumeUpdates } : {}),
         restoredInput: resolved.inputText,
-        ...(staleSessions.length > 0
-          ? { sessionsToCloseAfterConnect: staleSessions }
-          : {}),
+        ...(staleSessions.length > 0 ? { sessionsToCloseAfterConnect: staleSessions } : {}),
       });
     }
     await awaitSessionInitialization(candidate);
     bridgeLogger.info({
       target: LOG_TARGETS.APP_SESSION,
       eventName: "rewind_candidate_validated",
-      message:
-        "conversation rewind candidate passed initialization and truncation validation",
+      message: "conversation rewind candidate passed initialization and truncation validation",
       outcome: "success",
       ...(requestId ? { requestId } : {}),
       sessionId: candidate.sessionId,
@@ -720,11 +693,7 @@ async function handleRewind(
 ): Promise<void> {
   const session = sessionById(command.session_id);
   if (!session) {
-    slashError(
-      command.session_id,
-      `unknown session: ${command.session_id}`,
-      requestId,
-    );
+    slashError(command.session_id, `unknown session: ${command.session_id}`, requestId);
     return;
   }
   const targetUserMessageId = command.target_user_message_id.trim();
@@ -770,11 +739,7 @@ async function handleRewind(
           error_message: message,
         },
       });
-      slashError(
-        command.session_id,
-        `failed to rewind conversation: ${message}`,
-        requestId,
-      );
+      slashError(command.session_id, `failed to rewind conversation: ${message}`, requestId);
     }
     return;
   }
@@ -805,21 +770,13 @@ async function handleRewind(
         error_message: message,
       },
     });
-    slashError(
-      command.session_id,
-      `failed to restore code: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to restore code: ${message}`, requestId);
     return;
   }
 
   if (command.restore_mode === "code") {
     try {
-      const appliedFileResult = await rewindFiles(
-        session,
-        targetUserMessageId,
-        false,
-      );
+      const appliedFileResult = await rewindFiles(session, targetUserMessageId, false);
       if (!appliedFileResult.can_rewind) {
         slashError(
           command.session_id,
@@ -837,11 +794,7 @@ async function handleRewind(
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      slashError(
-        command.session_id,
-        `failed to restore code: ${message}`,
-        requestId,
-      );
+      slashError(command.session_id, `failed to restore code: ${message}`, requestId);
     }
     return;
   }
@@ -869,11 +822,7 @@ async function handleRewind(
         error_message: message,
       },
     });
-    slashError(
-      command.session_id,
-      `failed to validate conversation rewind: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to validate conversation rewind: ${message}`, requestId);
     return;
   }
 
@@ -903,11 +852,7 @@ async function handleRewind(
         error_message: message,
       },
     });
-    slashError(
-      command.session_id,
-      `failed to restore code: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to restore code: ${message}`, requestId);
     return;
   }
 
@@ -937,17 +882,10 @@ async function handleRewind(
   }
 }
 
-async function handleCommand(
-  command: BridgeCommand,
-  requestId?: string,
-): Promise<void> {
+async function handleCommand(command: BridgeCommand, requestId?: string): Promise<void> {
   logBridgeCommandReceived(command, requestId);
   const sdkVersionError = agentSdkVersionCompatibilityError();
-  if (
-    sdkVersionError &&
-    command.command !== "initialize" &&
-    command.command !== "shutdown"
-  ) {
+  if (sdkVersionError && command.command !== "initialize" && command.command !== "shutdown") {
     bridgeLogger.error({
       target: LOG_TARGETS.BRIDGE_LIFECYCLE,
       eventName: "bridge_command_rejected",
@@ -980,10 +918,32 @@ async function handleCommand(
       let result: import("./types.js").SettingsResult;
       try {
         if (!session || session.closing) throw new Error("No active session for settings.");
-        result = command.command === "inspect_settings"
-          ? { persistence: "not_requested", application: "blocked", snapshot: await inspectSettings(session.cwd, session.availableModels, session.availableAgents, command.app_settings_path) }
-          : await mutateSetting(session.cwd, command.mutation, session.availableModels, session.availableAgents, command.app_settings_path);
-      } catch { result = { persistence: "not_requested", application: "blocked", error: "Cannot inspect settings for this session." }; }
+        result =
+          command.command === "inspect_settings"
+            ? {
+                persistence: "not_requested",
+                application: "blocked",
+                snapshot: await inspectSettings(
+                  session.cwd,
+                  session.availableModels,
+                  session.availableAgents,
+                  command.app_settings_path,
+                ),
+              }
+            : await mutateSetting(
+                session.cwd,
+                command.mutation,
+                session.availableModels,
+                session.availableAgents,
+                command.app_settings_path,
+              );
+      } catch {
+        result = {
+          persistence: "not_requested",
+          application: "blocked",
+          error: "Cannot inspect settings for this session.",
+        };
+      }
       writeEvent({ event: "settings_result", session_id: command.session_id, result }, requestId);
       return;
     }
@@ -1069,8 +1029,7 @@ async function handleCommand(
         outcome: "failure",
         ...(requestId ? { requestId } : {}),
         fields: {
-          bridge_command:
-            (command as { command?: string }).command ?? "unknown",
+          bridge_command: (command as { command?: string }).command ?? "unknown",
           reason: "unsupported_command",
         },
       });
@@ -1086,34 +1045,38 @@ export function scheduleBridgeCommand(
   scheduler: BridgeCommandScheduler,
   parsed: { requestId?: string; command: BridgeCommand },
 ): Promise<void> | undefined {
-  return scheduler.schedule(parsed.command, async () => {
-    try {
-      await handleCommand(parsed.command, parsed.requestId);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      bridgeLogger.error({
-        target: LOG_TARGETS.BRIDGE_PROTOCOL,
-        eventName: "bridge_command_failed",
-        message: "bridge command handler failed",
-        outcome: "failure",
-        ...(parsed.requestId ? { requestId: parsed.requestId } : {}),
-        ...(parsed.command.command === "create_session" ||
-        parsed.command.command === "new_session"
-          ? {}
-          : "session_id" in parsed.command
-            ? { sessionId: parsed.command.session_id }
-            : {}),
-        fields: {
-          bridge_command: parsed.command.command,
-          error_message: message,
-        },
-      });
-      failConnection(
-        `bridge command failed (${parsed.command.command}): ${message}`,
-        parsed.requestId,
-      );
-    }
-  }, commandQueueDeadline(parsed.command, parsed.requestId));
+  return scheduler.schedule(
+    parsed.command,
+    async () => {
+      try {
+        await handleCommand(parsed.command, parsed.requestId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        bridgeLogger.error({
+          target: LOG_TARGETS.BRIDGE_PROTOCOL,
+          eventName: "bridge_command_failed",
+          message: "bridge command handler failed",
+          outcome: "failure",
+          ...(parsed.requestId ? { requestId: parsed.requestId } : {}),
+          ...(parsed.command.command === "create_session" ||
+          parsed.command.command === "new_session"
+            ? {}
+            : "session_id" in parsed.command
+              ? { sessionId: parsed.command.session_id }
+              : {}),
+          fields: {
+            bridge_command: parsed.command.command,
+            error_message: message,
+          },
+        });
+        failConnection(
+          `bridge command failed (${parsed.command.command}): ${message}`,
+          parsed.requestId,
+        );
+      }
+    },
+    commandQueueDeadline(parsed.command, parsed.requestId),
+  );
 }
 
 function main(): void {
@@ -1207,9 +1170,6 @@ function main(): void {
   });
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main();
 }

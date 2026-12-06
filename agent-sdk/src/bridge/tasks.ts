@@ -1,10 +1,4 @@
-import type {
-  Json,
-  TaskItem,
-  TaskStatus,
-  TaskUpdateSource,
-  ToolCall,
-} from "../types.js";
+import type { Json, TaskItem, TaskStatus, TaskUpdateSource, ToolCall } from "../types.js";
 import type { SessionState } from "./session_lifecycle.js";
 import { emitSessionUpdate } from "./events.js";
 import { asRecordOrNull } from "./shared.js";
@@ -79,8 +73,7 @@ export function taskToolTitle(
     return label ? `Task output: ${label}` : "Task output";
   }
   if (name === "TaskStop") {
-    const taskId =
-      nonEmptyString(input.task_id) ?? nonEmptyString(input.shell_id) ?? "";
+    const taskId = nonEmptyString(input.task_id) ?? nonEmptyString(input.shell_id) ?? "";
     const label = context.taskSubject || taskId;
     return label ? `Stop task: ${label}` : "Stop task";
   }
@@ -118,18 +111,14 @@ function jsonRecord(value: unknown): Record<string, Json> | undefined {
 }
 
 function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0
-    ? value
-    : undefined;
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
 function stringArray(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];
   }
-  return value.filter(
-    (entry): entry is string => typeof entry === "string" && entry.length > 0,
-  );
+  return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
 }
 
 function uniqueStrings(values: string[]): string[] {
@@ -195,11 +184,7 @@ function extractText(value: unknown): string {
   return typeof record?.text === "string" ? record.text : "";
 }
 
-function visitCandidate(
-  value: unknown,
-  records: Record<string, unknown>[],
-  depth = 0,
-): void {
+function visitCandidate(value: unknown, records: Record<string, unknown>[], depth = 0): void {
   if (value === undefined || value === null || depth > 6) {
     return;
   }
@@ -238,10 +223,7 @@ function visitCandidate(
   }
 }
 
-function resultCandidates(
-  rawResult: unknown,
-  rawContent: unknown,
-): Record<string, unknown>[] {
+function resultCandidates(rawResult: unknown, rawContent: unknown): Record<string, unknown>[] {
   const records: Record<string, unknown>[] = [];
   visitCandidate(rawResult, records);
   visitCandidate(rawContent, records);
@@ -271,9 +253,7 @@ function humanizeFieldLabel(key: string): string {
       if (word === "id") {
         return "ID";
       }
-      return index === 0
-        ? `${word.charAt(0).toUpperCase()}${word.slice(1)}`
-        : word;
+      return index === 0 ? `${word.charAt(0).toUpperCase()}${word.slice(1)}` : word;
     })
     .join(" ");
 }
@@ -284,9 +264,7 @@ function displayScalarValue(value: unknown): string | undefined {
     if (!trimmed) {
       return undefined;
     }
-    return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/u.test(trimmed)
-      ? trimmed.replace(/_/g, " ")
-      : trimmed;
+    return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/u.test(trimmed) ? trimmed.replace(/_/g, " ") : trimmed;
   }
   if (typeof value === "boolean") {
     return value ? "yes" : "no";
@@ -298,41 +276,34 @@ function displayScalarValue(value: unknown): string | undefined {
 }
 
 function decodeXmlText(value: string): string {
-  return value.replace(
-    /&(?:#(\d+)|#x([0-9a-fA-F]+)|amp|lt|gt|quot|apos);/g,
-    (match, dec, hex) => {
-      if (typeof dec === "string" && dec.length > 0) {
-        const codePoint = Number.parseInt(dec, 10);
-        return Number.isInteger(codePoint) &&
-          codePoint >= 0 &&
-          codePoint <= 0x10ffff
-          ? String.fromCodePoint(codePoint)
-          : match;
-      }
-      if (typeof hex === "string" && hex.length > 0) {
-        const codePoint = Number.parseInt(hex, 16);
-        return Number.isInteger(codePoint) &&
-          codePoint >= 0 &&
-          codePoint <= 0x10ffff
-          ? String.fromCodePoint(codePoint)
-          : match;
-      }
-      switch (match) {
-        case "&amp;":
-          return "&";
-        case "&lt;":
-          return "<";
-        case "&gt;":
-          return ">";
-        case "&quot;":
-          return '"';
-        case "&apos;":
-          return "'";
-        default:
-          return match;
-      }
-    },
-  );
+  return value.replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|amp|lt|gt|quot|apos);/g, (match, dec, hex) => {
+    if (typeof dec === "string" && dec.length > 0) {
+      const codePoint = Number.parseInt(dec, 10);
+      return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : match;
+    }
+    if (typeof hex === "string" && hex.length > 0) {
+      const codePoint = Number.parseInt(hex, 16);
+      return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : match;
+    }
+    switch (match) {
+      case "&amp;":
+        return "&";
+      case "&lt;":
+        return "<";
+      case "&gt;":
+        return ">";
+      case "&quot;":
+        return '"';
+      case "&apos;":
+        return "'";
+      default:
+        return match;
+    }
+  });
 }
 
 function xmlLeafFields(text: string): Array<[string, string]> {
@@ -346,11 +317,7 @@ function xmlLeafFields(text: string): Array<[string, string]> {
       break;
     }
     const [, key, rawValue] = match;
-    if (
-      !key ||
-      rawValue === undefined ||
-      /<[A-Za-z][\w.-]{0,79}[\s>]/u.test(rawValue)
-    ) {
+    if (!key || rawValue === undefined || /<[A-Za-z][\w.-]{0,79}[\s>]/u.test(rawValue)) {
       continue;
     }
     const value = decodeXmlText(rawValue).trim();
@@ -369,10 +336,7 @@ function firstTaskRecord(
     if (nestedTask && typeof nestedTask.id === "string") {
       return nestedTask;
     }
-    if (
-      typeof candidate.id === "string" &&
-      typeof candidate.subject === "string"
-    ) {
+    if (typeof candidate.id === "string" && typeof candidate.subject === "string") {
       return candidate;
     }
   }
@@ -389,9 +353,7 @@ function firstTaskUpdateOutput(
   candidates: Record<string, unknown>[],
 ): Record<string, unknown> | undefined {
   return candidates.find(
-    (candidate) =>
-      typeof candidate.success === "boolean" &&
-      typeof candidate.taskId === "string",
+    (candidate) => typeof candidate.success === "boolean" && typeof candidate.taskId === "string",
   );
 }
 
@@ -412,11 +374,7 @@ function firstTaskStopOutput(
   );
 }
 
-function taskOutputResultText(
-  rawResult: unknown,
-  rawContent: unknown,
-  rawInput: unknown,
-): string {
+function taskOutputResultText(rawResult: unknown, rawContent: unknown, rawInput: unknown): string {
   const lines: string[] = [];
   const seen = new Set<string>();
   const input = asRecordOrNull(rawInput);
@@ -474,7 +432,10 @@ function taskOutputResultText(
   return lines.join("\n") || rawText.trim() || extractText(rawResult).trim();
 }
 
-export function upsertTask(session: Pick<SessionState, "tasksById" | "taskOrder">, patch: TaskPatch): TaskItem {
+export function upsertTask(
+  session: Pick<SessionState, "tasksById" | "taskOrder">,
+  patch: TaskPatch,
+): TaskItem {
   const previous = session.tasksById.get(patch.task_id);
   const task = composeTaskPatch(previous, patch);
 
@@ -504,15 +465,25 @@ export function restoreSavedSubagentTask(
   const existing = session.tasksById.get(taskId);
   if (existing && !isInterruptedRow(existing)) {
     if (!existing.parent_task_id && parentTaskId) {
-      emitTaskStateUpdate(session, "task_lifecycle", [upsertTask(session, { task_id: taskId, parent_task_id: parentTaskId })]);
+      emitTaskStateUpdate(session, "task_lifecycle", [
+        upsertTask(session, { task_id: taskId, parent_task_id: parentTaskId }),
+      ]);
     }
     return;
   }
   let task = existing;
   for (const observation of observations) {
-    const patch = taskLifecyclePatch(task, observation.subtype, {
-      ...observation.message, task_id: taskId, parent_task_id: parentTaskId,
-    }, undefined, session.removedTaskRuns?.get(taskId));
+    const patch = taskLifecyclePatch(
+      task,
+      observation.subtype,
+      {
+        ...observation.message,
+        task_id: taskId,
+        parent_task_id: parentTaskId,
+      },
+      undefined,
+      session.removedTaskRuns?.get(taskId),
+    );
     if (patch) task = composeTaskPatch(task, patch);
   }
   if (!task || task === existing) return;
@@ -534,9 +505,7 @@ function removeTasks(session: SessionState, taskIds: string[]): string[] {
   }
   if (removed.length > 0) {
     const removedSet = new Set(removed);
-    session.taskOrder = session.taskOrder.filter(
-      (taskId) => !removedSet.has(taskId),
-    );
+    session.taskOrder = session.taskOrder.filter((taskId) => !removedSet.has(taskId));
   }
   return removed;
 }
@@ -597,13 +566,11 @@ function taskCreatePatch(
   const metadata = jsonValue(input.metadata);
   return {
     task_id: taskId,
-    subject:
-      nonEmptyString(taskRecord.subject) ??
-      nonEmptyString(input.subject) ??
-      taskId,
-    description: typeof taskRecord.description === "string"
-      ? taskRecord.description
-      : nonEmptyString(input.description),
+    subject: nonEmptyString(taskRecord.subject) ?? nonEmptyString(input.subject) ?? taskId,
+    description:
+      typeof taskRecord.description === "string"
+        ? taskRecord.description
+        : nonEmptyString(input.description),
     active_form: nonEmptyString(input.activeForm),
     status: "pending",
     blocks: [],
@@ -630,10 +597,7 @@ function taskUpdatePatch(
   output: Record<string, unknown>,
 ): TaskPatch {
   const existing = session.tasksById.get(taskId);
-  const metadata = mergeMetadata(
-    existing?.metadata,
-    jsonRecord(input.metadata),
-  );
+  const metadata = mergeMetadata(existing?.metadata, jsonRecord(input.metadata));
   const status =
     normalizeTaskStatus(input.status) ??
     normalizeTaskStatus(asRecordOrNull(output.statusChange)?.to);
@@ -647,9 +611,7 @@ function taskUpdatePatch(
     status,
     owner: nonEmptyString(input.owner),
     blocks:
-      addBlocks.length > 0
-        ? uniqueStrings([...(existing?.blocks ?? []), ...addBlocks])
-        : undefined,
+      addBlocks.length > 0 ? uniqueStrings([...(existing?.blocks ?? []), ...addBlocks]) : undefined,
     blocked_by:
       addBlockedBy.length > 0
         ? uniqueStrings([...(existing?.blocked_by ?? []), ...addBlockedBy])
@@ -736,7 +698,12 @@ function replaceTaskSnapshot(
     if (nextTasks.has(taskId)) continue;
     const task = session.tasksById.get(taskId);
     const metadata = asRecordOrNull(task?.metadata);
-    if (!task || (metadata?.[LIFECYCLE_TASK_METADATA_KEY] !== true && metadata?.[BACKGROUND_TASK_METADATA_KEY] !== true)) continue;
+    if (
+      !task ||
+      (metadata?.[LIFECYCLE_TASK_METADATA_KEY] !== true &&
+        metadata?.[BACKGROUND_TASK_METADATA_KEY] !== true)
+    )
+      continue;
     nextTasks.set(taskId, task);
     nextIds.push(taskId);
     emitted.push(cloneTask(task));
@@ -752,10 +719,7 @@ function replaceTaskSnapshot(
   return { tasks: emitted, removedTaskIds };
 }
 
-function upsertFromExisting(
-  existing: TaskItem | undefined,
-  patch: TaskPatch,
-): TaskItem {
+function upsertFromExisting(existing: TaskItem | undefined, patch: TaskPatch): TaskItem {
   const task: TaskItem = {
     task_id: patch.task_id,
     run_id: patch.run_id ?? existing?.run_id,
@@ -771,7 +735,16 @@ function upsertFromExisting(
     metadata: patch.metadata !== undefined ? patch.metadata : existing?.metadata,
     source_tool_call_id: patch.source_tool_call_id ?? existing?.source_tool_call_id,
   };
-  for (const key of ["run_id", "parent_task_id", "source_tool_call_run_id", "description", "active_form", "owner", "metadata", "source_tool_call_id"] as const) {
+  for (const key of [
+    "run_id",
+    "parent_task_id",
+    "source_tool_call_run_id",
+    "description",
+    "active_form",
+    "owner",
+    "metadata",
+    "source_tool_call_id",
+  ] as const) {
     if (task[key] === undefined) delete task[key];
   }
   return task;
@@ -791,9 +764,7 @@ function taskStatusMarker(status: unknown): string {
 
 function taskRecordLine(record: Record<string, unknown>): string {
   const subject =
-    typeof record.subject === "string" && record.subject.trim()
-      ? record.subject
-      : "Task";
+    typeof record.subject === "string" && record.subject.trim() ? record.subject : "Task";
   return `${taskStatusMarker(record.status)} ${subject}`;
 }
 
@@ -803,10 +774,7 @@ function taskListWindow(lines: string[]): string[] {
   }
   const firstUnfinished = lines.findIndex((line) => !line.startsWith("■ "));
   const anchor = firstUnfinished >= 0 ? firstUnfinished : lines.length - 1;
-  const start = Math.min(
-    Math.max(anchor - 4, 0),
-    Math.max(lines.length - 9, 0),
-  );
+  const start = Math.min(Math.max(anchor - 4, 0), Math.max(lines.length - 9, 0));
   const end = Math.min(start + 9, lines.length);
   const visible = lines.slice(start, end);
   if (start > 0) {
@@ -859,9 +827,7 @@ export function taskToolResultText(
       lines.push(task.description);
     }
     const blockedBy = Array.isArray(task.blockedBy)
-      ? task.blockedBy.filter(
-          (entry): entry is string => typeof entry === "string",
-        )
+      ? task.blockedBy.filter((entry): entry is string => typeof entry === "string")
       : [];
     if (blockedBy.length > 0) {
       lines.push(`Blocked by: ${blockedBy.join(", ")}`);
@@ -905,12 +871,10 @@ export function taskToolResultText(
   return "";
 }
 
-export function taskUpdateSucceeded(
-  rawResult: unknown,
-  rawContent: unknown,
-): boolean | undefined {
-  return firstTaskUpdateOutput(resultCandidates(rawResult, rawContent))
-    ?.success as boolean | undefined;
+export function taskUpdateSucceeded(rawResult: unknown, rawContent: unknown): boolean | undefined {
+  return firstTaskUpdateOutput(resultCandidates(rawResult, rawContent))?.success as
+    | boolean
+    | undefined;
 }
 
 export function applyTaskToolResult(
@@ -943,8 +907,7 @@ export function applyTaskToolResult(
   const candidates = resultCandidates(rawResult, rawContent);
   if (toolName === "TaskUpdate") {
     const output = firstTaskUpdateOutput(candidates);
-    const taskId =
-      nonEmptyString(output?.taskId) ?? nonEmptyString(input.taskId);
+    const taskId = nonEmptyString(output?.taskId) ?? nonEmptyString(input.taskId);
     if (!output || !taskId || output.success !== true) {
       return;
     }
@@ -968,12 +931,7 @@ export function applyTaskToolResult(
     const taskRecord = asRecordOrNull(output.task);
     if (!taskRecord) {
       if (taskId) {
-        emitTaskStateUpdate(
-          session,
-          "task_get",
-          [],
-          removeTasks(session, [taskId]),
-        );
+        emitTaskStateUpdate(session, "task_get", [], removeTasks(session, [taskId]));
       }
       return;
     }
@@ -997,21 +955,12 @@ export function applyTaskToolResult(
         const record = asRecordOrNull(entry);
         const taskId = nonEmptyString(record?.id);
         return record
-          ? taskListPatch(
-              record,
-              taskId ? session.tasksById.get(taskId) : undefined,
-            )
+          ? taskListPatch(record, taskId ? session.tasksById.get(taskId) : undefined)
           : undefined;
       })
       .filter((patch): patch is TaskPatch => Boolean(patch));
     const snapshot = replaceTaskSnapshot(session, patches);
-    emitTaskStateUpdate(
-      session,
-      "task_list",
-      snapshot.tasks,
-      snapshot.removedTaskIds,
-      true,
-    );
+    emitTaskStateUpdate(session, "task_list", snapshot.tasks, snapshot.removedTaskIds, true);
     return;
   }
 
@@ -1029,8 +978,7 @@ export function applyTaskToolResult(
       return;
     }
     const existing = session.tasksById.get(taskId);
-    const sourceToolCallId =
-      existing?.source_tool_call_id ?? session.taskToolUseIds.get(taskId);
+    const sourceToolCallId = existing?.source_tool_call_id ?? session.taskToolUseIds.get(taskId);
     if (!existing && !sourceToolCallId) {
       return;
     }
@@ -1039,9 +987,7 @@ export function applyTaskToolResult(
       [BACKGROUND_TASK_METADATA_KEY]: null,
       terminal_status: "stopped",
       task_type: output.task_type as Json,
-      ...(typeof output.command === "string"
-        ? { command: output.command }
-        : {}),
+      ...(typeof output.command === "string" ? { command: output.command } : {}),
     });
     emitTaskStateUpdate(session, "task_lifecycle", [
       upsertTask(session, {
@@ -1066,8 +1012,7 @@ function lifecycleTaskStatus(
 ): TaskStatus | undefined {
   const patch = asRecordOrNull(msg.patch);
   const explicit =
-    normalizeLifecycleTaskStatus(msg.status) ??
-    normalizeLifecycleTaskStatus(patch?.status);
+    normalizeLifecycleTaskStatus(msg.status) ?? normalizeLifecycleTaskStatus(patch?.status);
   if (explicit) {
     return explicit;
   }
@@ -1077,9 +1022,7 @@ function lifecycleTaskStatus(
   return undefined;
 }
 
-function lifecycleMetadata(
-  msg: Record<string, unknown>,
-): Record<string, Json> | undefined {
+function lifecycleMetadata(msg: Record<string, unknown>): Record<string, Json> | undefined {
   const patch = asRecordOrNull(msg.patch) ?? undefined;
   const metadata: Record<string, Json> = {};
   const copyValue = (
@@ -1117,8 +1060,7 @@ function lifecycleMetadata(
     copyValue(msg, key);
     copyValue(patch, key);
   }
-  const terminalStatus =
-    nonEmptyString(msg.status) ?? nonEmptyString(patch?.status);
+  const terminalStatus = nonEmptyString(msg.status) ?? nonEmptyString(patch?.status);
   if (
     terminalStatus === "completed" ||
     terminalStatus === "failed" ||
@@ -1127,8 +1069,7 @@ function lifecycleMetadata(
   ) {
     metadata.terminal_status = terminalStatus;
   }
-  const terminalReason =
-    nonEmptyString(msg.reason) ?? nonEmptyString(patch?.reason);
+  const terminalReason = nonEmptyString(msg.reason) ?? nonEmptyString(patch?.reason);
   if (terminalReason) {
     metadata.terminal_reason = terminalReason;
   }
@@ -1144,28 +1085,71 @@ function admitTaskRun(
 ): { runId?: string; reset: boolean } | undefined {
   const runId = nonEmptyString(msg.run_id);
   const invocation = nonEmptyString(msg.tool_use_id);
-  const changedInvocation = Boolean(invocation && existing?.source_tool_call_id && invocation !== existing.source_tool_call_id);
+  const changedInvocation = Boolean(
+    invocation && existing?.source_tool_call_id && invocation !== existing.source_tool_call_id,
+  );
   if (!existing && removedRun && (!runId || runId < removedRun)) return undefined;
   if (existing?.run_id) {
     if (runId && runId < existing.run_id) return undefined;
-    if (!runId && (!invocation || invocation !== existing.source_tool_call_id || existing.source_tool_call_run_id !== existing.run_id)) return undefined;
-    return { runId: runId ?? existing.run_id, reset: runId ? runId > existing.run_id : changedInvocation };
+    if (
+      !runId &&
+      (!invocation ||
+        invocation !== existing.source_tool_call_id ||
+        existing.source_tool_call_run_id !== existing.run_id)
+    )
+      return undefined;
+    return {
+      runId: runId ?? existing.run_id,
+      reset: runId ? runId > existing.run_id : changedInvocation,
+    };
   }
-  return { runId, reset: Boolean(existing && (changedInvocation || (subtype === "task_started" && msg.synthesized_launch !== true && existing.status === "completed"))) };
+  return {
+    runId,
+    reset: Boolean(
+      existing &&
+        (changedInvocation ||
+          (subtype === "task_started" &&
+            msg.synthesized_launch !== true &&
+            existing.status === "completed")),
+    ),
+  };
 }
 
 /** The invocation's provenance survives a resume that has no new launch. */
-function taskInvocationRun(existing: TaskItem | undefined, admission: { runId?: string; reset: boolean }, invocation?: string): string | undefined {
+function taskInvocationRun(
+  existing: TaskItem | undefined,
+  admission: { runId?: string; reset: boolean },
+  invocation?: string,
+): string | undefined {
   if (invocation && invocation !== existing?.source_tool_call_id) return admission.runId;
-  if (!admission.reset && !existing?.run_id && existing?.source_tool_call_id) return admission.runId;
+  if (!admission.reset && !existing?.run_id && existing?.source_tool_call_id)
+    return admission.runId;
   return existing?.source_tool_call_run_id;
 }
 
 function resetTaskExecution(task: TaskItem | undefined): TaskItem | undefined {
   if (!task) return undefined;
   const metadata = { ...asRecordOrNull(task.metadata) };
-  for (const key of ["error", "summary", "terminal_status", "terminal_reason", "end_time", "total_paused_ms", "subagent_retry", "output_file", "blocked", "is_backgrounded"]) delete metadata[key];
-  return { ...task, status: "in_progress", description: undefined, active_form: undefined, metadata: metadata as Json };
+  for (const key of [
+    "error",
+    "summary",
+    "terminal_status",
+    "terminal_reason",
+    "end_time",
+    "total_paused_ms",
+    "subagent_retry",
+    "output_file",
+    "blocked",
+    "is_backgrounded",
+  ])
+    delete metadata[key];
+  return {
+    ...task,
+    status: "in_progress",
+    description: undefined,
+    active_form: undefined,
+    metadata: metadata as Json,
+  };
 }
 
 export function applyTaskLifecycleState(
@@ -1177,7 +1161,13 @@ export function applyTaskLifecycleState(
   if (!taskId) {
     return false;
   }
-  const task = taskLifecyclePatch(session.tasksById.get(taskId), subtype, msg, session.taskToolUseIds.get(taskId), session.removedTaskRuns?.get(taskId));
+  const task = taskLifecyclePatch(
+    session.tasksById.get(taskId),
+    subtype,
+    msg,
+    session.taskToolUseIds.get(taskId),
+    session.removedTaskRuns?.get(taskId),
+  );
   if (!task) return false;
   if (task.resetExecution) unlinkTaskToolUse(session, taskId);
   const explicitToolUseId = nonEmptyString(msg.tool_use_id);
@@ -1210,7 +1200,12 @@ export function taskLifecyclePatch(
   // A row settled only by our own inference (terminal_status "interrupted")
   // is the exception: live evidence for it revives it.
   const revived = isInterruptedRow(existing) && status === "in_progress";
-  if (existing?.status === "completed" && !revived && status !== "completed" && (existing.run_id || subtype !== "task_started" || msg.synthesized_launch === true)) {
+  if (
+    existing?.status === "completed" &&
+    !revived &&
+    status !== "completed" &&
+    (existing.run_id || subtype !== "task_started" || msg.synthesized_launch === true)
+  ) {
     return undefined;
   }
   const description =
@@ -1232,10 +1227,17 @@ export function taskLifecyclePatch(
   const fields: Record<string, Json> = {
     ...lifecycleMetadata(msg),
     ...(revived ? { terminal_status: null } : {}),
-    ...(existingMetadata?.[LIFECYCLE_TASK_METADATA_KEY] === true ? {} : { [LIFECYCLE_TASK_METADATA_KEY]: true }),
-    ...(existingMetadata?.[BACKGROUND_TASK_METADATA_KEY] === true ? { [BACKGROUND_TASK_METADATA_KEY]: null, is_backgrounded: true } : {}),
+    ...(existingMetadata?.[LIFECYCLE_TASK_METADATA_KEY] === true
+      ? {}
+      : { [LIFECYCLE_TASK_METADATA_KEY]: true }),
+    ...(existingMetadata?.[BACKGROUND_TASK_METADATA_KEY] === true
+      ? { [BACKGROUND_TASK_METADATA_KEY]: null, is_backgrounded: true }
+      : {}),
   };
-  const metadata = mergeMetadata(existing?.metadata, Object.keys(fields).length > 0 ? fields : undefined);
+  const metadata = mergeMetadata(
+    existing?.metadata,
+    Object.keys(fields).length > 0 ? fields : undefined,
+  );
 
   if (
     !status &&
@@ -1248,18 +1250,19 @@ export function taskLifecyclePatch(
   }
 
   return {
-      task_id: taskId,
-      run_id: admission.runId,
-      parent_task_id: nonEmptyString(msg.parent_task_id) ?? nonEmptyString(patch?.parent_task_id),
-      resetExecution: admission.reset,
-      source_tool_call_run_id: invocationRun,
-      subject,
-      description,
-      active_form: activeForm,
-      status,
-      metadata,
-      source_tool_call_id: nonEmptyString(msg.tool_use_id) ?? existing?.source_tool_call_id ?? sourceToolCallId,
-    };
+    task_id: taskId,
+    run_id: admission.runId,
+    parent_task_id: nonEmptyString(msg.parent_task_id) ?? nonEmptyString(patch?.parent_task_id),
+    resetExecution: admission.reset,
+    source_tool_call_run_id: invocationRun,
+    subject,
+    description,
+    active_form: activeForm,
+    status,
+    metadata,
+    source_tool_call_id:
+      nonEmptyString(msg.tool_use_id) ?? existing?.source_tool_call_id ?? sourceToolCallId,
+  };
 }
 
 function isInterruptedRow(task: TaskItem | undefined): boolean {
@@ -1299,10 +1302,16 @@ export function applyBackgroundTasksChanged(
       const description = nonEmptyString(task.description);
       const ambient = typeof task.ambient === "boolean" ? task.ambient : undefined;
       const previous = session.tasksById.get(taskId);
-      const admission = admitTaskRun(previous, "background_tasks_changed", task, session.removedTaskRuns?.get(taskId));
+      const admission = admitTaskRun(
+        previous,
+        "background_tasks_changed",
+        task,
+        session.removedTaskRuns?.get(taskId),
+      );
       if (!admission) return previous ? { ...previous } : undefined;
       const existing = admission.reset ? resetTaskExecution(previous) : previous;
-      const inventoryOnly = !existing || asRecordOrNull(existing.metadata)?.[BACKGROUND_TASK_METADATA_KEY] === true;
+      const inventoryOnly =
+        !existing || asRecordOrNull(existing.metadata)?.[BACKGROUND_TASK_METADATA_KEY] === true;
       // Listed means running in the background, whichever edge created the row.
       // The SDK replaces the set with every live task, so a relisted row that
       // we only inferred to be interrupted is live again. A recorded outcome
@@ -1317,12 +1326,14 @@ export function applyBackgroundTasksChanged(
         source_tool_call_run_id: taskInvocationRun(previous, admission),
         subject: description ?? taskType ?? taskId,
         description,
-        status: revived ? "in_progress" : existing?.status ?? "in_progress",
+        status: revived ? "in_progress" : (existing?.status ?? "in_progress"),
         metadata: mergeMetadata(existing?.metadata, {
           ...(revived ? { terminal_status: null } : {}),
           ...(inventoryOnly ? { [BACKGROUND_TASK_METADATA_KEY]: true } : {}),
           ...(taskType ? { task_type: taskType } : {}),
-          ...(nonEmptyString(task.subagent_type) ? { subagent_type: task.subagent_type as string } : {}),
+          ...(nonEmptyString(task.subagent_type)
+            ? { subagent_type: task.subagent_type as string }
+            : {}),
           ...(ambient !== undefined ? { ambient } : {}),
           ...(listedByLifecycle ? { is_backgrounded: true } : {}),
         }),
@@ -1332,10 +1343,12 @@ export function applyBackgroundTasksChanged(
 
   // A stale listed run is evidence of presence, not evidence that the newer
   // execution disappeared. Empty snapshots retain process-local semantics.
-  const nextIds = new Set(rawTasks.flatMap(entry => {
-    const id = nonEmptyString(asRecordOrNull(entry)?.task_id);
-    return id ? [id] : [];
-  }));
+  const nextIds = new Set(
+    rawTasks.flatMap((entry) => {
+      const id = nonEmptyString(asRecordOrNull(entry)?.task_id);
+      return id ? [id] : [];
+    }),
+  );
   // The snapshot only says what is still in the background, so it removes
   // only rows it alone owns. A lifecycle-owned row stays until its own outcome
   // settles it; one that was listed and is still running when the snapshot no
@@ -1353,7 +1366,11 @@ export function applyBackgroundTasksChanged(
         session.removedTaskRuns.set(taskId, task.run_id);
       }
       removedTaskIds.push(taskId);
-    } else if (task?.status === "in_progress" && metadata?.[LIFECYCLE_TASK_METADATA_KEY] === true && metadata.is_backgrounded === true) {
+    } else if (
+      task?.status === "in_progress" &&
+      metadata?.[LIFECYCLE_TASK_METADATA_KEY] === true &&
+      metadata.is_backgrounded === true
+    ) {
       unlisted.push(interruptedTaskPatch(task));
     }
   }

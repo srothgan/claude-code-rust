@@ -24,12 +24,7 @@ afterEach(async () => {
   else process.env.CLAUDE_CONFIG_DIR = oldProfile;
   await fs.rm(root, { recursive: true, force: true });
 });
-function change(
-  snapshot: SettingsSnapshot,
-  id: string,
-  scope: SettingsScope,
-  value?: Json,
-) {
+function change(snapshot: SettingsSnapshot, id: string, scope: SettingsScope, value?: Json) {
   const saved = snapshot.sources
     .find((source) => source.scope === scope)
     ?.values.find((value) => value.id === id);
@@ -48,11 +43,7 @@ const runCommand = promisify(exec);
 function fileFor(scope: SettingsScope): string {
   return scope === "user"
     ? path.join(process.env.CLAUDE_CONFIG_DIR as string, "settings.json")
-    : path.join(
-        cwd,
-        ".claude",
-        scope === "local" ? "settings.local.json" : "settings.json",
-      );
+    : path.join(cwd, ".claude", scope === "local" ? "settings.local.json" : "settings.json");
 }
 async function documentAt(scope: SettingsScope): Promise<Record<string, Json>> {
   return JSON.parse(await fs.readFile(fileFor(scope), "utf8"));
@@ -71,11 +62,7 @@ function expectedDocument(
   current[keys[keys.length - 1]] = value;
   return expected;
 }
-function scopedValue(
-  snapshot: SettingsSnapshot | undefined,
-  scope: SettingsScope,
-  id: string,
-) {
+function scopedValue(snapshot: SettingsSnapshot | undefined, scope: SettingsScope, id: string) {
   return snapshot?.sources
     .find((source) => source.scope === scope)
     ?.values.find((entry) => entry.id === id)?.value;
@@ -121,18 +108,10 @@ test("structured behavioral saves persist each selected leaf and reset it withou
       body: "positive control",
     });
     await control.text();
-    assert.deepEqual(
-      requests,
-      ["POST /preview-hook"],
-      "the stored hook endpoint is reachable",
-    );
+    assert.deepEqual(requests, ["POST /preview-hook"], "the stored hook endpoint is reachable");
     requests.length = 0;
     const cases: Array<[string, string[], Json, SettingsScope?]> = [
-      [
-        "permissions.allow",
-        ["permissions", "allow"],
-        ["Bash(npm run test *)", "Read(./docs/**)"],
-      ],
+      ["permissions.allow", ["permissions", "allow"], ["Bash(npm run test *)", "Read(./docs/**)"]],
       ["permissions.ask", ["permissions", "ask"], ["Bash(git push *)"]],
       ["permissions.deny", ["permissions", "deny"], ["Read(./.env)"]],
       [
@@ -190,26 +169,10 @@ test("structured behavioral saves persist each selected leaf and reset it withou
       ],
       ["allowedHttpHookUrls", ["allowedHttpHookUrls"], [`${url}*`]],
       ["httpHookAllowedEnvVars", ["httpHookAllowedEnvVars"], ["HOOK_TOKEN"]],
-      [
-        "sandbox.filesystem.allowRead",
-        ["sandbox", "filesystem", "allowRead"],
-        ["./docs"],
-      ],
-      [
-        "sandbox.filesystem.allowWrite",
-        ["sandbox", "filesystem", "allowWrite"],
-        ["./build"],
-      ],
-      [
-        "sandbox.filesystem.denyRead",
-        ["sandbox", "filesystem", "denyRead"],
-        ["./.env"],
-      ],
-      [
-        "sandbox.filesystem.denyWrite",
-        ["sandbox", "filesystem", "denyWrite"],
-        ["./.git"],
-      ],
+      ["sandbox.filesystem.allowRead", ["sandbox", "filesystem", "allowRead"], ["./docs"]],
+      ["sandbox.filesystem.allowWrite", ["sandbox", "filesystem", "allowWrite"], ["./build"]],
+      ["sandbox.filesystem.denyRead", ["sandbox", "filesystem", "denyRead"], ["./.env"]],
+      ["sandbox.filesystem.denyWrite", ["sandbox", "filesystem", "denyWrite"], ["./.git"]],
       [
         "sandbox.network.allowedDomains",
         ["sandbox", "network", "allowedDomains"],
@@ -230,16 +193,8 @@ test("structured behavioral saves persist each selected leaf and reset it withou
         ["sandbox", "network", "allowMachLookup"],
         ["com.apple.coresimulator.*"],
       ],
-      [
-        "sandbox.network.httpProxyPort",
-        ["sandbox", "network", "httpProxyPort"],
-        3128,
-      ],
-      [
-        "sandbox.network.socksProxyPort",
-        ["sandbox", "network", "socksProxyPort"],
-        1080,
-      ],
+      ["sandbox.network.httpProxyPort", ["sandbox", "network", "httpProxyPort"], 3128],
+      ["sandbox.network.socksProxyPort", ["sandbox", "network", "socksProxyPort"], 1080],
       [
         "sandbox.network.tlsTerminate",
         ["sandbox", "network", "tlsTerminate"],
@@ -255,29 +210,13 @@ test("structured behavioral saves persist each selected leaf and reset it withou
         },
         "user",
       ],
-      [
-        "sandbox.ignoreViolations",
-        ["sandbox", "ignoreViolations"],
-        { "*": ["/tmp"] },
-      ],
-      [
-        "sandbox.excludedCommands",
-        ["sandbox", "excludedCommands"],
-        ["git status"],
-      ],
-      [
-        "sandbox.ripgrep",
-        ["sandbox", "ripgrep"],
-        { command: "rg", args: ["--hidden"] },
-        "user",
-      ],
+      ["sandbox.ignoreViolations", ["sandbox", "ignoreViolations"], { "*": ["/tmp"] }],
+      ["sandbox.excludedCommands", ["sandbox", "excludedCommands"], ["git status"]],
+      ["sandbox.ripgrep", ["sandbox", "ripgrep"], { command: "rg", args: ["--hidden"] }, "user"],
     ];
     for (const [id, keys, value, scope = "local"] of cases) {
       const expected = structuredClone(value);
-      const saved = await mutateSetting(
-        cwd,
-        change(await inspectSettings(cwd), id, scope, value),
-      );
+      const saved = await mutateSetting(cwd, change(await inspectSettings(cwd), id, scope, value));
       assert.equal(saved.persistence, "saved", `${id}: ${saved.error}`);
       assert.equal(saved.application, "next_session", id);
       assert.deepEqual(scopedValue(saved.snapshot, scope, id), expected, id);
@@ -288,9 +227,7 @@ test("structured behavioral saves persist each selected leaf and reset it withou
       );
       assert.deepEqual(
         await documentAt("local"),
-        scope === "local"
-          ? expectedDocument(untouched, keys, expected)
-          : untouched,
+        scope === "local" ? expectedDocument(untouched, keys, expected) : untouched,
         id,
       );
       assert.deepEqual(
@@ -298,10 +235,7 @@ test("structured behavioral saves persist each selected leaf and reset it withou
         scope === "user" ? expectedDocument(personal, keys, expected) : personal,
         id,
       );
-      const reset = await mutateSetting(
-        cwd,
-        change(await inspectSettings(cwd), id, scope),
-      );
+      const reset = await mutateSetting(cwd, change(await inspectSettings(cwd), id, scope));
       assert.equal(reset.persistence, "saved", `${id}: ${reset.error}`);
       assert.equal(
         scopedValue(reset.snapshot, scope, id),
@@ -312,11 +246,7 @@ test("structured behavioral saves persist each selected leaf and reset it withou
       assert.deepEqual(await documentAt("user"), personal, id);
       await assert.rejects(fs.access(marker), { code: "ENOENT" });
       assert.equal(server.listening, true, "HTTP observer remains available");
-      assert.deepEqual(
-        requests,
-        [],
-        `${id}: preview/save/reset must not invoke HTTP hooks`,
-      );
+      assert.deepEqual(requests, [], `${id}: preview/save/reset must not invoke HTTP hooks`);
     }
   } finally {
     if (server.listening) {
@@ -349,15 +279,10 @@ test("empty permission lists persist explicitly while reset removes only the loc
     ...local,
     permissions: { ...local.permissions, deny: [] },
   });
-  assert.deepEqual(
-    scopedValue(empty.snapshot, "local", "permissions.deny"),
-    [],
-  );
-  assert.deepEqual(
-    empty.snapshot?.values.find((value) => value.id === "permissions.deny")
-      ?.value,
-    ["Read(./.env)"],
-  );
+  assert.deepEqual(scopedValue(empty.snapshot, "local", "permissions.deny"), []);
+  assert.deepEqual(empty.snapshot?.values.find((value) => value.id === "permissions.deny")?.value, [
+    "Read(./.env)",
+  ]);
   const emptyBytes = await fs.readFile(fileFor("local"), "utf8");
   const repeated = await mutateSetting(
     cwd,
@@ -367,19 +292,14 @@ test("empty permission lists persist explicitly while reset removes only the loc
   assert.equal(await fs.readFile(fileFor("local"), "utf8"), emptyBytes);
   const additional = await mutateSetting(
     cwd,
-    change(await inspectSettings(cwd), "permissions.deny", "local", [
-      "Bash(rm *)",
-    ]),
+    change(await inspectSettings(cwd), "permissions.deny", "local", ["Bash(rm *)"]),
   );
   assert.equal(additional.persistence, "saved");
   assert.deepEqual(await documentAt("local"), {
     ...local,
     permissions: { ...local.permissions, deny: ["Bash(rm *)"] },
   });
-  assert.deepEqual(
-    scopedValue(additional.snapshot, "local", "permissions.deny"),
-    ["Bash(rm *)"],
-  );
+  assert.deepEqual(scopedValue(additional.snapshot, "local", "permissions.deny"), ["Bash(rm *)"]);
   const merged = additional.snapshot?.values.find(
     (value) => value.id === "permissions.deny",
   )?.value;
@@ -391,42 +311,23 @@ test("empty permission lists persist explicitly while reset removes only the loc
   );
   assert.equal(reset.persistence, "saved");
   assert.deepEqual(await documentAt("local"), local);
-  assert.equal(
-    scopedValue(reset.snapshot, "local", "permissions.deny"),
-    undefined,
-  );
-  assert.deepEqual(
-    reset.snapshot?.values.find((value) => value.id === "permissions.deny")
-      ?.value,
-    ["Read(./.env)"],
-  );
+  assert.equal(scopedValue(reset.snapshot, "local", "permissions.deny"), undefined);
+  assert.deepEqual(reset.snapshot?.values.find((value) => value.id === "permissions.deny")?.value, [
+    "Read(./.env)",
+  ]);
   assert.equal(await fs.readFile(fileFor("user"), "utf8"), userBytes);
 });
 
 test("selected invalid structures fail validation at an allowed scope before any settings write", async () => {
   const cases: Array<[string, SettingsScope, Json, Json, RegExp]> = [
-    [
-      "permissions.allow",
-      "local",
-      [true],
-      ["Read(./docs/**)"],
-      /nonempty|entry/i,
-    ],
-    [
-      "hooks",
-      "local",
-      { NotAnEvent: [] },
-      { SessionStart: [] },
-      /hook event.*NotAnEvent/i,
-    ],
+    ["permissions.allow", "local", [true], ["Read(./docs/**)"], /nonempty|entry/i],
+    ["hooks", "local", { NotAnEvent: [] }, { SessionStart: [] }, /hook event.*NotAnEvent/i],
     [
       "hooks",
       "local",
       { PreToolUse: [{ hooks: [{ type: "command" }] }] },
       {
-        PreToolUse: [
-          { hooks: [{ type: "command", command: "node --version" }] },
-        ],
+        PreToolUse: [{ hooks: [{ type: "command", command: "node --version" }] }],
       },
       /cannot load|format/i,
     ],
@@ -437,13 +338,7 @@ test("selected invalid structures fail validation at an allowed scope before any
       { files: [{ path: "~/.secret", mode: "deny" }] },
       /cannot load|format/i,
     ],
-    [
-      "sandbox.ignoreViolations",
-      "local",
-      { "*": true },
-      { "*": ["/tmp"] },
-      /cannot load|format/i,
-    ],
+    ["sandbox.ignoreViolations", "local", { "*": true }, { "*": ["/tmp"] }, /cannot load|format/i],
     ["sandbox.network.httpProxyPort", "local", 0, 1, /port|65535/i],
     ["sandbox.network.socksProxyPort", "local", 65536, 65535, /port|65535/i],
     ["sandbox.network.httpProxyPort", "local", 2.5, 1080, /whole|port/i],
@@ -467,25 +362,16 @@ test("selected invalid structures fail validation at an allowed scope before any
     }
     const shown = await inspectSettings(cwd);
     assert.ok(
-      shown.catalog
-        .find((setting) => setting.id === id)
-        ?.writable_scopes.includes(scope),
+      shown.catalog.find((setting) => setting.id === id)?.writable_scopes.includes(scope),
       `${id}: authored ${scope} scope must be allowed`,
     );
     const expectedValid = structuredClone(valid);
     const control = await mutateSetting(cwd, change(shown, id, scope, valid));
-    assert.equal(
-      control.persistence,
-      "saved",
-      `${id}: valid counterpart failed: ${control.error}`,
-    );
+    assert.equal(control.persistence, "saved", `${id}: valid counterpart failed: ${control.error}`);
     assert.deepEqual(scopedValue(control.snapshot, scope, id), expectedValid, id);
     const files = [fileFor("user"), fileFor("project"), fileFor("local")];
     const before = await Promise.all(files.map((file) => fs.readFile(file)));
-    const result = await mutateSetting(
-      cwd,
-      change(await inspectSettings(cwd), id, scope, invalid),
-    );
+    const result = await mutateSetting(cwd, change(await inspectSettings(cwd), id, scope, invalid));
     assert.equal(result.persistence, "failure", `${id}: ${result.error}`);
     assert.match(result.error ?? "", cause, `${id}: intended validation cause`);
     for (let index = 0; index < files.length; index++) {
@@ -602,11 +488,7 @@ test("credential references remain editable data without reading files or exposi
     windowsHide: true,
     env: { ...process.env, [envName]: envSecret },
   });
-  assert.equal(
-    child.error,
-    undefined,
-    `${child.error?.message ?? ""} ${child.stderr}`,
-  );
+  assert.equal(child.error, undefined, `${child.error?.message ?? ""} ${child.stderr}`);
   assert.equal(child.status, 0, `signal=${child.signal}: ${child.stderr}`);
   const observed = JSON.parse(child.stdout);
   assert.deepEqual(observed.references, candidate);
@@ -617,10 +499,22 @@ test("credential references remain editable data without reading files or exposi
 });
 test("structured conflicts preserve externally added rules and unsupported objects", async () => {
   const file = path.join(cwd, ".claude", "settings.local.json");
-  await fs.writeFile(file, JSON.stringify({ permissions: { allow: ["Read(./a)"] }, future: "preserve" }));
+  await fs.writeFile(
+    file,
+    JSON.stringify({ permissions: { allow: ["Read(./a)"] }, future: "preserve" }),
+  );
   const shown = await inspectSettings(cwd);
-  await fs.writeFile(file, JSON.stringify({ permissions: { allow: ["Read(./b)"] }, future: "preserve" }));
-  const result = await mutateSetting(cwd, change(shown, "permissions.allow", "local", ["Read(./c)"]));
+  await fs.writeFile(
+    file,
+    JSON.stringify({ permissions: { allow: ["Read(./b)"] }, future: "preserve" }),
+  );
+  const result = await mutateSetting(
+    cwd,
+    change(shown, "permissions.allow", "local", ["Read(./c)"]),
+  );
   assert.equal(result.persistence, "conflict");
-  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), { permissions: { allow: ["Read(./b)"] }, future: "preserve" });
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), {
+    permissions: { allow: ["Read(./b)"] },
+    future: "preserve",
+  });
 });

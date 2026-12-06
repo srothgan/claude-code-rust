@@ -1,5 +1,9 @@
 import { readAppliedSettings, type AppliedSettingsRead } from "./query_settings.js";
-import { emitCurrentModelUpdate, refreshCurrentModel, type SessionState } from "./session_lifecycle.js";
+import {
+  emitCurrentModelUpdate,
+  refreshCurrentModel,
+  type SessionState,
+} from "./session_lifecycle.js";
 import { SessionObservations } from "./session_observations.js";
 
 const observations = new SessionObservations();
@@ -25,15 +29,20 @@ export async function refreshSessionModel(
   let failure: unknown;
   try {
     const applied = await (read?.applied ?? readAppliedSettings(session.query));
-    if (typeof applied.model !== "string" || applied.model.length === 0) throw new Error("No applied model was reported.");
+    if (typeof applied.model !== "string" || applied.model.length === 0)
+      throw new Error("No applied model was reported.");
     model = applied.model;
-  } catch (error) { failure = error; }
+  } catch (error) {
+    failure = error;
+  }
   if (!current()) {
-    if (emit && !session.closing && session.sessionId === sessionId) emitCurrentModelUpdate(session);
+    if (emit && !session.closing && session.sessionId === sessionId)
+      emitCurrentModelUpdate(session);
     return;
   }
   session.resolvedRuntimeModelId = model;
   refreshCurrentModel(session);
   if (emit) emitCurrentModelUpdate(session);
-  if (failure) throw new Error("The current model could not be verified. Retry /model.", { cause: failure });
+  if (failure)
+    throw new Error("The current model could not be verified. Retry /model.", { cause: failure });
 }

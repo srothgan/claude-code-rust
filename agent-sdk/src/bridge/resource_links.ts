@@ -5,17 +5,11 @@ const MAX_RESOURCE_LINKS = 50;
 const MAX_RESOURCE_LINK_BYTES = 64 * 1024;
 
 function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : undefined;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 function jsonValue(value: unknown): Json | undefined {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean"
-  ) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
     return value;
   }
   if (typeof value === "number") {
@@ -59,16 +53,11 @@ function resourceLinkContent(value: unknown): ToolCallContent | undefined {
   const description = nonEmptyString(link.description);
   const mimeType = nonEmptyString(link.mimeType);
   const size =
-    typeof link.size === "number" &&
-    Number.isSafeInteger(link.size) &&
-    link.size >= 0
+    typeof link.size === "number" && Number.isSafeInteger(link.size) && link.size >= 0
       ? link.size
       : undefined;
-  const annotationsValue =
-    link.annotations === undefined ? undefined : jsonValue(link.annotations);
-  const annotations = asRecordOrNull(annotationsValue) as
-    | Record<string, Json>
-    | null;
+  const annotationsValue = link.annotations === undefined ? undefined : jsonValue(link.annotations);
+  const annotations = asRecordOrNull(annotationsValue) as Record<string, Json> | null;
   if (link.annotations !== undefined && !annotations) {
     return undefined;
   }
@@ -102,10 +91,7 @@ export function resourceLinkContents(value: unknown): ToolCallContent[] {
     }
     const linkBytes = Buffer.byteLength(JSON.stringify(link));
     const separatorBytes = links.length > 0 ? 1 : 0;
-    if (
-      serializedBytes + separatorBytes + linkBytes >
-      MAX_RESOURCE_LINK_BYTES
-    ) {
+    if (serializedBytes + separatorBytes + linkBytes > MAX_RESOURCE_LINK_BYTES) {
       continue;
     }
     serializedBytes += separatorBytes + linkBytes;

@@ -1,14 +1,6 @@
 import { observeSessionModel } from "./session_model.js";
-import {
-  getSessionMessages,
-  listSessions,
-  renameSession,
-} from "@anthropic-ai/claude-agent-sdk";
-import type {
-  Query,
-  SessionMessage,
-  SessionMutationOptions,
-} from "@anthropic-ai/claude-agent-sdk";
+import { getSessionMessages, listSessions, renameSession } from "@anthropic-ai/claude-agent-sdk";
+import type { Query, SessionMessage, SessionMutationOptions } from "@anthropic-ai/claude-agent-sdk";
 import type {
   BridgeCommand,
   RewindTarget,
@@ -31,17 +23,10 @@ import {
   slashError,
   writeEvent,
 } from "./events.js";
-import {
-  emitHistoryExportFailure,
-  exportSessionHistory,
-} from "./history_export.js";
+import { emitHistoryExportFailure, exportSessionHistory } from "./history_export.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 import { emitSessionTitle } from "./session_title.js";
-import {
-  refreshCurrentModel,
-  sessionById,
-  type SessionState,
-} from "./session_lifecycle.js";
+import { refreshCurrentModel, sessionById, type SessionState } from "./session_lifecycle.js";
 
 type SessionDataCommand = Extract<
   BridgeCommand,
@@ -59,16 +44,9 @@ type SessionDataCommand = Extract<
 >;
 
 export type SessionDataCommandDeps = {
-  generatePersistedSessionTitle: (
-    query: Query,
-    description: string,
-  ) => Promise<string>;
-  buildSessionMutationOptions: (
-    cwd?: string,
-  ) => SessionMutationOptions | undefined;
-  rewindTargetsFromSessionMessages: (
-    messages: SessionMessage[],
-  ) => RewindTarget[];
+  generatePersistedSessionTitle: (query: Query, description: string) => Promise<string>;
+  buildSessionMutationOptions: (cwd?: string) => SessionMutationOptions | undefined;
+  rewindTargetsFromSessionMessages: (messages: SessionMessage[]) => RewindTarget[];
   handleRewind: (
     command: Extract<BridgeCommand, { command: "rewind" }>,
     requestId?: string,
@@ -127,20 +105,13 @@ async function generateTitle(
     return;
   }
   try {
-    await deps.generatePersistedSessionTitle(
-      session.query,
-      command.description,
-    );
+    await deps.generatePersistedSessionTitle(session.query, command.description);
     await emitSessionTitle(session);
     setSessionListingDir(session.cwd);
     await emitSessionsList(requestId);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    slashError(
-      command.session_id,
-      `failed to generate session title: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to generate session title: ${message}`, requestId);
   }
 }
 
@@ -164,11 +135,7 @@ async function rename(
     await emitSessionsList(requestId);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    slashError(
-      command.session_id,
-      `failed to rename session: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to rename session: ${message}`, requestId);
   }
 }
 
@@ -190,8 +157,7 @@ async function getStatusSnapshot(
       ...(requestId ? { requestId } : {}),
       sessionId: session.sessionId,
       fields: {
-        has_email:
-          typeof account.email === "string" && account.email.trim().length > 0,
+        has_email: typeof account.email === "string" && account.email.trim().length > 0,
         has_organization: account.organization !== undefined,
         subscription_type: account.subscriptionType,
         token_source: account.tokenSource,
@@ -236,8 +202,7 @@ async function getContextUsage(
       observeSessionModel(session, usage.model.trim());
       refreshCurrentModel(session, true);
     }
-    const rawPercentage =
-      typeof usage.percentage === "number" ? usage.percentage : undefined;
+    const rawPercentage = typeof usage.percentage === "number" ? usage.percentage : undefined;
     const normalizedPercentage =
       rawPercentage === undefined || !Number.isFinite(rawPercentage)
         ? undefined
@@ -252,14 +217,9 @@ async function getContextUsage(
       fields: {
         raw_percentage: rawPercentage,
         normalized_percentage: normalizedPercentage,
-        total_tokens:
-          typeof usage.totalTokens === "number" ? usage.totalTokens : undefined,
-        max_tokens:
-          typeof usage.maxTokens === "number" ? usage.maxTokens : undefined,
-        raw_max_tokens:
-          typeof usage.rawMaxTokens === "number"
-            ? usage.rawMaxTokens
-            : undefined,
+        total_tokens: typeof usage.totalTokens === "number" ? usage.totalTokens : undefined,
+        max_tokens: typeof usage.maxTokens === "number" ? usage.maxTokens : undefined,
+        raw_max_tokens: typeof usage.rawMaxTokens === "number" ? usage.rawMaxTokens : undefined,
         model: typeof usage.model === "string" ? usage.model : undefined,
       },
     });
@@ -267,9 +227,7 @@ async function getContextUsage(
       {
         event: "context_usage",
         session_id: session.sessionId,
-        ...(normalizedPercentage !== undefined
-          ? { percentage: normalizedPercentage }
-          : {}),
+        ...(normalizedPercentage !== undefined ? { percentage: normalizedPercentage } : {}),
       },
       requestId,
     );
@@ -294,54 +252,37 @@ async function getContextUsage(
   }
 }
 
-function finiteNumber(
-  record: Record<string, unknown> | null,
-  key: string,
-): number | undefined {
+function finiteNumber(record: Record<string, unknown> | null, key: string): number | undefined {
   const value = record?.[key];
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function structuredUsageWindow(
-  value: unknown,
-): StructuredUsageWindow | undefined {
+function structuredUsageWindow(value: unknown): StructuredUsageWindow | undefined {
   const record = asRecordOrNull(value);
   const utilization = finiteNumber(record, "utilization");
   if (utilization === undefined) {
     return undefined;
   }
-  const resetsAt =
-    typeof record?.resets_at === "string" ? record.resets_at.trim() : "";
+  const resetsAt = typeof record?.resets_at === "string" ? record.resets_at.trim() : "";
   return {
     utilization: Math.max(0, Math.min(100, utilization)),
     ...(resetsAt ? { resets_at: resetsAt } : {}),
   };
 }
 
-function structuredModelUsageWindows(
-  value: unknown,
-): StructuredModelUsageWindow[] {
+function structuredModelUsageWindows(value: unknown): StructuredModelUsageWindow[] {
   if (!Array.isArray(value)) {
     return [];
   }
   return value.flatMap((entry) => {
     const record = asRecordOrNull(entry);
-    const displayName =
-      typeof record?.display_name === "string"
-        ? record.display_name.trim()
-        : "";
+    const displayName = typeof record?.display_name === "string" ? record.display_name.trim() : "";
     const window = structuredUsageWindow(record);
-    return displayName && window
-      ? [{ display_name: displayName, ...window }]
-      : [];
+    return displayName && window ? [{ display_name: displayName, ...window }] : [];
   });
 }
 
-function structuredExtraUsage(
-  value: unknown,
-): StructuredExtraUsage | undefined {
+function structuredExtraUsage(value: unknown): StructuredExtraUsage | undefined {
   const record = asRecordOrNull(value);
   if (!record || record.is_enabled === false) {
     return undefined;
@@ -352,9 +293,7 @@ function structuredExtraUsage(
   const normalized: StructuredExtraUsage = {
     ...(monthlyLimit !== undefined ? { monthly_limit: monthlyLimit } : {}),
     ...(usedCredits !== undefined ? { used_credits: usedCredits } : {}),
-    ...(utilization !== undefined
-      ? { utilization: Math.max(0, Math.min(100, utilization)) }
-      : {}),
+    ...(utilization !== undefined ? { utilization: Math.max(0, Math.min(100, utilization)) } : {}),
     ...(typeof record.currency === "string" && record.currency.trim()
       ? { currency: record.currency.trim() }
       : {}),
@@ -362,9 +301,7 @@ function structuredExtraUsage(
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
 
-function structuredSessionUsage(
-  value: unknown,
-): StructuredSessionUsage | undefined {
+function structuredSessionUsage(value: unknown): StructuredSessionUsage | undefined {
   const record = asRecordOrNull(value);
   if (!record) {
     return undefined;
@@ -391,9 +328,7 @@ function structuredSessionUsage(
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
 
-function structuredActivityWindow(
-  value: unknown,
-): StructuredActivityWindow | undefined {
+function structuredActivityWindow(value: unknown): StructuredActivityWindow | undefined {
   const record = asRecordOrNull(value);
   const requestCount = finiteNumber(record, "request_count");
   const sessionCount = finiteNumber(record, "session_count");
@@ -437,9 +372,7 @@ function structuredUsageRecommendations(
   });
 }
 
-function structuredBehaviorAttributions(
-  value: unknown,
-): StructuredBehaviorAttribution[] {
+function structuredBehaviorAttributions(value: unknown): StructuredBehaviorAttribution[] {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -451,15 +384,11 @@ function structuredBehaviorAttributions(
     if (!key || pct === undefined || count === undefined || count < 0) {
       return [];
     }
-    return [
-      { key, pct: Math.max(0, Math.min(100, pct)), count: Math.trunc(count) },
-    ];
+    return [{ key, pct: Math.max(0, Math.min(100, pct)), count: Math.trunc(count) }];
   });
 }
 
-function structuredNamedAttributions(
-  value: unknown,
-): StructuredNamedAttribution[] {
+function structuredNamedAttributions(value: unknown): StructuredNamedAttribution[] {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -467,15 +396,11 @@ function structuredNamedAttributions(
     const record = asRecordOrNull(entry);
     const name = typeof record?.name === "string" ? record.name.trim() : "";
     const pct = finiteNumber(record, "pct");
-    return name && pct !== undefined
-      ? [{ name, pct: Math.max(0, Math.min(100, pct)) }]
-      : [];
+    return name && pct !== undefined ? [{ name, pct: Math.max(0, Math.min(100, pct)) }] : [];
   });
 }
 
-export function normalizeStructuredUsage(
-  value: unknown,
-): StructuredUsageSnapshot {
+export function normalizeStructuredUsage(value: unknown): StructuredUsageSnapshot {
   const root = asRecordOrNull(value);
   const limits = asRecordOrNull(root?.rate_limits);
   const behaviors = asRecordOrNull(root?.behaviors);
@@ -490,8 +415,7 @@ export function normalizeStructuredUsage(
   const activityDay = structuredActivityWindow(behaviors?.day);
   const activityWeek = structuredActivityWindow(behaviors?.week);
   return {
-    ...(typeof root?.subscription_type === "string" &&
-    root.subscription_type.trim()
+    ...(typeof root?.subscription_type === "string" && root.subscription_type.trim()
       ? { subscription_type: root.subscription_type.trim() }
       : {}),
     ...(typeof root?.rate_limits_available === "boolean"
@@ -527,18 +451,11 @@ async function getUsage(
     if (typeof usageMethod !== "function") {
       throw new Error("structured SDK usage is unavailable in this runtime");
     }
-    const snapshot = normalizeStructuredUsage(
-      await usageMethod.call(session.query),
-    );
+    const snapshot = normalizeStructuredUsage(await usageMethod.call(session.query));
     if (Object.keys(snapshot).length === 0) {
-      throw new Error(
-        "structured SDK usage returned an incompatible empty payload",
-      );
+      throw new Error("structured SDK usage returned an incompatible empty payload");
     }
-    writeEvent(
-      { event: "usage_snapshot", session_id: session.sessionId, snapshot },
-      requestId,
-    );
+    writeEvent({ event: "usage_snapshot", session_id: session.sessionId, snapshot }, requestId);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     bridgeLogger.warn({
@@ -570,9 +487,9 @@ async function getRewindTargets(
   try {
     let cwd = activeSession?.cwd;
     if (!cwd) {
-      const listedSession = (
-        await listSessions(currentSessionListOptions())
-      ).find((entry) => entry.sessionId === command.session_id);
+      const listedSession = (await listSessions(currentSessionListOptions())).find(
+        (entry) => entry.sessionId === command.session_id,
+      );
       if (!listedSession) {
         throw new Error(`unknown session: ${command.session_id}`);
       }
@@ -626,10 +543,7 @@ async function getRewindTargets(
   }
 }
 
-function requireSession(
-  sessionId: string,
-  requestId?: string,
-): SessionState | null {
+function requireSession(sessionId: string, requestId?: string): SessionState | null {
   const session = sessionById(sessionId);
   if (!session) {
     slashError(sessionId, `unknown session: ${sessionId}`, requestId);

@@ -5,10 +5,7 @@ import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 import type { SessionState } from "./session_lifecycle.js";
 import { asRecordOrNull } from "./shared.js";
 import { applyTaskLifecycleState, applyTaskToolResult } from "./tasks.js";
-import {
-  activeTaskIdForToolUse,
-  unlinkTaskToolUse,
-} from "./task_links.js";
+import { activeTaskIdForToolUse, unlinkTaskToolUse } from "./task_links.js";
 import {
   applyToolNonExecutionMetadata,
   backgroundToolLaunchTaskIdFromResult,
@@ -40,12 +37,7 @@ export type ToolCorrelationMetadata = {
   parentAgentId?: string;
 };
 
-const TASK_LIFECYCLE_TOOL_NAMES = new Set([
-  "Agent",
-  "Task",
-  "Monitor",
-  "Workflow",
-]);
+const TASK_LIFECYCLE_TOOL_NAMES = new Set(["Agent", "Task", "Monitor", "Workflow"]);
 
 function jsonSize(value: unknown): number | undefined {
   if (value === undefined) {
@@ -58,31 +50,22 @@ function jsonSize(value: unknown): number | undefined {
   }
 }
 
-export function toolNameFromMeta(
-  meta: ToolCall["meta"] | undefined,
-): string | undefined {
+export function toolNameFromMeta(meta: ToolCall["meta"] | undefined): string | undefined {
   if (!meta || typeof meta !== "object") {
     return undefined;
   }
   const claudeCode =
-    "claudeCode" in meta &&
-    meta.claudeCode &&
-    typeof meta.claudeCode === "object"
+    "claudeCode" in meta && meta.claudeCode && typeof meta.claudeCode === "object"
       ? meta.claudeCode
       : undefined;
   const toolName =
-    claudeCode &&
-    "toolName" in claudeCode &&
-    typeof claudeCode.toolName === "string"
+    claudeCode && "toolName" in claudeCode && typeof claudeCode.toolName === "string"
       ? claudeCode.toolName
       : "";
   return toolName || undefined;
 }
 
-function toolName(
-  base: ToolCall | undefined,
-  fields?: ToolCallUpdateFields,
-): string | undefined {
+function toolName(base: ToolCall | undefined, fields?: ToolCallUpdateFields): string | undefined {
   const fieldMeta = fields?.meta;
   if (fieldMeta && typeof fieldMeta === "object") {
     const fromFields = toolNameFromMeta(fieldMeta);
@@ -95,28 +78,25 @@ function toolName(
 
 export function toolAcceptsTaskLifecycle(base: ToolCall | undefined): boolean {
   const baseToolName = toolName(base);
-  return Boolean(baseToolName && (
-    TASK_LIFECYCLE_TOOL_NAMES.has(baseToolName) || isShellToolName(baseToolName) || baseToolName.startsWith("mcp__")
-  ));
+  return Boolean(
+    baseToolName &&
+      (TASK_LIFECYCLE_TOOL_NAMES.has(baseToolName) ||
+        isShellToolName(baseToolName) ||
+        baseToolName.startsWith("mcp__")),
+  );
 }
 
-export function toolPreservesTaskNotificationOutput(
-  base: ToolCall | undefined,
-): boolean {
+export function toolPreservesTaskNotificationOutput(base: ToolCall | undefined): boolean {
   return isShellToolName(toolName(base) ?? "");
 }
 
 /** Foreground Agent, Task and shell calls complete with their own tool result. */
-export function defersTaskNotificationCompletion(
-  base: ToolCall | undefined,
-): boolean {
+export function defersTaskNotificationCompletion(base: ToolCall | undefined): boolean {
   const baseToolName = toolName(base) ?? "";
   return isAgentLikeToolName(baseToolName) || isShellToolName(baseToolName);
 }
 
-function classifyFailureKind(
-  rawOutput: string | undefined,
-): "refused" | "timeout" | "failed" {
+function classifyFailureKind(rawOutput: string | undefined): "refused" | "timeout" | "failed" {
   if (!rawOutput) {
     return "failed";
   }
@@ -151,22 +131,16 @@ function updateOutcome(status: ToolCall["status"] | undefined): string {
   }
 }
 
-function parentToolUseIdFromMeta(
-  meta: ToolCall["meta"] | undefined,
-): string | null {
+function parentToolUseIdFromMeta(meta: ToolCall["meta"] | undefined): string | null {
   if (!meta || typeof meta !== "object") {
     return null;
   }
   const claudeCode =
-    "claudeCode" in meta &&
-    meta.claudeCode &&
-    typeof meta.claudeCode === "object"
+    "claudeCode" in meta && meta.claudeCode && typeof meta.claudeCode === "object"
       ? meta.claudeCode
       : undefined;
   const parentToolUseId =
-    claudeCode &&
-    "parentToolUseId" in claudeCode &&
-    typeof claudeCode.parentToolUseId === "string"
+    claudeCode && "parentToolUseId" in claudeCode && typeof claudeCode.parentToolUseId === "string"
       ? claudeCode.parentToolUseId
       : null;
   return parentToolUseId;
@@ -176,23 +150,15 @@ function applyToolCorrelationMetadata(
   toolCall: ToolCall,
   metadata: ToolCorrelationMetadata | undefined,
 ): void {
-  if (
-    !metadata?.requestId &&
-    !metadata?.subagentType &&
-    !metadata?.taskDescription
-  ) {
+  if (!metadata?.requestId && !metadata?.subagentType && !metadata?.taskDescription) {
     return;
   }
   const meta =
-    toolCall.meta &&
-    typeof toolCall.meta === "object" &&
-    !Array.isArray(toolCall.meta)
+    toolCall.meta && typeof toolCall.meta === "object" && !Array.isArray(toolCall.meta)
       ? (toolCall.meta as Record<string, unknown>)
       : {};
   const claudeCode =
-    meta.claudeCode &&
-    typeof meta.claudeCode === "object" &&
-    !Array.isArray(meta.claudeCode)
+    meta.claudeCode && typeof meta.claudeCode === "object" && !Array.isArray(meta.claudeCode)
       ? (meta.claudeCode as Record<string, unknown>)
       : {};
   toolCall.meta = {
@@ -201,9 +167,7 @@ function applyToolCorrelationMetadata(
       ...claudeCode,
       ...(metadata.requestId ? { requestId: metadata.requestId } : {}),
       ...(metadata.subagentType ? { subagentType: metadata.subagentType } : {}),
-      ...(metadata.taskDescription
-        ? { taskDescription: metadata.taskDescription }
-        : {}),
+      ...(metadata.taskDescription ? { taskDescription: metadata.taskDescription } : {}),
     },
   };
 }
@@ -225,7 +189,11 @@ function mergeTaskMetadata(
   return merged;
 }
 
-export function applyFieldsToBase(base: ToolCall, fields: ToolCallUpdateFields, composed = false): void {
+export function applyFieldsToBase(
+  base: ToolCall,
+  fields: ToolCallUpdateFields,
+  composed = false,
+): void {
   if (fields.title !== undefined) {
     base.title = fields.title;
   }
@@ -245,14 +213,16 @@ export function applyFieldsToBase(base: ToolCall, fields: ToolCallUpdateFields, 
     base.locations = fields.locations;
   }
   if (fields.output_metadata !== undefined) {
-    fields.output_metadata = { ...(base.output_metadata?.timing ? { timing: base.output_metadata.timing } : {}), ...fields.output_metadata };
+    fields.output_metadata = {
+      ...(base.output_metadata?.timing ? { timing: base.output_metadata.timing } : {}),
+      ...fields.output_metadata,
+    };
     base.output_metadata = fields.output_metadata;
   }
   if (fields.task_metadata !== undefined) {
-    fields.task_metadata = composed ? fields.task_metadata : mergeTaskMetadata(
-      base.task_metadata,
-      fields.task_metadata,
-    );
+    fields.task_metadata = composed
+      ? fields.task_metadata
+      : mergeTaskMetadata(base.task_metadata, fields.task_metadata);
     base.task_metadata = fields.task_metadata;
   }
   if (fields.meta !== undefined) {
@@ -297,12 +267,8 @@ function logToolCallUpdateEmitted(
   updateKind: ToolUpdateKind,
 ): void {
   const nextStatus = fields.status ?? base?.status;
-  const rawOutput =
-    typeof fields.raw_output === "string"
-      ? fields.raw_output
-      : base?.raw_output;
-  const failureKind =
-    nextStatus === "failed" ? classifyFailureKind(rawOutput) : undefined;
+  const rawOutput = typeof fields.raw_output === "string" ? fields.raw_output : base?.raw_output;
+  const failureKind = nextStatus === "failed" ? classifyFailureKind(rawOutput) : undefined;
   const commonEvent = {
     target: LOG_TARGETS.APP_TOOL,
     eventName: "tool_call_update_emitted",
@@ -321,10 +287,8 @@ function logToolCallUpdateEmitted(
       location_count: fields.locations?.length,
       raw_output_chars: rawOutput?.length,
       has_output_metadata:
-        fields.output_metadata !== undefined ||
-        base?.output_metadata !== undefined,
-      has_task_metadata:
-        fields.task_metadata !== undefined || base?.task_metadata !== undefined,
+        fields.output_metadata !== undefined || base?.output_metadata !== undefined,
+      has_task_metadata: fields.task_metadata !== undefined || base?.task_metadata !== undefined,
       failure_kind: failureKind,
     },
   } as const;
@@ -388,19 +352,28 @@ export function normalizeToolCallUpdateFields(
   fields: ToolCallUpdateFields,
   updateKind: ToolUpdateKind,
 ): boolean {
-  const baseTerminal = base?.status === "completed" || base?.status === "failed" || base?.status === "killed";
-  if (baseTerminal && (fields.status === "pending" || fields.status === "in_progress" || fields.status === "detached" || updateKind.startsWith("task_"))) return false;
+  const baseTerminal =
+    base?.status === "completed" || base?.status === "failed" || base?.status === "killed";
+  if (
+    baseTerminal &&
+    (fields.status === "pending" ||
+      fields.status === "in_progress" ||
+      fields.status === "detached" ||
+      updateKind.startsWith("task_"))
+  )
+    return false;
   // All SDK launch and lifecycle adapters converge here. A running task keeps
   // its independent execution state across acknowledgements and progress.
-  if ((fields.status === "pending" || fields.status === "in_progress" || fields.status === undefined) &&
-      (fields.task_metadata?.is_backgrounded === true || base?.status === "detached")) {
+  if (
+    (fields.status === "pending" ||
+      fields.status === "in_progress" ||
+      fields.status === undefined) &&
+    (fields.task_metadata?.is_backgrounded === true || base?.status === "detached")
+  ) {
     fields.status = "detached";
   }
   const nextStatus = fields.status ?? base?.status;
-  const terminal =
-    nextStatus === "completed" ||
-    nextStatus === "failed" ||
-    nextStatus === "killed";
+  const terminal = nextStatus === "completed" || nextStatus === "failed" || nextStatus === "killed";
   const hasActiveRetry =
     base?.task_metadata?.subagent_retry?.state === "waiting" ||
     fields.task_metadata?.subagent_retry?.state === "waiting";
@@ -422,13 +395,7 @@ export function emitToolCallUpdate(
 ): void {
   const base = session.toolCalls.get(toolUseId);
   if (!normalizeToolCallUpdateFields(base, fields, updateKind)) return;
-  logToolCallUpdateEmitted(
-    session.sessionId,
-    toolUseId,
-    fields,
-    base,
-    updateKind,
-  );
+  logToolCallUpdateEmitted(session.sessionId, toolUseId, fields, base, updateKind);
   if (base) {
     if (sourceMessageUuid) {
       base.source_message_uuid = sourceMessageUuid;
@@ -459,8 +426,7 @@ export function emitToolCall(
   sourceMessageUuid?: string,
 ): void {
   const existing = session.toolCalls.get(toolUseId);
-  const resolvedParentToolUseId =
-    parentToolUseId ?? parentToolUseIdFromMeta(existing?.meta);
+  const resolvedParentToolUseId = parentToolUseId ?? parentToolUseIdFromMeta(existing?.meta);
   const toolCall = createToolCall(
     toolUseId,
     name,
@@ -512,12 +478,7 @@ export function ensureToolCallVisible(
         parentToolUseId,
         taskTitleContext(session, toolName, input),
       );
-      emitToolCallUpdate(
-        session,
-        toolUseId,
-        { meta: refreshed.meta },
-        "refresh",
-      );
+      emitToolCallUpdate(session, toolUseId, { meta: refreshed.meta }, "refresh");
     }
     return existing;
   }
@@ -545,50 +506,58 @@ export function emitToolResultUpdate(
   const base = session.toolCalls.get(toolUseId);
   const baseToolName = toolNameFromMeta(base?.meta) ?? "";
   const nonExecutionMetadata = resultMetadata?.nonExecution;
-  const fields = buildToolResultFields(
-    isError,
-    rawContent,
-    base,
-    rawResult,
-    resultMetadata,
-  );
+  const fields = buildToolResultFields(isError, rawContent, base, rawResult, resultMetadata);
   const resultRecord = resultMetadata?.rewrittenByPlugin ? null : asRecordOrNull(rawResult);
-  const contentWithResourceLinks = appendResourceLinks(
-    fields.content,
-    resultRecord?.resourceLinks,
-  );
+  const contentWithResourceLinks = appendResourceLinks(fields.content, resultRecord?.resourceLinks);
   if (contentWithResourceLinks !== undefined) {
     fields.content = contentWithResourceLinks;
   }
   applyToolNonExecutionMetadata(fields, nonExecutionMetadata);
   if (!normalizeToolCallUpdateFields(base, fields, "result")) return;
   if (!isError && !nonExecutionMetadata && !resultMetadata?.rewrittenByPlugin) {
-    const taskId = backgroundToolLaunchTaskIdFromResult(
-      baseToolName,
-      rawResult,
-      rawContent,
-    );
+    const taskId = backgroundToolLaunchTaskIdFromResult(baseToolName, rawResult, rawContent);
     if (taskId) {
-      if (!applyTaskLifecycleState(session, "task_started", {
-        task_id: taskId, tool_use_id: toolUseId,
-        description: base?.title, is_backgrounded: true, synthesized_launch: true,
-      })) return;
+      if (
+        !applyTaskLifecycleState(session, "task_started", {
+          task_id: taskId,
+          tool_use_id: toolUseId,
+          description: base?.title,
+          is_backgrounded: true,
+          synthesized_launch: true,
+        })
+      )
+        return;
     }
   }
   emitToolCallUpdate(session, toolUseId, fields, "result", sourceMessageUuid);
-  if (fields.status === "completed" && !nonExecutionMetadata && !resultMetadata?.rewrittenByPlugin && base) {
-    const notification = proactiveNotification(session.sessionId, baseToolName, base, rawResult, rawContent);
-    if (notification) emitSessionUpdate(session.sessionId, { type: "notification_update", notification, replay });
+  if (
+    fields.status === "completed" &&
+    !nonExecutionMetadata &&
+    !resultMetadata?.rewrittenByPlugin &&
+    base
+  ) {
+    const notification = proactiveNotification(
+      session.sessionId,
+      baseToolName,
+      base,
+      rawResult,
+      rawContent,
+    );
+    if (notification)
+      emitSessionUpdate(session.sessionId, { type: "notification_update", notification, replay });
   }
-  if (!resultMetadata?.rewrittenByPlugin) applyTaskToolResult(
-    session,
-    toolUseId,
-    isError || nonExecutionMetadata !== undefined,
-    rawContent,
-    rawResult,
-  );
-  if ((isAgentLikeToolName(baseToolName)) &&
-      (base?.status === "completed" || base?.status === "failed" || base?.status === "killed")) {
+  if (!resultMetadata?.rewrittenByPlugin)
+    applyTaskToolResult(
+      session,
+      toolUseId,
+      isError || nonExecutionMetadata !== undefined,
+      rawContent,
+      rawResult,
+    );
+  if (
+    isAgentLikeToolName(baseToolName) &&
+    (base?.status === "completed" || base?.status === "failed" || base?.status === "killed")
+  ) {
     const taskId = activeTaskIdForToolUse(session, toolUseId);
     if (taskId) {
       unlinkTaskToolUse(session, taskId);
@@ -603,16 +572,21 @@ function toolBelongsToBackgroundExecution(session: SessionState, toolUseId: stri
     if (tool?.status === "detached") return true;
     // A resumed task can have no new launch invocation. Its original card is
     // historical, but its current background run still owns these children.
-    if ([...session.tasksById.values()].some(task => task.source_tool_call_id === current && task.status === "in_progress" && asRecordOrNull(task.metadata)?.is_backgrounded === true)) return true;
+    if (
+      [...session.tasksById.values()].some(
+        (task) =>
+          task.source_tool_call_id === current &&
+          task.status === "in_progress" &&
+          asRecordOrNull(task.metadata)?.is_backgrounded === true,
+      )
+    )
+      return true;
     current = parentToolUseIdFromMeta(tool?.meta);
   }
   return false;
 }
 
-export function finalizeOpenToolCalls(
-  session: SessionState,
-  status: "completed" | "failed",
-): void {
+export function finalizeOpenToolCalls(session: SessionState, status: "completed" | "failed"): void {
   for (const [toolUseId, toolCall] of session.toolCalls) {
     if (toolCall.status !== "pending" && toolCall.status !== "in_progress") {
       continue;
@@ -660,16 +634,19 @@ export function emitToolProgressUpdate(
   ) {
     taskMetadata.subagent_retry = progress.subagentRetry;
   }
-  if (
-    progress.subagentType &&
-    progress.subagentType !== existing.task_metadata?.subagent_type
-  ) {
+  if (progress.subagentType && progress.subagentType !== existing.task_metadata?.subagent_type) {
     taskMetadata.subagent_type = progress.subagentType;
   }
 
   const fields: ToolCallUpdateFields = {};
-  if (progress.elapsedSeconds !== undefined && Number.isSafeInteger(Math.round(progress.elapsedSeconds * 1000))) {
-    fields.output_metadata = { ...existing.output_metadata, timing: { duration_ms: Math.round(progress.elapsedSeconds * 1000), source: "progress" } };
+  if (
+    progress.elapsedSeconds !== undefined &&
+    Number.isSafeInteger(Math.round(progress.elapsedSeconds * 1000))
+  ) {
+    fields.output_metadata = {
+      ...existing.output_metadata,
+      timing: { duration_ms: Math.round(progress.elapsedSeconds * 1000), source: "progress" },
+    };
   }
   if (existing.status !== "in_progress" && existing.status !== "detached") {
     fields.status = "in_progress";
@@ -696,17 +673,12 @@ export function setToolCallStatus(
   const fields: ToolCallUpdateFields = { status };
   if (message && message.length > 0) {
     fields.raw_output = message;
-    fields.content = [
-      { type: "content", content: { type: "text", text: message } },
-    ];
+    fields.content = [{ type: "content", content: { type: "text", text: message } }];
   }
   emitToolCallUpdate(session, toolUseId, fields, "status");
 }
 
-export function resolveTaskToolUseId(
-  session: SessionState,
-  msg: Record<string, unknown>,
-): string {
+export function resolveTaskToolUseId(session: SessionState, msg: Record<string, unknown>): string {
   const direct = typeof msg.tool_use_id === "string" ? msg.tool_use_id : "";
   if (direct) {
     return direct;
@@ -725,10 +697,8 @@ export function taskProgressText(msg: Record<string, unknown>): string {
   if (summary) {
     return summary;
   }
-  const description =
-    typeof msg.description === "string" ? msg.description : "";
-  const lastTool =
-    typeof msg.last_tool_name === "string" ? msg.last_tool_name : "";
+  const description = typeof msg.description === "string" ? msg.description : "";
+  const lastTool = typeof msg.last_tool_name === "string" ? msg.last_tool_name : "";
   if (description && lastTool) {
     return `${description} (last tool: ${lastTool})`;
   }
@@ -754,9 +724,7 @@ function taskPatchStatus(
   }
 }
 
-function buildTaskMetadata(
-  patch: Record<string, unknown>,
-): TaskMetadata | undefined {
+function buildTaskMetadata(patch: Record<string, unknown>): TaskMetadata | undefined {
   const taskMetadata: TaskMetadata = {};
   if (typeof patch.error === "string" && patch.error.length > 0) {
     taskMetadata.error = patch.error;
@@ -787,26 +755,18 @@ function buildTaskMetadata(
   if (typeof patch.blocked === "boolean") {
     taskMetadata.blocked = patch.blocked;
   }
-  if (
-    typeof patch.parent_agent_id === "string" &&
-    patch.parent_agent_id.length > 0
-  ) {
+  if (typeof patch.parent_agent_id === "string" && patch.parent_agent_id.length > 0) {
     taskMetadata.parent_agent_id = patch.parent_agent_id;
   }
   return Object.keys(taskMetadata).length > 0 ? taskMetadata : undefined;
 }
 
-export function taskUpdatedFields(
-  msg: Record<string, unknown>,
-): ToolCallUpdateFields {
+export function taskUpdatedFields(msg: Record<string, unknown>): ToolCallUpdateFields {
   const patch =
-    msg.patch && typeof msg.patch === "object"
-      ? (msg.patch as Record<string, unknown>)
-      : {};
+    msg.patch && typeof msg.patch === "object" ? (msg.patch as Record<string, unknown>) : {};
   const fields: ToolCallUpdateFields = {};
   const status = taskPatchStatus(patch.status);
-  const description =
-    typeof patch.description === "string" ? patch.description : "";
+  const description = typeof patch.description === "string" ? patch.description : "";
   const error = typeof patch.error === "string" ? patch.error : "";
 
   if (status) {
@@ -814,14 +774,10 @@ export function taskUpdatedFields(
   }
   if (description) {
     fields.raw_output = description;
-    fields.content = [
-      { type: "content", content: { type: "text", text: description } },
-    ];
+    fields.content = [{ type: "content", content: { type: "text", text: description } }];
   } else if ((status === "failed" || status === "killed") && error) {
     fields.raw_output = error;
-    fields.content = [
-      { type: "content", content: { type: "text", text: error } },
-    ];
+    fields.content = [{ type: "content", content: { type: "text", text: error } }];
   }
 
   const taskMetadata = buildTaskMetadata(patch);

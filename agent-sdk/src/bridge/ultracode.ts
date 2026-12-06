@@ -13,7 +13,9 @@ export function beginUltracodeRead(session: SessionState): () => boolean {
 
 export class UltracodeVerificationError extends Error {
   constructor(cause: unknown) {
-    super("The SDK accepted the Ultracode change, but its resulting state could not be verified.", { cause });
+    super("The SDK accepted the Ultracode change, but its resulting state could not be verified.", {
+      cause,
+    });
   }
 }
 
@@ -31,7 +33,9 @@ function parseUltracodeState(applied: Record<string, unknown>): UltracodeSnapsho
     typeof effective !== "boolean" ||
     effective !== (available && requested)
   ) {
-    throw new Error(`Invalid Ultracode settings: ${JSON.stringify({ available, requested, effective })}`);
+    throw new Error(
+      `Invalid Ultracode settings: ${JSON.stringify({ available, requested, effective })}`,
+    );
   }
   return { available, requested, effective };
 }
@@ -41,7 +45,9 @@ export function ultracodeError(error: unknown): string {
   if (message.includes("ultracode is not available for this session (dynamic workflows are off)")) {
     return "Cannot enable Ultracode: dynamic workflows are disabled for this session.";
   }
-  const model = /ultracode is not available for this session \((.+) does not support it\)/.exec(message)?.[1];
+  const model = /ultracode is not available for this session \((.+) does not support it\)/.exec(
+    message,
+  )?.[1];
   if (model) {
     return `Cannot enable Ultracode: ${model} does not support it.`;
   }
@@ -81,7 +87,8 @@ export function logUltracodeFailure(session: SessionState, error: unknown): void
     sessionId: session.sessionId,
     fields: {
       error_message: error instanceof Error ? error.message : String(error),
-      cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
+      cause:
+        error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
     },
   });
 }

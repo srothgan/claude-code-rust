@@ -6,10 +6,22 @@ import { invalidConfigFileDetails, redactStartupDetail } from "./startup_failure
 // Mirrors `redacts_credential_shapes` in src/cli/redaction.rs, the reference.
 const CASES: Array<[string, string]> = [
   ["raw Bearer ; retry Bearer later-secret", "raw Bearer ; retry Bearer [redacted]"],
-  ["raw Bearer , then Bearer second-secret; Bearer third-secret", "raw Bearer , then Bearer [redacted]; Bearer [redacted]"],
-  ["ANTHROPIC_API_KEY=first-secret\nAuthorization: Bearer second-secret\nraw Bearer third-secret", "ANTHROPIC_API_KEY=[redacted]\nAuthorization: [redacted]\nraw Bearer [redacted]"],
-  ["before password=one-secret; token=two-secret after", "before password=[redacted]; token=[redacted] after"],
-  ["\u96ea Bearer first-secret; retry Bearer second-secret fin", "\u96ea Bearer [redacted]; retry Bearer [redacted] fin"],
+  [
+    "raw Bearer , then Bearer second-secret; Bearer third-secret",
+    "raw Bearer , then Bearer [redacted]; Bearer [redacted]",
+  ],
+  [
+    "ANTHROPIC_API_KEY=first-secret\nAuthorization: Bearer second-secret\nraw Bearer third-secret",
+    "ANTHROPIC_API_KEY=[redacted]\nAuthorization: [redacted]\nraw Bearer [redacted]",
+  ],
+  [
+    "before password=one-secret; token=two-secret after",
+    "before password=[redacted]; token=[redacted] after",
+  ],
+  [
+    "\u96ea Bearer first-secret; retry Bearer second-secret fin",
+    "\u96ea Bearer [redacted]; retry Bearer [redacted] fin",
+  ],
   ["GET /v1?token=abc&x=1", "GET /v1?token=[redacted]&x=1"],
   ["CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-abcDEF123", "CLAUDE_CODE_OAUTH_TOKEN=[redacted]"],
   ["x-api-key: sk-ant-api03-secretvalue", "x-api-key: [redacted]"],
@@ -36,7 +48,11 @@ for (const [input, expected] of CASES) {
 const HOME_CASES: Array<[string, string, string]> = [
   ["/Users/alice", "open '/Users/alice/x'", "open '~/x'"],
   ["/Users/alice/", "open '/Users/alice/x'", "open '~/x'"],
-  ["/Users/alice", "ENOENT /Users/alice/.claude/settings.json: missing", "ENOENT ~/.claude/settings.json: missing"],
+  [
+    "/Users/alice",
+    "ENOENT /Users/alice/.claude/settings.json: missing",
+    "ENOENT ~/.claude/settings.json: missing",
+  ],
   ["/Users/alice", "in /Users/alice.", "in ~."],
   ["/Users/alice", "at file:///Users/alice/a.js:1", "at file://~/a.js:1"],
   ["/Users/alice", "a: /Users/alice and /Users/alice/b", "a: ~ and ~/b"],
@@ -62,15 +78,48 @@ test("the platform home directory is the default", () => {
 });
 
 test("config failure guidance preserves absence, scope and backup search independently while rejecting malformed optional objects", () => {
-  assert.deepEqual(invalidConfigFileDetails({ path: "project/settings.json", is_global: false, backup_searched: false }), {
-    path: "project/settings.json", is_global: false, backup_searched: false,
-  });
-  assert.deepEqual(invalidConfigFileDetails({ path: "global.json", is_global: true, backup_searched: true, backup_path: "global.backup", unused: "private" }), {
-    path: "global.json", is_global: true, backup_searched: true, backup_path: "global.backup",
-  });
-  for (const value of [undefined, null, [], {}, { path: "", is_global: true, backup_searched: true }, { path: "config.json", is_global: "yes", backup_searched: false }])
+  assert.deepEqual(
+    invalidConfigFileDetails({
+      path: "project/settings.json",
+      is_global: false,
+      backup_searched: false,
+    }),
+    {
+      path: "project/settings.json",
+      is_global: false,
+      backup_searched: false,
+    },
+  );
+  assert.deepEqual(
+    invalidConfigFileDetails({
+      path: "global.json",
+      is_global: true,
+      backup_searched: true,
+      backup_path: "global.backup",
+      unused: "private",
+    }),
+    {
+      path: "global.json",
+      is_global: true,
+      backup_searched: true,
+      backup_path: "global.backup",
+    },
+  );
+  for (const value of [
+    undefined,
+    null,
+    [],
+    {},
+    { path: "", is_global: true, backup_searched: true },
+    { path: "config.json", is_global: "yes", backup_searched: false },
+  ])
     assert.equal(invalidConfigFileDetails(value), undefined);
-  const sanitized = invalidConfigFileDetails({ path: `config.json?token=private-value&${"x".repeat(2_000)}`, is_global: true, backup_searched: true, backup_path: "backup?password=private-backup" });
+  const sanitized = invalidConfigFileDetails({
+    path: `config.json?token=private-value&${"x".repeat(2_000)}`,
+    is_global: true,
+    backup_searched: true,
+    backup_path: "backup?password=private-backup",
+  });
   assert.ok(sanitized);
   assert.ok(sanitized.path.length <= 1_024);
   assert.ok(!JSON.stringify(sanitized).includes("private-value"));

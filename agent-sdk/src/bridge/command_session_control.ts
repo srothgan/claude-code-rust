@@ -42,10 +42,7 @@ import {
   ultracodeError,
   UltracodeVerificationError,
 } from "./ultracode.js";
-import {
-  sessionById,
-  type SessionState,
-} from "./session_lifecycle.js";
+import { sessionById, type SessionState } from "./session_lifecycle.js";
 
 type SessionControlCommand = Extract<
   BridgeCommand,
@@ -77,14 +74,8 @@ export type SessionControlCommandDeps = {
     ultracodeEffective?: boolean,
   ) => Promise<void>;
   applySessionAgent: (query: Query, agent: string | null) => Promise<void>;
-  applySessionFastMode: (
-    query: Query,
-    enabled: boolean,
-  ) => Promise<FastModeSnapshot>;
-  emitAgentConfigOptionUpdate: (
-    sessionId: string,
-    agent: string | null,
-  ) => void;
+  applySessionFastMode: (query: Query, enabled: boolean) => Promise<FastModeSnapshot>;
+  emitAgentConfigOptionUpdate: (sessionId: string, agent: string | null) => void;
   handleReloadPluginsCommand: (
     session: SessionState,
     requestId?: string,
@@ -215,7 +206,8 @@ async function setModel(
     },
   });
   try {
-    if (!session.availableModels.some(model => model.id === command.model)) throw new Error("Choose an available model.");
+    if (!session.availableModels.some((model) => model.id === command.model))
+      throw new Error("Choose an available model.");
     await session.query.setModel(command.model);
     if (session.closing) return;
     session.requestedModelId = command.model;
@@ -252,11 +244,7 @@ async function setModel(
         previous_current_model: session.currentModel?.resolved_id,
       },
     });
-    slashError(
-      command.session_id,
-      `failed to set model: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to set model: ${message}`, requestId);
   }
 }
 
@@ -270,31 +258,36 @@ async function setMode(
   }
   const mode = toPermissionMode(command.mode);
   if (!mode) {
-    slashError(
-      command.session_id,
-      `unsupported mode: ${command.mode}`,
-      requestId,
-    );
+    slashError(command.session_id, `unsupported mode: ${command.mode}`, requestId);
     return;
   }
   try {
     refreshSupportedModesForSession(session);
-    if (!availableModesForSession(session).some(entry => entry.id === mode)) throw new Error("Choose an available permission mode.");
+    if (!availableModesForSession(session).some((entry) => entry.id === mode))
+      throw new Error("Choose an available permission mode.");
     const current = beginSessionModeRead(session);
     const applied = await session.query.setPermissionMode(mode);
     if (session.closing || session.sessionId !== command.session_id) return;
     if (current()) {
       if (!observeSessionMode(session, applied?.mode)) {
-        throw new Error("The permission-mode change was accepted, but its applied mode could not be verified.");
+        throw new Error(
+          "The permission-mode change was accepted, but its applied mode could not be verified.",
+        );
       }
     } else if (!session.mode) {
-      throw new Error("The permission-mode change was accepted, but its applied mode could not be verified.");
+      throw new Error(
+        "The permission-mode change was accepted, but its applied mode could not be verified.",
+      );
     }
     refreshSupportedModesForSession(session);
-    emitSessionUpdate(session.sessionId, {
-      type: "mode_state_update",
-      mode: buildModeState(session, session.mode),
-    }, requestId);
+    emitSessionUpdate(
+      session.sessionId,
+      {
+        type: "mode_state_update",
+        mode: buildModeState(session, session.mode),
+      },
+      requestId,
+    );
   } catch (error) {
     if (session.closing || session.sessionId !== command.session_id) return;
     const message = error instanceof Error ? error.message : String(error);
@@ -307,11 +300,7 @@ async function setMode(
         });
       }
     }
-    slashError(
-      command.session_id,
-      `failed to set mode to ${mode}: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to set mode to ${mode}: ${message}`, requestId);
   }
 }
 
@@ -326,21 +315,28 @@ async function setEffort(
   }
   try {
     const model = session.currentModel;
-    if (command.effort !== null && (!model?.is_authoritative || !model.supports_effort || !model.supported_effort_levels.includes(command.effort))) throw new Error("Choose an effort level supported by the current model.");
+    if (
+      command.effort !== null &&
+      (!model?.is_authoritative ||
+        !model.supports_effort ||
+        !model.supported_effort_levels.includes(command.effort))
+    )
+      throw new Error("Choose an effort level supported by the current model.");
     await deps.applySessionEffort(
       session.query,
       command.effort,
       session.ultracode?.effective === true,
     );
     await refreshUltracode(session);
-    if (!await refreshSessionEffort(session)) slashError(session.sessionId, "The effort change was accepted, but its applied level could not be verified.", requestId);
+    if (!(await refreshSessionEffort(session)))
+      slashError(
+        session.sessionId,
+        "The effort change was accepted, but its applied level could not be verified.",
+        requestId,
+      );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    slashError(
-      command.session_id,
-      `failed to set effort: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to set effort: ${message}`, requestId);
     await refreshSessionEffort(session);
   }
 }
@@ -360,11 +356,22 @@ async function setThinking(
     const effective = asRecordOrNull(settings.effective);
     if (!effective) throw new Error("The thinking preference could not be verified.");
     const value = effective.alwaysThinkingEnabled;
-    if (value !== undefined && typeof value !== "boolean") throw new Error("The thinking preference could not be verified.");
-    if (current()) emitSessionUpdate(session.sessionId, { type: "config_option_update", option_id: "alwaysThinkingEnabled", value: value ?? null });
+    if (value !== undefined && typeof value !== "boolean")
+      throw new Error("The thinking preference could not be verified.");
+    if (current())
+      emitSessionUpdate(session.sessionId, {
+        type: "config_option_update",
+        option_id: "alwaysThinkingEnabled",
+        value: value ?? null,
+      });
   } catch (error) {
     if (!current()) return;
-    if (accepted) emitSessionUpdate(session.sessionId, { type: "config_option_update", option_id: "alwaysThinkingEnabled", value: null });
+    if (accepted)
+      emitSessionUpdate(session.sessionId, {
+        type: "config_option_update",
+        option_id: "alwaysThinkingEnabled",
+        value: null,
+      });
     slashError(session.sessionId, `Failed to change thinking: ${String(error)}`, requestId);
   }
 }
@@ -380,7 +387,11 @@ async function setAgent(
   }
   const sessionId = session.sessionId;
   try {
-    if (command.agent !== null && !session.availableAgents?.some(agent => agent.name === command.agent)) throw new Error("Choose an available agent.");
+    if (
+      command.agent !== null &&
+      !session.availableAgents?.some((agent) => agent.name === command.agent)
+    )
+      throw new Error("Choose an available agent.");
     await deps.applySessionAgent(session.query, command.agent);
     if (session.closing || session.sessionId !== sessionId) return;
     deps.emitAgentConfigOptionUpdate(session.sessionId, command.agent);
@@ -388,11 +399,7 @@ async function setAgent(
   } catch (error) {
     if (session.closing || session.sessionId !== sessionId) return;
     const message = error instanceof Error ? error.message : String(error);
-    slashError(
-      command.session_id,
-      `failed to set agent: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to set agent: ${message}`, requestId);
   }
 }
 
@@ -473,11 +480,9 @@ async function setFastMode(
   const sessionId = session.sessionId;
   const current = beginFastModeRead(session);
   try {
-    if (command.enabled && session.currentModel?.supports_fast_mode === false) throw new Error("The current model does not support fast mode.");
-    const snapshot = await deps.applySessionFastMode(
-      session.query,
-      command.enabled,
-    );
+    if (command.enabled && session.currentModel?.supports_fast_mode === false)
+      throw new Error("The current model does not support fast mode.");
+    const snapshot = await deps.applySessionFastMode(session.query, command.enabled);
     if (session.closing || session.sessionId !== sessionId) return;
     if (current()) {
       session.fastModeState = snapshot.state;
@@ -491,8 +496,7 @@ async function setFastMode(
       bridgeLogger.warn({
         target: LOG_TARGETS.APP_SESSION,
         eventName: "set_fast_mode_mismatch",
-        message:
-          "SDK reported a fast-mode state that did not match the request",
+        message: "SDK reported a fast-mode state that did not match the request",
         outcome: "failure",
         sessionId: session.sessionId,
         requestId,
@@ -544,11 +548,7 @@ async function setFastMode(
         error_message: message,
       },
     });
-    slashError(
-      command.session_id,
-      `failed to set fast mode: ${message}`,
-      requestId,
-    );
+    slashError(command.session_id, `failed to set fast mode: ${message}`, requestId);
   }
 }
 
@@ -682,10 +682,7 @@ function logReloadOutcome(
   });
 }
 
-function requireSession(
-  sessionId: string,
-  requestId?: string,
-): SessionState | null {
+function requireSession(sessionId: string, requestId?: string): SessionState | null {
   const session = sessionById(sessionId);
   if (!session) {
     slashError(sessionId, `unknown session: ${sessionId}`, requestId);
@@ -695,10 +692,17 @@ function requireSession(
 
 async function refreshModelControls(session: SessionState): Promise<void> {
   let failure: unknown;
-  try { await refreshSessionModel(session); } catch (error) { failure = error; }
+  try {
+    await refreshSessionModel(session);
+  } catch (error) {
+    failure = error;
+  }
   await refreshUltracode(session);
   await refreshSessionEffort(session);
   refreshSupportedModesForSession(session);
-  emitSessionUpdate(session.sessionId, { type: "mode_state_update", mode: buildModeState(session, session.mode) });
+  emitSessionUpdate(session.sessionId, {
+    type: "mode_state_update",
+    mode: buildModeState(session, session.mode),
+  });
   if (failure) throw failure;
 }

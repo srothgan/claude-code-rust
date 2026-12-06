@@ -8,6 +8,9 @@ export class SessionObservations {
     const sessionId = session.sessionId;
     const generation = (this.generations.get(session) ?? 0) + 1;
     this.generations.set(session, generation);
-    return () => !session.closing && session.sessionId === sessionId && this.generations.get(session) === generation;
+    return () =>
+      !session.closing &&
+      session.sessionId === sessionId &&
+      this.generations.get(session) === generation;
   }
 }

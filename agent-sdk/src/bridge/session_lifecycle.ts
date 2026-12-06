@@ -52,10 +52,7 @@ import { bridgeLogger, LOG_TARGETS, logSdkStderrLine } from "./logger.js";
 import { AsyncQueue, asRecordOrNull } from "./shared.js";
 import { beginSessionModeRead, observeSessionMode } from "./commands.js";
 import { waitForAnswer } from "./pending_answer.js";
-import {
-  permissionOptionsFromSuggestions,
-  permissionResultFromOutcome,
-} from "./permissions.js";
+import { permissionOptionsFromSuggestions, permissionResultFromOutcome } from "./permissions.js";
 import {
   failConnection,
   emitSessionUpdate,
@@ -89,11 +86,7 @@ import {
   emitFastModeUpdate,
   setFastModeSnapshotIfChanged,
 } from "./error_classification.js";
-import {
-  mapAvailableModels,
-  resolveCurrentModel,
-  currentModelsEqual,
-} from "./model_metadata.js";
+import { mapAvailableModels, resolveCurrentModel, currentModelsEqual } from "./model_metadata.js";
 import { shouldEmitStartupAuthRequiredForAccount } from "./account_metadata.js";
 import { readAppliedSettings } from "./query_settings.js";
 import type { McpAuthMonitorHandle } from "./mcp_monitor.js";
@@ -110,9 +103,7 @@ export type PendingRewindResult = Omit<
 >;
 
 const BRIDGE_RUNTIME_PROCESS_NAME =
-  process.platform === "win32"
-    ? "claude-rs-bridge-bun.exe"
-    : "claude-rs-bridge-bun";
+  process.platform === "win32" ? "claude-rs-bridge-bun.exe" : "claude-rs-bridge-bun";
 const BRIDGE_RUNTIME_GUARD_PROMPT =
   `Do not terminate the Claude Rust bridge runtime process \`${BRIDGE_RUNTIME_PROCESS_NAME}\`; ` +
   "when cleaning up development servers, only stop processes by explicit PIDs you started in this session.";
@@ -121,19 +112,11 @@ function permissionDisplayFromCanUseOptions(
   options: Parameters<CanUseTool>[2],
 ): PermissionDisplay | undefined {
   const title = typeof options.title === "string" ? options.title.trim() : "";
-  const displayName =
-    typeof options.displayName === "string" ? options.displayName.trim() : "";
-  const description =
-    typeof options.description === "string" ? options.description.trim() : "";
+  const displayName = typeof options.displayName === "string" ? options.displayName.trim() : "";
+  const description = typeof options.description === "string" ? options.description.trim() : "";
   const defaultToNo = options.defaultToNo === true;
   const suppressAlwaysAllowRule = options.suppressAlwaysAllowRule === true;
-  if (
-    !title &&
-    !displayName &&
-    !description &&
-    !defaultToNo &&
-    !suppressAlwaysAllowRule
-  ) {
+  if (!title && !displayName && !description && !defaultToNo && !suppressAlwaysAllowRule) {
     return undefined;
   }
   return {
@@ -141,9 +124,7 @@ function permissionDisplayFromCanUseOptions(
     ...(displayName ? { display_name: displayName } : {}),
     ...(description ? { description } : {}),
     ...(defaultToNo ? { default_to_no: true } : {}),
-    ...(suppressAlwaysAllowRule
-      ? { suppress_always_allow_rule: true }
-      : {}),
+    ...(suppressAlwaysAllowRule ? { suppress_always_allow_rule: true } : {}),
   };
 }
 
@@ -276,9 +257,7 @@ function optionalStringArray(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
   }
-  const entries = value.filter(
-    (entry): entry is string => typeof entry === "string",
-  );
+  const entries = value.filter((entry): entry is string => typeof entry === "string");
   return entries.length > 0 ? entries : undefined;
 }
 
@@ -291,10 +270,8 @@ function normalizeRefusalFallbackPayload(
   payload: Record<string, unknown>,
 ): RefusalFallbackPromptPayload {
   return {
-    original_model:
-      typeof payload.originalModel === "string" ? payload.originalModel : "",
-    fallback_model:
-      typeof payload.fallbackModel === "string" ? payload.fallbackModel : "",
+    original_model: typeof payload.originalModel === "string" ? payload.originalModel : "",
+    fallback_model: typeof payload.fallbackModel === "string" ? payload.fallbackModel : "",
     ...(optionalString(payload.apiRefusalCategory) !== undefined
       ? { api_refusal_category: optionalString(payload.apiRefusalCategory) }
       : {}),
@@ -303,9 +280,7 @@ function normalizeRefusalFallbackPayload(
       : {}),
     ...(optionalStringArray(payload.retractedMessageUuids) !== undefined
       ? {
-          retracted_message_uuids: optionalStringArray(
-            payload.retractedMessageUuids,
-          ),
+          retracted_message_uuids: optionalStringArray(payload.retractedMessageUuids),
         }
       : {}),
   };
@@ -316,9 +291,7 @@ function normalizeRefusalFallbackPayload(
  * itself produces (`function Wg$`). `cancelled` is the Esc/decline default and
  * is not a listed option.
  */
-function buildRefusalFallbackOptions(
-  payload: RefusalFallbackPromptPayload,
-): UserDialogOption[] {
+function buildRefusalFallbackOptions(payload: RefusalFallbackPromptPayload): UserDialogOption[] {
   return [
     {
       option_id: "retry_fallback",
@@ -340,10 +313,7 @@ export function sessionById(sessionId: string): SessionState | null {
   return sessions.get(sessionId) ?? null;
 }
 
-export function updateSessionId(
-  session: SessionState,
-  newSessionId: string,
-): void {
+export function updateSessionId(session: SessionState, newSessionId: string): void {
   if (session.sessionId === newSessionId) {
     return;
   }
@@ -450,9 +420,7 @@ export async function closeSessionWithLogging(
   });
 }
 
-export async function closeAllSessions(
-  options: CloseSessionOptions = {},
-): Promise<void> {
+export async function closeAllSessions(options: CloseSessionOptions = {}): Promise<void> {
   const active = Array.from(sessions.values());
   sessions.clear();
   await Promise.all(
@@ -496,12 +464,10 @@ export async function createSession(params: {
   const pluginPaths = params.pluginPaths ?? (previous ? sessionPluginFolders(previous) : []);
   const input = new AsyncQueue<SDKUserMessage>();
   const provisionalSessionId =
-    params.sessionId ??
-    (params.resume && !params.forkSession ? params.resume : randomUUID());
+    params.sessionId ?? (params.resume && !params.forkSession ? params.resume : randomUUID());
   const initialMode = params.launchSettings.permission_mode ?? null;
   const supportsBypassPermissionsMode =
-    startupPermissionModeOptions(params.launchSettings)
-      .allowDangerouslySkipPermissions === true;
+    startupPermissionModeOptions(params.launchSettings).allowDangerouslySkipPermissions === true;
   const historyUpdateCount = params.resumeUpdates?.length ?? 0;
   const staleSessionCount = params.sessionsToCloseAfterConnect?.length ?? 0;
 
@@ -518,12 +484,7 @@ export async function createSession(params: {
       };
     }
     if (toolName === EXIT_PLAN_MODE_TOOL_NAME) {
-      const existing = ensureToolCallVisible(
-        session,
-        toolUseId,
-        toolName,
-        inputData,
-      );
+      const existing = ensureToolCallVisible(session, toolUseId, toolName, inputData);
       return await requestExitPlanModeApproval(
         session,
         toolUseId,
@@ -532,12 +493,7 @@ export async function createSession(params: {
         options.signal,
       );
     }
-    const existing = ensureToolCallVisible(
-      session,
-      toolUseId,
-      toolName,
-      inputData,
-    );
+    const existing = ensureToolCallVisible(session, toolUseId, toolName, inputData);
 
     if (toolName === ASK_USER_QUESTION_TOOL_NAME) {
       return await requestAskUserQuestionAnswers(
@@ -586,29 +542,31 @@ export async function createSession(params: {
       },
     });
     return await waitForAnswer<PermissionResult, PendingPermission>(
-      session.pendingPermissions, toolUseId, resolve => ({
+      session.pendingPermissions,
+      toolUseId,
+      (resolve) => ({
         resolve,
         toolName,
         inputData: inputData,
         suggestions: options.suggestions,
-        offeredOptionIds: new Set(request.options.map(option => option.option_id)),
-      }), () => emitPermissionRequestEvent(session.sessionId, request), options.signal,
+        offeredOptionIds: new Set(request.options.map((option) => option.option_id)),
+      }),
+      () => emitPermissionRequestEvent(session.sessionId, request),
+      options.signal,
       () => {
         emitInteractionCancelled(session.sessionId, toolUseId);
         setToolCallStatus(session, toolUseId, "failed", "Permission cancelled");
         return { behavior: "deny", message: "Permission cancelled", toolUseID: toolUseId };
-      });
+      },
+    );
   };
 
   const claudeCodeExecutable = process.env.CLAUDE_CODE_EXECUTABLE;
   const sdkDebugFile = process.env.CLAUDE_RS_SDK_DEBUG_FILE;
-  const enableSdkDebug =
-    process.env.CLAUDE_RS_SDK_DEBUG === "1" || Boolean(sdkDebugFile);
+  const enableSdkDebug = process.env.CLAUDE_RS_SDK_DEBUG === "1" || Boolean(sdkDebugFile);
   const enableSpawnDebug = process.env.CLAUDE_RS_SDK_SPAWN_DEBUG === "1";
   if (claudeCodeExecutable && !fs.existsSync(claudeCodeExecutable)) {
-    throw new Error(
-      `CLAUDE_CODE_EXECUTABLE does not exist: ${claudeCodeExecutable}`,
-    );
+    throw new Error(`CLAUDE_CODE_EXECUTABLE does not exist: ${claudeCodeExecutable}`);
   }
 
   let queryHandle: Query;
@@ -697,9 +655,7 @@ export async function createSession(params: {
     input,
     connected: false,
     ...(params.deferConnect ? { deferConnect: true } : {}),
-    ...(params.resumeDropsTurn
-      ? { resumeDropsTurn: params.resumeDropsTurn }
-      : {}),
+    ...(params.resumeDropsTurn ? { resumeDropsTurn: params.resumeDropsTurn } : {}),
     closing: false,
     connectEvent: params.connectEvent,
     connectRequestId: params.requestId,
@@ -721,9 +677,7 @@ export async function createSession(params: {
     ...(params.resumeUpdates && params.resumeUpdates.length > 0
       ? { resumeUpdates: params.resumeUpdates }
       : {}),
-    ...(params.restoredInput !== undefined
-      ? { restoredInput: params.restoredInput }
-      : {}),
+    ...(params.restoredInput !== undefined ? { restoredInput: params.restoredInput } : {}),
     ...(params.pendingRewindResult !== undefined
       ? { pendingRewindResult: params.pendingRewindResult }
       : {}),
@@ -790,14 +744,10 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
         eventName: "session_initialization_completed",
         message: "session initialization completed",
         outcome: "success",
-        ...(session.connectRequestId
-          ? { requestId: session.connectRequestId }
-          : {}),
+        ...(session.connectRequestId ? { requestId: session.connectRequestId } : {}),
         sessionId: session.sessionId,
         fields: {
-          available_model_count: Array.isArray(result.models)
-            ? result.models.length
-            : 0,
+          available_model_count: Array.isArray(result.models) ? result.models.length : 0,
           connect_event: session.connectEvent,
           history_update_count: session.resumeUpdates?.length ?? 0,
         },
@@ -807,8 +757,15 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
         result.fast_mode_state,
         result.fast_mode_disabled_reason,
       );
-      const [{ beginUltracodeRead, refreshUltracode }, { beginSessionModelRead, refreshSessionModel }, { beginSessionEffortRead, refreshSessionEffort }] =
-        await Promise.all([import("./ultracode.js"), import("./session_model.js"), import("./effort.js")]);
+      const [
+        { beginUltracodeRead, refreshUltracode },
+        { beginSessionModelRead, refreshSessionModel },
+        { beginSessionEffortRead, refreshSessionEffort },
+      ] = await Promise.all([
+        import("./ultracode.js"),
+        import("./session_model.js"),
+        import("./effort.js"),
+      ]);
       // One applied-settings read serves Ultracode, model and effort. Each guard starts with the
       // read, so a streamed init that lands while it is in flight still wins.
       const applied = readAppliedSettings(session.query);
@@ -823,23 +780,25 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
         return;
       }
       session.availableModels = mapAvailableModels(result.models);
-      try { await refreshSessionModel(session, session.connected, modelRead); }
-      catch (error) {
-        bridgeLogger.warn({ target: LOG_TARGETS.APP_SESSION, eventName: "model_verification_failed", message: "Current model could not be verified", outcome: "failure", sessionId: session.sessionId, fields: { error_message: String(error) } });
+      try {
+        await refreshSessionModel(session, session.connected, modelRead);
+      } catch (error) {
+        bridgeLogger.warn({
+          target: LOG_TARGETS.APP_SESSION,
+          eventName: "model_verification_failed",
+          message: "Current model could not be verified",
+          outcome: "failure",
+          sessionId: session.sessionId,
+          fields: { error_message: String(error) },
+        });
       }
-      const { buildModeState, refreshSupportedModesForSession } = await import(
-        "./commands.js"
-      );
+      const { buildModeState, refreshSupportedModesForSession } = await import("./commands.js");
       if (session.closing || session.startupFailure) {
         return;
       }
       refreshSupportedModesForSession(session);
       emitAvailableAgentsIfChanged(session, mapAvailableAgents(result.agents));
-      if (
-        !session.connected &&
-        session.deferConnect &&
-        !session.initializationError
-      ) {
+      if (!session.connected && session.deferConnect && !session.initializationError) {
         session.initializationReady = true;
       } else if (!session.connected) {
         void emitConnectEvent(session);
@@ -882,17 +841,12 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
         eventName: "session_initialization_failed",
         message: "session initialization failed before connect",
         outcome: "failure",
-        ...(session.connectRequestId
-          ? { requestId: session.connectRequestId }
-          : {}),
+        ...(session.connectRequestId ? { requestId: session.connectRequestId } : {}),
         sessionId: session.sessionId,
         fields: { error_message: message },
       });
       if (!session.deferConnect) {
-        failConnection(
-          `agent initialization failed: ${message}`,
-          session.connectRequestId,
-        );
+        failConnection(`agent initialization failed: ${message}`, session.connectRequestId);
       }
       session.connectRequestId = undefined;
     });
@@ -906,9 +860,7 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
       }
       {
         // Lazy import to break circular dependency at module-evaluation time.
-        const { flushPendingWorkerShutdown } = await import(
-          "./message_handlers.js"
-        );
+        const { flushPendingWorkerShutdown } = await import("./message_handlers.js");
         resetMainAgentActivity(session);
         flushPendingWorkerShutdown(session);
       }
@@ -921,13 +873,9 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
           ...(requestId ? { requestId } : {}),
           sessionId: session.sessionId,
         });
-        session.initializationError =
-          "agent stream ended before session initialization";
+        session.initializationError = "agent stream ended before session initialization";
         if (!session.deferConnect) {
-          failConnection(
-            "agent stream ended before session initialization",
-            requestId,
-          );
+          failConnection("agent stream ended before session initialization", requestId);
         }
       }
     } catch (error) {
@@ -953,15 +901,9 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
   })();
 }
 
-export async function awaitSessionInitialization(
-  session: SessionState,
-): Promise<void> {
+export async function awaitSessionInitialization(session: SessionState): Promise<void> {
   await session.initializationTask;
-  if (
-    session.deferConnect &&
-    session.resumeDropsTurn &&
-    !session.initializationError
-  ) {
+  if (session.deferConnect && session.resumeDropsTurn && !session.initializationError) {
     // The guard is evaluated at fork time and a refusal is delivered as a result event,
     // not as a rejected initialization request. A post-initialize control response is
     // the protocol barrier proving that startup messages have reached the SDK; yield
@@ -1108,20 +1050,23 @@ function startupPermissionModeOptions(launchSettings: SessionLaunchSettings): {
 
 export function buildQueryOptions(params: QueryOptionsBuilderParams) {
   const systemPrompt = buildSystemPrompt(params.launchSettings, BRIDGE_RUNTIME_GUARD_PROMPT);
-  const permissionModeOptions = startupPermissionModeOptions(
-    params.launchSettings,
-  );
+  const permissionModeOptions = startupPermissionModeOptions(params.launchSettings);
   // Host capability restrictions, laid over any --settings layer rather than copied
   // from user preferences.
   const settings = buildFlagSettings(params.launchSettings, params.resolvedSettings);
   return {
     cwd: params.cwd,
-    ...(params.pluginPaths?.length ? { plugins: params.pluginPaths.map(path => ({ type: "local" as const, path })) } : {}),
+    ...(params.pluginPaths?.length
+      ? { plugins: params.pluginPaths.map((path) => ({ type: "local" as const, path })) }
+      : {}),
     includePartialMessages: true,
     promptSuggestions: true,
     // SDK sessions need an explicit recording opt-in; their recording gate
     // otherwise ignores the JSON preference. Claude still applies environment restrictions.
-    enableFileCheckpointing: fileCheckpointingEnabled(params.launchSettings, params.resolvedSettings),
+    enableFileCheckpointing: fileCheckpointingEnabled(
+      params.launchSettings,
+      params.resolvedSettings,
+    ),
     agentProgressSummaries: true,
     // Without it the SDK reports only SessionStart and Setup hooks, so a failed
     // PreToolUse, PostToolUse or Stop hook would leave no trace.
@@ -1138,7 +1083,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
     ...(params.launchSettings.agent !== undefined ? { agent: params.launchSettings.agent } : {}),
     ...buildLaunchQueryOptions(params.launchSettings, params),
     // External runtimes can predate initialize delivery; the bundled runtime is pinned with the SDK.
-    mcpServersDelivery: params.claudeCodeExecutable ? "argv" as const : "initialize" as const,
+    mcpServersDelivery: params.claudeCodeExecutable ? ("argv" as const) : ("initialize" as const),
     toolConfig: { askUserQuestion: { previewFormat: "markdown" as const } },
     systemPrompt,
     ...(params.claudeCodeExecutable
@@ -1175,11 +1120,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
-      logSdkProcessSpawned(
-        params.sessionIdForLogs() || undefined,
-        child,
-        options.cwd,
-      );
+      logSdkProcessSpawned(params.sessionIdForLogs() || undefined, child, options.cwd);
       child.on("error", (error) => {
         const sessionId = params.sessionIdForLogs();
         bridgeLogger.error({
@@ -1201,15 +1142,9 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
     // --setting-sources argument.
     settingSources: DEFAULT_SETTING_SOURCES,
     resume: params.resume,
-    ...(params.resumeSessionAt
-      ? { resumeSessionAt: params.resumeSessionAt }
-      : {}),
-    ...(params.resumeDropsTurn
-      ? { resumeDropsTurn: params.resumeDropsTurn }
-      : {}),
-    ...(params.forkSession
-      ? { forkSession: true, sessionId: params.provisionalSessionId }
-      : {}),
+    ...(params.resumeSessionAt ? { resumeSessionAt: params.resumeSessionAt } : {}),
+    ...(params.resumeDropsTurn ? { resumeDropsTurn: params.resumeDropsTurn } : {}),
+    ...(params.forkSession ? { forkSession: true, sessionId: params.provisionalSessionId } : {}),
     canUseTool: params.canUseTool,
     onElicitation: async (
       request: {
@@ -1231,24 +1166,25 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
             : "form";
       const normalized: ElicitationRequest = {
         request_id: requestId,
-        field_order: request.requestedSchema?.properties && typeof request.requestedSchema.properties === "object" && !Array.isArray(request.requestedSchema.properties)
-          ? Object.keys(request.requestedSchema.properties) : [],
+        field_order:
+          request.requestedSchema?.properties &&
+          typeof request.requestedSchema.properties === "object" &&
+          !Array.isArray(request.requestedSchema.properties)
+            ? Object.keys(request.requestedSchema.properties)
+            : [],
         server_name:
-          typeof request.serverName === "string" &&
-          request.serverName.trim().length > 0
+          typeof request.serverName === "string" && request.serverName.trim().length > 0
             ? request.serverName
             : "unknown",
         message:
-          typeof request.message === "string" &&
-          request.message.trim().length > 0
+          typeof request.message === "string" && request.message.trim().length > 0
             ? request.message
             : "<no message>",
         mode,
         ...(typeof request.url === "string" && request.url.trim().length > 0
           ? { url: request.url }
           : {}),
-        ...(typeof request.elicitationId === "string" &&
-        request.elicitationId.trim().length > 0
+        ...(typeof request.elicitationId === "string" && request.elicitationId.trim().length > 0
           ? { elicitation_id: request.elicitationId }
           : {}),
         ...(request.requestedSchema
@@ -1271,18 +1207,43 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         },
       });
       const currentSession = sessions.get(params.sessionIdForLogs());
-      if (!currentSession || currentSession.closing || currentSession.pendingElicitations.has(requestId)) return { action: "cancel" as const };
+      if (
+        !currentSession ||
+        currentSession.closing ||
+        currentSession.pendingElicitations.has(requestId)
+      )
+        return { action: "cancel" as const };
       const sessionId = currentSession.sessionId;
       let published = false;
-      return await waitForAnswer<{ action: ElicitationAction; content?: Record<string, string | number | boolean | string[]> }, PendingElicitation>(
-        currentSession.pendingElicitations, requestId,
-        resolve => ({ resolve, serverName: normalized.server_name, elicitationId: normalized.elicitation_id }),
-        () => { published = true; emitElicitationRequestEvent(sessionId, normalized); }, options.signal,
+      return await waitForAnswer<
+        {
+          action: ElicitationAction;
+          content?: Record<string, string | number | boolean | string[]>;
+        },
+        PendingElicitation
+      >(
+        currentSession.pendingElicitations,
+        requestId,
+        (resolve) => ({
+          resolve,
+          serverName: normalized.server_name,
+          elicitationId: normalized.elicitation_id,
+        }),
+        () => {
+          published = true;
+          emitElicitationRequestEvent(sessionId, normalized);
+        },
+        options.signal,
         () => ({ action: "cancel" }),
         () => {
-          if (published) writeEvent({ event: "elicitation_settled", session_id: sessionId,
-            settlement: { request_id: requestId, session_closing: currentSession.closing } });
-        });
+          if (published)
+            writeEvent({
+              event: "elicitation_settled",
+              session_id: sessionId,
+              settlement: { request_id: requestId, session_closing: currentSession.closing },
+            });
+        },
+      );
     },
     // The SDK "fails closed" and never emits a dialog kind unless it is declared
     // here. We declare the one refusal-related kind we render: when the API
@@ -1305,9 +1266,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
           message: "request_user_dialog received for unknown kind; unsupported",
           outcome: "unsupported",
           sessionId: params.sessionIdForLogs(),
-          ...(typeof request.toolUseID === "string"
-            ? { toolCallId: request.toolUseID }
-            : {}),
+          ...(typeof request.toolUseID === "string" ? { toolCallId: request.toolUseID } : {}),
           fields: { dialog_kind: request.dialogKind },
         });
         return null;
@@ -1317,8 +1276,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
       const requestId = options.requestId;
       const dialogRequest = {
         request_id: requestId,
-        dialog_kind:
-          REFUSAL_FALLBACK_DIALOG_KIND as typeof REFUSAL_FALLBACK_DIALOG_KIND,
+        dialog_kind: REFUSAL_FALLBACK_DIALOG_KIND as typeof REFUSAL_FALLBACK_DIALOG_KIND,
         payload,
         options: buildRefusalFallbackOptions(payload),
       };
@@ -1329,9 +1287,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         outcome: "start",
         sessionId: params.sessionIdForLogs(),
         requestId,
-        ...(typeof request.toolUseID === "string"
-          ? { toolCallId: request.toolUseID }
-          : {}),
+        ...(typeof request.toolUseID === "string" ? { toolCallId: request.toolUseID } : {}),
         fields: {
           dialog_kind: request.dialogKind,
           original_model: payload.original_model,
@@ -1340,11 +1296,26 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
       });
 
       const currentSession = sessions.get(params.sessionIdForLogs());
-      if (!currentSession || currentSession.closing || currentSession.pendingUserDialogs.has(requestId)) return { behavior: "cancelled" };
-      const choice = await waitForAnswer<RefusalFallbackPromptChoice | "cancelled", PendingUserDialog>(
-        currentSession.pendingUserDialogs, requestId, resolve => ({ resolve }),
-        () => emitUserDialogRequestEvent(params.sessionIdForLogs(), dialogRequest), options.signal,
-        () => { emitInteractionCancelled(currentSession.sessionId, requestId); return "cancelled"; });
+      if (
+        !currentSession ||
+        currentSession.closing ||
+        currentSession.pendingUserDialogs.has(requestId)
+      )
+        return { behavior: "cancelled" };
+      const choice = await waitForAnswer<
+        RefusalFallbackPromptChoice | "cancelled",
+        PendingUserDialog
+      >(
+        currentSession.pendingUserDialogs,
+        requestId,
+        (resolve) => ({ resolve }),
+        () => emitUserDialogRequestEvent(params.sessionIdForLogs(), dialogRequest),
+        options.signal,
+        () => {
+          emitInteractionCancelled(currentSession.sessionId, requestId);
+          return "cancelled";
+        },
+      );
 
       return choice === "cancelled"
         ? { behavior: "cancelled" }
@@ -1366,9 +1337,7 @@ export function handlePermissionResponse(
     fields: {
       response_kind: command.outcome.outcome,
       selected_option:
-        command.outcome.outcome === "selected"
-          ? command.outcome.option_id
-          : "cancelled",
+        command.outcome.outcome === "selected" ? command.outcome.option_id : "cancelled",
     },
   });
   const session = sessionById(command.session_id);
@@ -1410,8 +1379,7 @@ export function handlePermissionResponse(
       fields: {
         tool_name: resolver.toolName,
         response_kind: outcome.outcome,
-        selected_option:
-          outcome.outcome === "selected" ? outcome.option_id : "cancelled",
+        selected_option: outcome.outcome === "selected" ? outcome.option_id : "cancelled",
       },
     });
     resolver.onOutcome(outcome);
@@ -1421,8 +1389,7 @@ export function handlePermissionResponse(
     bridgeLogger.warn({
       target: LOG_TARGETS.BRIDGE_PERMISSION,
       eventName: "permission_response_dropped",
-      message:
-        "permission response dropped because resolver callback was missing",
+      message: "permission response dropped because resolver callback was missing",
       outcome: "dropped",
       sessionId: command.session_id,
       toolCallId: command.tool_call_id,
@@ -1433,8 +1400,7 @@ export function handlePermissionResponse(
   if (outcome.outcome === "selected" && !resolver.offeredOptionIds?.has(outcome.option_id)) {
     outcome = { outcome: "selected", option_id: "reject_once" };
   }
-  const selectedOption =
-    outcome.outcome === "selected" ? outcome.option_id : "cancelled";
+  const selectedOption = outcome.outcome === "selected" ? outcome.option_id : "cancelled";
   if (
     outcome.outcome === "selected" &&
     (outcome.option_id === "allow_once" ||
@@ -1443,19 +1409,9 @@ export function handlePermissionResponse(
   ) {
     setToolCallStatus(session, command.tool_call_id, "in_progress");
   } else if (outcome.outcome === "selected") {
-    setToolCallStatus(
-      session,
-      command.tool_call_id,
-      "failed",
-      "Permission denied",
-    );
+    setToolCallStatus(session, command.tool_call_id, "failed", "Permission denied");
   } else {
-    setToolCallStatus(
-      session,
-      command.tool_call_id,
-      "failed",
-      "Permission cancelled",
-    );
+    setToolCallStatus(session, command.tool_call_id, "failed", "Permission cancelled");
   }
 
   const permissionResult = permissionResultFromOutcome(
@@ -1531,12 +1487,9 @@ export function handleQuestionResponse(
       tool_name: resolver.toolName,
       response_kind: command.outcome.outcome,
       selected_option_count:
-        command.outcome.outcome === "answered"
-          ? command.outcome.selected_option_ids.length
-          : 0,
+        command.outcome.outcome === "answered" ? command.outcome.selected_option_ids.length : 0,
       has_annotation:
-        command.outcome.outcome === "answered" &&
-        command.outcome.annotation !== undefined,
+        command.outcome.outcome === "answered" && command.outcome.annotation !== undefined,
     },
   });
   resolver.onOutcome(command.outcome);
@@ -1555,9 +1508,7 @@ export function handleUserDialogResponse(
     fields: {
       response_kind: command.outcome.outcome,
       selected_option:
-        command.outcome.outcome === "selected"
-          ? command.outcome.option_id
-          : "cancelled",
+        command.outcome.outcome === "selected" ? command.outcome.option_id : "cancelled",
     },
   });
   const session = sessionById(command.session_id);
@@ -1588,10 +1539,7 @@ export function handleUserDialogResponse(
     });
     return;
   }
-  const choice =
-    command.outcome.outcome === "selected"
-      ? command.outcome.option_id
-      : "cancelled";
+  const choice = command.outcome.outcome === "selected" ? command.outcome.option_id : "cancelled";
   bridgeLogger.info({
     target: LOG_TARGETS.BRIDGE_PERMISSION,
     eventName: "user_dialog_response_applied",
@@ -1632,9 +1580,7 @@ export function handleElicitationResponse(
     });
     return;
   }
-  const pending = session.pendingElicitations.get(
-    command.elicitation_request_id,
-  );
+  const pending = session.pendingElicitations.get(command.elicitation_request_id);
   if (!pending) {
     bridgeLogger.warn({
       target: LOG_TARGETS.BRIDGE_PERMISSION,
@@ -1661,17 +1607,30 @@ export function handleElicitationResponse(
     },
   });
   const content = command.action === "accept" ? command.content : undefined;
-  if (content !== undefined && Object.values(content).some(value =>
-    !(typeof value === "string" || typeof value === "boolean" ||
-      (typeof value === "number" && Number.isFinite(value)) ||
-      (Array.isArray(value) && value.every(item => typeof item === "string"))))) {
+  if (
+    content !== undefined &&
+    Object.values(content).some(
+      (value) =>
+        !(
+          typeof value === "string" ||
+          typeof value === "boolean" ||
+          (typeof value === "number" && Number.isFinite(value)) ||
+          (Array.isArray(value) && value.every((item) => typeof item === "string"))
+        ),
+    )
+  ) {
     // Fail closed; never silently discard answers or log their values.
     pending.resolve({ action: "cancel" });
     return;
   }
-  pending.resolve({ action: command.action, ...(content !== undefined ? {
-    content: content as Record<string, string | number | boolean | string[]>,
-  } : {}) });
+  pending.resolve({
+    action: command.action,
+    ...(content !== undefined
+      ? {
+          content: content as Record<string, string | number | boolean | string[]>,
+        }
+      : {}),
+  });
 }
 export function emitCurrentModelUpdate(session: SessionState): boolean {
   if (!session.connected || !session.currentModel) {
@@ -1684,10 +1643,7 @@ export function emitCurrentModelUpdate(session: SessionState): boolean {
   return true;
 }
 
-export function refreshCurrentModel(
-  session: SessionState,
-  emitUpdate = false,
-): boolean {
+export function refreshCurrentModel(session: SessionState, emitUpdate = false): boolean {
   const nextModel = resolveCurrentModel(session);
   if (currentModelsEqual(session.currentModel, nextModel)) {
     return false;

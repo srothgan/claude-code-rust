@@ -65,9 +65,7 @@ export function isToolSearchToolResultType(blockType: string): boolean {
 
 export function isToolUseBlockType(blockType: string): boolean {
   return (
-    blockType === "tool_use" ||
-    blockType === "server_tool_use" ||
-    blockType === "mcp_tool_use"
+    blockType === "tool_use" || blockType === "server_tool_use" || blockType === "mcp_tool_use"
   );
 }
 
@@ -75,20 +73,12 @@ function inputString(input: Record<string, unknown>, key: string): string {
   return typeof input[key] === "string" ? input[key].trim() : "";
 }
 
-function inputNumber(
-  input: Record<string, unknown>,
-  key: string,
-): number | undefined {
+function inputNumber(input: Record<string, unknown>, key: string): number | undefined {
   const value = input[key];
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function inputBoolean(
-  input: Record<string, unknown>,
-  key: string,
-): boolean | undefined {
+function inputBoolean(input: Record<string, unknown>, key: string): boolean | undefined {
   return typeof input[key] === "boolean" ? input[key] : undefined;
 }
 
@@ -101,16 +91,10 @@ export function isShellToolName(name: string): boolean {
 }
 
 function isMcpResourceReadToolName(name: string): boolean {
-  return (
-    name === READ_MCP_RESOURCE_TOOL_NAME ||
-    name === READ_MCP_RESOURCE_DIR_TOOL_NAME
-  );
+  return name === READ_MCP_RESOURCE_TOOL_NAME || name === READ_MCP_RESOURCE_DIR_TOOL_NAME;
 }
 
-function agentInputTitle(
-  name: string,
-  input: Record<string, unknown>,
-): string | undefined {
+function agentInputTitle(name: string, input: Record<string, unknown>): string | undefined {
   if (!isAgentLikeToolName(name)) {
     return undefined;
   }
@@ -262,10 +246,7 @@ function skillDisplayName(rawName: string): string {
   const segments = trimmed.split(":");
   if (
     segments.length > 2 ||
-    segments.some(
-      (segment) =>
-        !segment || !/^[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*$/.test(segment),
-    )
+    segments.some((segment) => !segment || !/^[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*$/.test(segment))
   ) {
     return trimmed;
   }
@@ -345,9 +326,7 @@ export function toolTitle(
   }
   if (name === REMOTE_TRIGGER_TOOL_NAME) {
     const action = typeof input.action === "string" ? input.action.trim() : "";
-    return action
-      ? `${REMOTE_TRIGGER_TOOL_NAME}: ${action}`
-      : REMOTE_TRIGGER_TOOL_NAME;
+    return action ? `${REMOTE_TRIGGER_TOOL_NAME}: ${action}` : REMOTE_TRIGGER_TOOL_NAME;
   }
   if (name === ENTER_PLAN_MODE_TOOL_NAME) {
     return name;
@@ -358,22 +337,17 @@ export function toolTitle(
   }
   if (name === MONITOR_TOOL_NAME) {
     const description = nonEmptyString(input.description);
-    return description
-      ? `${MONITOR_TOOL_NAME}: ${description}`
-      : MONITOR_TOOL_NAME;
+    return description ? `${MONITOR_TOOL_NAME}: ${description}` : MONITOR_TOOL_NAME;
   }
   if (name === WORKFLOW_TOOL_NAME) {
     const workflowName = nonEmptyString(input.name);
-    return workflowName
-      ? `${WORKFLOW_TOOL_NAME}: ${workflowName}`
-      : WORKFLOW_TOOL_NAME;
+    return workflowName ? `${WORKFLOW_TOOL_NAME}: ${workflowName}` : WORKFLOW_TOOL_NAME;
   }
   if (name === PROJECTS_TOOL_NAME) {
     return formatProjectsTitle(input);
   }
   if (name === ARTIFACT_TOOL_NAME) {
-    const label =
-      nonEmptyString(input.label) ?? nonEmptyString(input.file_path);
+    const label = nonEmptyString(input.label) ?? nonEmptyString(input.file_path);
     return label ? `${ARTIFACT_TOOL_NAME}: ${label}` : ARTIFACT_TOOL_NAME;
   }
   if (name === SHOW_ONBOARDING_ROLE_PICKER_TOOL_NAME) {
@@ -381,13 +355,10 @@ export function toolTitle(
   }
   if (name === SKILL_TOOL_NAME) {
     const skillName = nonEmptyString(input.skill);
-    return skillName
-      ? `${SKILL_TOOL_NAME}: ${skillDisplayName(skillName)}`
-      : SKILL_TOOL_NAME;
+    return skillName ? `${SKILL_TOOL_NAME}: ${skillDisplayName(skillName)}` : SKILL_TOOL_NAME;
   }
   if (name === "EnterWorktree") {
-    const worktreeName =
-      typeof input.name === "string" ? input.name.trim() : "";
+    const worktreeName = typeof input.name === "string" ? input.name.trim() : "";
     return worktreeName || "EnterWorktree";
   }
   if (name === "ExitWorktree") {
@@ -414,28 +385,21 @@ export function toolTitle(
 
 function formatProjectsTitle(input: Record<string, unknown>): string {
   const method = nonEmptyString(input.method);
-  const action = method?.startsWith("project_")
-    ? method.slice("project_".length)
-    : method;
+  const action = method?.startsWith("project_") ? method.slice("project_".length) : method;
   const suffix = nonEmptyString(input.path) ?? nonEmptyString(input.query);
   const base = action ? `${PROJECTS_TOOL_NAME}: ${action}` : PROJECTS_TOOL_NAME;
   return suffix ? `${base} ${suffix}` : base;
 }
 
-function editDiffContent(
-  name: string,
-  input: Record<string, unknown>,
-): ToolCall["content"] {
+function editDiffContent(name: string, input: Record<string, unknown>): ToolCall["content"] {
   const filePath = typeof input.file_path === "string" ? input.file_path : "";
   if (!filePath) {
     return [];
   }
 
   if (name === "Edit") {
-    const oldText =
-      typeof input.old_string === "string" ? input.old_string : "";
-    const newText =
-      typeof input.new_string === "string" ? input.new_string : "";
+    const oldText = typeof input.old_string === "string" ? input.old_string : "";
+    const newText = typeof input.new_string === "string" ? input.new_string : "";
     if (!oldText && !newText) {
       return [];
     }
@@ -483,8 +447,7 @@ export function createToolCall(
     status: "pending",
     content: editDiffContent(name, input),
     raw_input: input as unknown as Json,
-    locations:
-      typeof input.file_path === "string" ? [{ path: input.file_path }] : [],
+    locations: typeof input.file_path === "string" ? [{ path: input.file_path }] : [],
     meta: {
       claudeCode: {
         toolName: name,
@@ -554,8 +517,7 @@ function imageReadResultText(
   }
 
   const input = asRecordOrNull(rawInput);
-  const filePath =
-    typeof input?.file_path === "string" ? input.file_path.trim() : "";
+  const filePath = typeof input?.file_path === "string" ? input.file_path.trim() : "";
   const normalizedPath = filePath.replaceAll("\\", "/");
   const fileName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1);
   return fileName ? `Viewed Image ${fileName}` : "Viewed Image";
@@ -613,9 +575,7 @@ function mcpResourceContentFromResult(
   }
 
   for (const candidate of candidates) {
-    const contents = Array.isArray(candidate.contents)
-      ? candidate.contents
-      : null;
+    const contents = Array.isArray(candidate.contents) ? candidate.contents : null;
     if (!contents || contents.length === 0) {
       continue;
     }
@@ -631,16 +591,13 @@ function mcpResourceContentFromResult(
         continue;
       }
       const text =
-        typeof record.text === "string" && record.text.length > 0
-          ? record.text
-          : undefined;
+        typeof record.text === "string" && record.text.length > 0 ? record.text : undefined;
       const mimeType =
         typeof record.mimeType === "string" && record.mimeType.trim().length > 0
           ? record.mimeType.trim()
           : undefined;
       const blobSavedTo =
-        typeof record.blobSavedTo === "string" &&
-        record.blobSavedTo.trim().length > 0
+        typeof record.blobSavedTo === "string" && record.blobSavedTo.trim().length > 0
           ? record.blobSavedTo.trim()
           : undefined;
       if (!text && !blobSavedTo) {
@@ -730,8 +687,7 @@ function extractToolOutputMetadata(
 
   if (toolName === "Bash") {
     for (const candidate of candidates) {
-      const hasAssistantAutoBackgrounded =
-        typeof candidate.assistantAutoBackgrounded === "boolean";
+      const hasAssistantAutoBackgrounded = typeof candidate.assistantAutoBackgrounded === "boolean";
       const timedOutAfterMs = nonNegativeInteger(candidate.timedOutAfterMs);
       const backgroundCwdHint = nonEmptyString(candidate.backgroundCwdHint);
       const hasBackgroundEndsWithFinalResponse =
@@ -741,12 +697,12 @@ function extractToolOutputMetadata(
         hasAssistantAutoBackgrounded ||
         timedOutAfterMs !== undefined ||
         backgroundCwdHint ||
-        hasBackgroundEndsWithFinalResponse || hasBackgroundWakesOwner
+        hasBackgroundEndsWithFinalResponse ||
+        hasBackgroundWakesOwner
       ) {
         const bashMetadata: import("../types.js").BashOutputMetadata = {};
         if (hasAssistantAutoBackgrounded) {
-          bashMetadata.assistant_auto_backgrounded =
-            candidate.assistantAutoBackgrounded as boolean;
+          bashMetadata.assistant_auto_backgrounded = candidate.assistantAutoBackgrounded as boolean;
         }
         if (timedOutAfterMs !== undefined) {
           bashMetadata.timed_out_after_ms = timedOutAfterMs;
@@ -758,7 +714,8 @@ function extractToolOutputMetadata(
           bashMetadata.background_ends_with_final_response =
             candidate.backgroundEndsWithFinalResponse as boolean;
         }
-        if (hasBackgroundWakesOwner) bashMetadata.background_wakes_owner = candidate.backgroundWakesOwner as boolean;
+        if (hasBackgroundWakesOwner)
+          bashMetadata.background_wakes_owner = candidate.backgroundWakesOwner as boolean;
         metadata.bash = bashMetadata;
         break;
       }
@@ -825,9 +782,7 @@ export interface ToolResultMetadata {
   rewrittenByPlugin?: true;
 }
 
-export function parseToolResultMetadata(
-  value: unknown,
-): Map<string, ToolResultMetadata> {
+export function parseToolResultMetadata(value: unknown): Map<string, ToolResultMetadata> {
   const byToolUseId = new Map<string, ToolResultMetadata>();
   if (!Array.isArray(value)) {
     return byToolUseId;
@@ -842,7 +797,9 @@ export function parseToolResultMetadata(
     }
     const userFeedback = nonEmptyString(record?.user_feedback);
     byToolUseId.set(id, {
-      ...(kind ? { nonExecution: { kind, ...(userFeedback ? { user_feedback: userFeedback } : {}) } } : {}),
+      ...(kind
+        ? { nonExecution: { kind, ...(userFeedback ? { user_feedback: userFeedback } : {}) } }
+        : {}),
       ...(rewrittenByPlugin ? { rewrittenByPlugin: true } : {}),
     });
   }
@@ -898,12 +855,7 @@ export function extractText(value: unknown): string {
       .filter((part) => part.length > 0)
       .join("\n");
   }
-  if (
-    value &&
-    typeof value === "object" &&
-    "text" in value &&
-    typeof value.text === "string"
-  ) {
+  if (value && typeof value === "object" && "text" in value && typeof value.text === "string") {
     return value.text;
   }
   return "";
@@ -915,7 +867,8 @@ const PERSISTED_OUTPUT_CLOSE_TAG = "</persisted-output>";
 function extractPersistedOutputInnerText(text: string): string | null {
   const envelope = text.trim();
   const lower = envelope.toLowerCase();
-  if (!lower.startsWith(PERSISTED_OUTPUT_OPEN_TAG) || !lower.endsWith(PERSISTED_OUTPUT_CLOSE_TAG)) return null;
+  if (!lower.startsWith(PERSISTED_OUTPUT_OPEN_TAG) || !lower.endsWith(PERSISTED_OUTPUT_CLOSE_TAG))
+    return null;
   return envelope.slice(PERSISTED_OUTPUT_OPEN_TAG.length, -PERSISTED_OUTPUT_CLOSE_TAG.length);
 }
 
@@ -929,7 +882,9 @@ function persistedOutputFirstLine(text: string): string | null {
     const cleaned = line.replace(/^[\s|│┃║]+/u, "").trim();
     if (cleaned.length > 0) {
       // Only the SDK receipt identifies persisted output; ordinary examples remain literal.
-      return /^Output too large \([^)]+\)\. Full output saved to: \S.*$/.test(cleaned) ? cleaned : null;
+      return /^Output too large \([^)]+\)\. Full output saved to: \S.*$/.test(cleaned)
+        ? cleaned
+        : null;
     }
   }
   return null;
@@ -965,10 +920,7 @@ function sanitizeSdkRejectionText(text: string): string {
   return text;
 }
 
-export function normalizeToolResultText(
-  value: unknown,
-  isError = false,
-): string {
+export function normalizeToolResultText(value: unknown, isError = false): string {
   const text = extractText(value);
   if (!text) {
     return "";
@@ -1046,9 +998,7 @@ type WriteResultPresentation =
   | { kind: "text"; text: string };
 
 function boundedDisplayText(value: string, maxCharacters = 240): string {
-  return value.length > maxCharacters
-    ? `${value.slice(0, maxCharacters - 3)}...`
-    : value;
+  return value.length > maxCharacters ? `${value.slice(0, maxCharacters - 3)}...` : value;
 }
 
 function writeResultPresentation(
@@ -1063,8 +1013,7 @@ function writeResultPresentation(
         : typeof record.file_path === "string"
           ? record.file_path
           : "";
-    const content =
-      typeof record.content === "string" ? record.content : undefined;
+    const content = typeof record.content === "string" ? record.content : undefined;
     const originalRaw =
       "originalFile" in record
         ? record.originalFile
@@ -1073,8 +1022,7 @@ function writeResultPresentation(
           : undefined;
     const gitDiff = asRecordOrNull(record.gitDiff ?? record.git_diff);
     const repository =
-      typeof gitDiff?.repository === "string" &&
-      gitDiff.repository.trim().length > 0
+      typeof gitDiff?.repository === "string" && gitDiff.repository.trim().length > 0
         ? gitDiff.repository.trim()
         : undefined;
     if (!filePath || originalRaw === undefined) {
@@ -1132,10 +1080,7 @@ function writeResultPresentation(
   return undefined;
 }
 
-function editDiffFromResult(
-  rawResult: unknown,
-  rawInput: Json | undefined,
-): ToolCall["content"] {
+function editDiffFromResult(rawResult: unknown, rawInput: Json | undefined): ToolCall["content"] {
   const input = asRecordOrNull(rawInput);
   const filePath = typeof input?.file_path === "string" ? input.file_path : "";
   const oldText =
@@ -1169,8 +1114,7 @@ function editDiffFromResult(
       continue;
     }
     const repository =
-      typeof gitDiff?.repository === "string" &&
-      gitDiff.repository.trim().length > 0
+      typeof gitDiff?.repository === "string" && gitDiff.repository.trim().length > 0
         ? gitDiff.repository.trim()
         : undefined;
     const fileTexts = editedFileTexts(candidate);
@@ -1212,9 +1156,7 @@ function editedFileTexts(
 
   // Deleting text that is followed by a line break removes that break too.
   const target =
-    newString === "" &&
-    !oldString.endsWith("\n") &&
-    original.includes(`${oldString}\n`)
+    newString === "" && !oldString.endsWith("\n") && original.includes(`${oldString}\n`)
       ? `${oldString}\n`
       : oldString;
   if (!original.includes(target)) {
@@ -1228,10 +1170,7 @@ function editedFileTexts(
   let patchLineDelta = 0;
   for (const hunk of result.structuredPatch) {
     const record = asRecordOrNull(hunk);
-    if (
-      typeof record?.oldLines !== "number" ||
-      typeof record.newLines !== "number"
-    ) {
+    if (typeof record?.oldLines !== "number" || typeof record.newLines !== "number") {
       return undefined;
     }
     patchLineDelta += record.newLines - record.oldLines;
@@ -1307,17 +1246,13 @@ function buildShellDisplayOutput(record: Record<string, unknown>): string {
   return segments.join("\n");
 }
 
-function fileUnchangedResultText(
-  rawResult: unknown,
-  rawContent: unknown,
-): string {
+function fileUnchangedResultText(rawResult: unknown, rawContent: unknown): string {
   for (const candidate of resultRecordCandidates(rawResult, rawContent)) {
     if (candidate.type !== "file_unchanged") {
       continue;
     }
     const file = asRecordOrNull(candidate.file);
-    const filePath =
-      typeof file?.filePath === "string" ? file.filePath.trim() : "";
+    const filePath = typeof file?.filePath === "string" ? file.filePath.trim() : "";
     if (filePath) {
       return `File unchanged: ${filePath}`;
     }
@@ -1328,10 +1263,7 @@ function fileUnchangedResultText(
 type ReadTextResult = { content: string; filePath: string; startLine: number };
 
 /** File source from a structured Read result, without line numbers or reminders. */
-function readTextResult(
-  rawResult: unknown,
-  rawContent: unknown,
-): ReadTextResult | undefined {
+function readTextResult(rawResult: unknown, rawContent: unknown): ReadTextResult | undefined {
   for (const candidate of resultRecordCandidates(rawResult, rawContent)) {
     if (candidate.type !== "text") {
       continue;
@@ -1364,8 +1296,7 @@ function agentTitleFromAgentOutput(
     return "";
   }
   for (const candidate of resultRecordCandidates(rawResult, rawContent)) {
-    const agentType =
-      typeof candidate.agentType === "string" ? candidate.agentType.trim() : "";
+    const agentType = typeof candidate.agentType === "string" ? candidate.agentType.trim() : "";
     if (agentType) {
       return `Agent: ${agentType}`;
     }
@@ -1383,19 +1314,14 @@ function firstSearchRecord(
   }
 
   const candidates = resultRecordCandidates(rawResult, rawContent);
-  for (const parsed of [
-    parseJsonCandidate(rawResult),
-    parseJsonCandidate(rawContent),
-  ]) {
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)]) {
     candidates.push(...resultRecordCandidates(parsed, undefined));
   }
 
   return candidates.find((candidate) => {
     if (toolName === "Glob") {
       return (
-        Array.isArray(candidate.filenames) ||
-        "numFiles" in candidate ||
-        "truncated" in candidate
+        Array.isArray(candidate.filenames) || "numFiles" in candidate || "truncated" in candidate
       );
     }
     return (
@@ -1408,14 +1334,9 @@ function firstSearchRecord(
   });
 }
 
-function recordNumber(
-  record: Record<string, unknown>,
-  key: string,
-): number | undefined {
+function recordNumber(record: Record<string, unknown>, key: string): number | undefined {
   const value = record[key];
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function recordNonNegativeInteger(
@@ -1425,10 +1346,7 @@ function recordNonNegativeInteger(
   return nonNegativeInteger(record[key]);
 }
 
-function recordString(
-  record: Record<string, unknown>,
-  key: string,
-): string | undefined {
+function recordString(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key];
   return typeof value === "string" ? value : undefined;
 }
@@ -1436,24 +1354,16 @@ function recordString(
 function searchFilenames(record: Record<string, unknown>): string[] {
   return Array.isArray(record.filenames)
     ? record.filenames.filter(
-        (entry): entry is string =>
-          typeof entry === "string" && entry.trim().length > 0,
+        (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
       )
     : [];
 }
 
-function pluralize(
-  count: number,
-  singular: string,
-  plural = `${singular}s`,
-): string {
+function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   return count === 1 ? singular : plural;
 }
 
-function truncateList(
-  values: string[],
-  limit: number,
-): { visible: string[]; hidden: number } {
+function truncateList(values: string[], limit: number): { visible: string[]; hidden: number } {
   if (values.length <= limit) {
     return { visible: values, hidden: 0 };
   }
@@ -1467,7 +1377,9 @@ function globResultText(record: Record<string, unknown>): string | undefined {
   const lines: string[] = [];
 
   if (numFiles === 0 && filenames.length === 0) {
-    lines.push(record.timedOut === true ? "No files found before the search timed out" : "No files found");
+    lines.push(
+      record.timedOut === true ? "No files found before the search timed out" : "No files found",
+    );
   } else {
     lines.push(
       `${numFiles} ${pluralize(numFiles, "file")} found${truncated ? " (truncated)" : ""}`,
@@ -1503,8 +1415,7 @@ function grepResultText(record: Record<string, unknown>): string | undefined {
     (legacyNumFiles !== 0 || !hasVisibleMatches ? legacyNumFiles : undefined) ??
     (filenames.length > 0 ? filenames.length : undefined);
   const numLines =
-    recordNonNegativeInteger(record, "totalLines") ??
-    recordNonNegativeInteger(record, "numLines");
+    recordNonNegativeInteger(record, "totalLines") ?? recordNonNegativeInteger(record, "numLines");
   const numMatches = recordNumber(record, "numMatches");
   const appliedLimit = recordNumber(record, "appliedLimit");
   const appliedOffset = recordNumber(record, "appliedOffset");
@@ -1520,7 +1431,11 @@ function grepResultText(record: Record<string, unknown>): string | undefined {
       lines.push(`... ${hidden} more ${pluralize(hidden, "file")} hidden`);
     }
   } else {
-    lines.push(record.timedOut === true ? "No matches found before the search timed out" : "No matches found");
+    lines.push(
+      record.timedOut === true
+        ? "No matches found before the search timed out"
+        : "No matches found",
+    );
   }
 
   if (record.timedOut === true) lines.push("Search timed out; results may be incomplete.");
@@ -1530,9 +1445,7 @@ function grepResultText(record: Record<string, unknown>): string | undefined {
     summaryParts.push(`${numFiles} ${pluralize(numFiles, "file")}`);
   }
   if (numMatches !== undefined) {
-    summaryParts.push(
-      `${numMatches} ${pluralize(numMatches, "match", "matches")}`,
-    );
+    summaryParts.push(`${numMatches} ${pluralize(numMatches, "match", "matches")}`);
   }
   if (numLines !== undefined) {
     summaryParts.push(`${numLines} ${pluralize(numLines, "line")}`);
@@ -1565,80 +1478,68 @@ function searchResultText(
 }
 
 function worktreeResultFields(
-	toolName: string,
-	rawResult: unknown,
-	rawContent: unknown,
+  toolName: string,
+  rawResult: unknown,
+  rawContent: unknown,
 ): { output?: string; presentation?: ToolResultPresentation } | undefined {
-	if (toolName !== "EnterWorktree" && toolName !== "ExitWorktree") {
-		return undefined;
-	}
+  if (toolName !== "EnterWorktree" && toolName !== "ExitWorktree") {
+    return undefined;
+  }
 
-	const candidates = resultRecordCandidates(rawResult, rawContent);
-	for (const parsed of [
-		parseJsonCandidate(rawResult),
-		parseJsonCandidate(rawContent),
-	]) {
-		candidates.push(...resultRecordCandidates(parsed, undefined));
-	}
+  const candidates = resultRecordCandidates(rawResult, rawContent);
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)]) {
+    candidates.push(...resultRecordCandidates(parsed, undefined));
+  }
 
-	for (const candidate of candidates) {
-		if (
-			toolName === "ExitWorktree" &&
-			(candidate.action === "keep" || candidate.action === "remove")
-		) {
-			const fields = [resultField("Action", candidate.action)];
-			for (const [key, label] of [
-				["worktreePath", "Worktree"],
-				["originalCwd", "Restored directory"],
-				["worktreeBranch", "Branch"],
-			]) {
-				const value = nonEmptyString(candidate[key]);
-				if (value) fields.push(resultField(label, value));
-			}
-			for (const [key, label] of [
-				["discardedFiles", "Discarded files"],
-				["discardedCommits", "Discarded commits"],
-			]) {
-				const count = recordNonNegativeInteger(candidate, key);
-				if (count !== undefined) fields.push(resultField(label, String(count)));
-			}
-			const presentation = { sections: [{ fields }] };
-			return {
-				output: resultPresentationText(presentation, false),
-				presentation,
-			};
-		}
-		const branch =
-			typeof candidate.worktreeBranch === "string"
-				? candidate.worktreeBranch.trim()
-				: "";
-		const path =
-			typeof candidate.worktreePath === "string"
-				? candidate.worktreePath.trim()
-				: "";
-		const output = branch ? `Branch: ${branch}` : path ? `Path: ${path}` : "";
-		const isStructuredWorktreeOutput =
-			"message" in candidate ||
-			"worktreeBranch" in candidate ||
-			"worktreePath" in candidate ||
-			"originalCwd" in candidate;
-		if (output || isStructuredWorktreeOutput) {
-			return output ? { output } : {};
-		}
-	}
+  for (const candidate of candidates) {
+    if (
+      toolName === "ExitWorktree" &&
+      (candidate.action === "keep" || candidate.action === "remove")
+    ) {
+      const fields = [resultField("Action", candidate.action)];
+      for (const [key, label] of [
+        ["worktreePath", "Worktree"],
+        ["originalCwd", "Restored directory"],
+        ["worktreeBranch", "Branch"],
+      ]) {
+        const value = nonEmptyString(candidate[key]);
+        if (value) fields.push(resultField(label, value));
+      }
+      for (const [key, label] of [
+        ["discardedFiles", "Discarded files"],
+        ["discardedCommits", "Discarded commits"],
+      ]) {
+        const count = recordNonNegativeInteger(candidate, key);
+        if (count !== undefined) fields.push(resultField(label, String(count)));
+      }
+      const presentation = { sections: [{ fields }] };
+      return {
+        output: resultPresentationText(presentation, false),
+        presentation,
+      };
+    }
+    const branch =
+      typeof candidate.worktreeBranch === "string" ? candidate.worktreeBranch.trim() : "";
+    const path = typeof candidate.worktreePath === "string" ? candidate.worktreePath.trim() : "";
+    const output = branch ? `Branch: ${branch}` : path ? `Path: ${path}` : "";
+    const isStructuredWorktreeOutput =
+      "message" in candidate ||
+      "worktreeBranch" in candidate ||
+      "worktreePath" in candidate ||
+      "originalCwd" in candidate;
+    if (output || isStructuredWorktreeOutput) {
+      return output ? { output } : {};
+    }
+  }
 
-	return undefined;
+  return undefined;
 }
 
 function booleanLabel(value: boolean): string {
   return value ? "yes" : "no";
 }
 
-function pushBooleanField(
-  lines: string[],
-  label: string,
-  value: unknown,
-): void {
+function pushBooleanField(lines: string[], label: string, value: unknown): void {
   if (typeof value === "boolean") {
     lines.push(`${label}: ${booleanLabel(value)}`);
   }
@@ -1696,27 +1597,13 @@ const CRON_WEEKDAY_NAMES = [
 ] as const;
 
 const CRON_MONTH_ALIASES = new Map(
-  [
-    "JAN",
-    "FEB",
-    "MAR",
-    "APR",
-    "MAY",
-    "JUN",
-    "JUL",
-    "AUG",
-    "SEP",
-    "OCT",
-    "NOV",
-    "DEC",
-  ].map((name, index) => [name, index + 1]),
+  ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"].map(
+    (name, index) => [name, index + 1],
+  ),
 );
 
 const CRON_WEEKDAY_ALIASES = new Map(
-  ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"].map((name, index) => [
-    name,
-    index,
-  ]),
+  ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"].map((name, index) => [name, index]),
 );
 
 type CronField =
@@ -1777,9 +1664,7 @@ function parseCronField(
       : { kind: "unsupported", raw };
   }
   const value = parseCronValue(raw, min, max, aliases);
-  return value !== undefined
-    ? { kind: "single", raw, value }
-    : { kind: "unsupported", raw };
+  return value !== undefined ? { kind: "single", raw, value } : { kind: "unsupported", raw };
 }
 
 function isCronAny(field: CronField): boolean {
@@ -1828,9 +1713,9 @@ function weekdayDescription(field: CronField): string | undefined {
     return "day";
   }
   if (field.kind === "list") {
-    const normalized = [
-      ...new Set(field.values.map((value) => (value === 7 ? 0 : value))),
-    ].sort((left, right) => left - right);
+    const normalized = [...new Set(field.values.map((value) => (value === 7 ? 0 : value)))].sort(
+      (left, right) => left - right,
+    );
     if (normalized.length === 2 && normalized[0] === 0 && normalized[1] === 6) {
       return "weekend day";
     }
@@ -1872,8 +1757,7 @@ function cronScheduleFromExpression(cron: string): string | undefined {
     return undefined;
   }
 
-  const everyDay =
-    isCronAny(dayOfMonth) && isCronAny(month) && isCronAny(dayOfWeek);
+  const everyDay = isCronAny(dayOfMonth) && isCronAny(month) && isCronAny(dayOfWeek);
   if (everyDay && minute.kind === "any" && hour.kind === "any") {
     return "Every minute";
   }
@@ -1884,10 +1768,7 @@ function cronScheduleFromExpression(cron: string): string | undefined {
     return hourlyScheduleText(minute);
   }
   if (everyDay && minute.kind === "single" && hour.kind === "step") {
-    const suffix =
-      minute.value === 0
-        ? "on the hour"
-        : `at minute ${padCronNumber(minute.value)}`;
+    const suffix = minute.value === 0 ? "on the hour" : `at minute ${padCronNumber(minute.value)}`;
     return `Every ${hour.step} ${pluralUnit(hour.step, "hour")} ${suffix}`;
   }
 
@@ -1917,20 +1798,14 @@ function cronScheduleFromExpression(cron: string): string | undefined {
   if (dayOfMonth.kind === "single" && isCronAny(dayOfWeek)) {
     if (month.kind === "single") {
       const monthLabel = monthName(month.value);
-      return monthLabel
-        ? `Every ${monthLabel} ${dayOfMonth.value} at ${time}`
-        : undefined;
+      return monthLabel ? `Every ${monthLabel} ${dayOfMonth.value} at ${time}` : undefined;
     }
     if (month.kind === "step") {
       return `Every ${month.step} ${pluralUnit(month.step, "month")} on day ${dayOfMonth.value} at ${time}`;
     }
   }
 
-  if (
-    isCronAny(dayOfMonth) &&
-    month.kind === "single" &&
-    isCronAny(dayOfWeek)
-  ) {
+  if (isCronAny(dayOfMonth) && month.kind === "single" && isCronAny(dayOfWeek)) {
     const monthLabel = monthName(month.value);
     return monthLabel ? `Every day in ${monthLabel} at ${time}` : undefined;
   }
@@ -1957,10 +1832,7 @@ function normalizeHumanSchedule(value: unknown): string | undefined {
   return text;
 }
 
-function readableCronSchedule(
-  cron: unknown,
-  humanSchedule: unknown,
-): string | undefined {
+function readableCronSchedule(cron: unknown, humanSchedule: unknown): string | undefined {
   const cronText = nonEmptyString(cron);
   if (cronText) {
     const derived = cronScheduleFromExpression(cronText);
@@ -1973,17 +1845,11 @@ function readableCronSchedule(
 
 type ResultSection = ToolResultPresentation["sections"][number];
 
-function resultField(
-  label: string,
-  value: string,
-): ResultSection["fields"][number] {
+function resultField(label: string, value: string): ResultSection["fields"][number] {
   return { label, value: { type: "text", value } };
 }
 
-function timestampField(
-  label: string,
-  value: unknown,
-): ResultSection["fields"] {
+function timestampField(label: string, value: unknown): ResultSection["fields"] {
   return typeof value === "string" && value.trim()
     ? [{ label, value: { type: "timestamp", value } }]
     : [];
@@ -1991,29 +1857,21 @@ function timestampField(
 
 function nextRunField(value: unknown): ResultSection["fields"] {
   // The SDK scheduler includes fractional milliseconds; Date keeps millisecond precision.
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
-    return [];
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return [];
   const date = new Date(value);
-  return Number.isFinite(date.getTime())
-    ? timestampField("Next run", date.toISOString())
-    : [];
+  return Number.isFinite(date.getTime()) ? timestampField("Next run", date.toISOString()) : [];
 }
 
-function cronJobSection(
-  job: Record<string, unknown>,
-  single: boolean,
-): ResultSection {
+function cronJobSection(job: Record<string, unknown>, single: boolean): ResultSection {
   const fields: ResultSection["fields"] = [];
-  if (typeof job.id === "string")
-    fields.push(resultField("Schedule ID", job.id));
+  if (typeof job.id === "string") fields.push(resultField("Schedule ID", job.id));
   const cron = nonEmptyString(job.cron);
   if (single && cron) fields.push(resultField("Cron", cron));
   const schedule = readableCronSchedule(job.cron, job.humanSchedule);
   if (schedule) fields.push(resultField("Schedule", schedule));
   else if (!single && cron) fields.push(resultField("Cron", cron));
   fields.push(...nextRunField(job.nextFireAt));
-  if (typeof job.prompt === "string")
-    fields.push(resultField("Prompt", job.prompt));
+  if (typeof job.prompt === "string") fields.push(resultField("Prompt", job.prompt));
   if (single) {
     for (const [key, label] of [
       ["recurring", "Recurring"],
@@ -2032,15 +1890,8 @@ function cronResultPresentation(
   rawInput: Json | undefined,
 ): ToolResultPresentation | undefined {
   if (toolName === "CronCreate") {
-    const schedule = readableCronSchedule(
-      asRecordOrNull(rawInput)?.cron,
-      candidate.humanSchedule,
-    );
-    if (
-      typeof candidate.id !== "string" ||
-      typeof candidate.recurring !== "boolean" ||
-      !schedule
-    )
+    const schedule = readableCronSchedule(asRecordOrNull(rawInput)?.cron, candidate.humanSchedule);
+    if (typeof candidate.id !== "string" || typeof candidate.recurring !== "boolean" || !schedule)
       return undefined;
     const section: ResultSection = {
       fields: [
@@ -2052,23 +1903,27 @@ function cronResultPresentation(
     };
     const prompt = asRecordOrNull(rawInput)?.prompt;
     if (typeof prompt === "string")
-      section.fields.splice(
-        section.fields.length - 1,
-        0,
-        resultField("Prompt", prompt),
-      );
+      section.fields.splice(section.fields.length - 1, 0, resultField("Prompt", prompt));
     if (typeof candidate.durable === "boolean")
-      section.fields.push(
-        resultField("Durable", booleanLabel(candidate.durable)),
-      );
+      section.fields.push(resultField("Durable", booleanLabel(candidate.durable)));
     return { sections: [section] };
   }
   if (toolName === "CronDelete")
     return typeof candidate.id === "string"
-      ? { sections: [{ fields: [resultField("Schedule ID", candidate.id), ...(candidate.endedLoopWakeup === true ? [resultField("Loop wakeup ended", "yes")] : [])] }] }
+      ? {
+          sections: [
+            {
+              fields: [
+                resultField("Schedule ID", candidate.id),
+                ...(candidate.endedLoopWakeup === true
+                  ? [resultField("Loop wakeup ended", "yes")]
+                  : []),
+              ],
+            },
+          ],
+        }
       : undefined;
-  if (toolName !== "CronList" || !Array.isArray(candidate.jobs))
-    return undefined;
+  if (toolName !== "CronList" || !Array.isArray(candidate.jobs)) return undefined;
   const jobs = candidate.jobs
     .map(asRecordOrNull)
     .filter((job): job is Record<string, unknown> => job !== null);
@@ -2099,15 +1954,10 @@ function notificationsResultPresentation(
   ];
   for (const value of candidate.notifications) {
     const item = asRecordOrNull(value);
-    if (
-      !item ||
-      typeof item.notification_id !== "string" ||
-      typeof item.content !== "string"
-    )
+    if (!item || typeof item.notification_id !== "string" || typeof item.content !== "string")
       return undefined;
     const fields = [resultField("Notification ID", item.notification_id)];
-    if (typeof item.origin === "string")
-      fields.push(resultField("Origin", item.origin));
+    if (typeof item.origin === "string") fields.push(resultField("Origin", item.origin));
     fields.push(
       ...timestampField("Queued at", item.queued_at),
       ...timestampField("Arrived at", item.arrived_at),
@@ -2125,13 +1975,9 @@ function timedToolResultPresentation(
   rawContent: unknown,
   rawInput: Json | undefined,
 ): ToolResultPresentation | undefined {
-  if (!isCronToolName(toolName) && toolName !== "ReadNotifications")
-    return undefined;
+  if (!isCronToolName(toolName) && toolName !== "ReadNotifications") return undefined;
   const candidates = resultRecordCandidates(rawResult, rawContent);
-  for (const parsed of [
-    parseJsonCandidate(rawResult),
-    parseJsonCandidate(rawContent),
-  ])
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)])
     candidates.push(...resultRecordCandidates(parsed, undefined));
   for (const candidate of candidates) {
     const result =
@@ -2144,16 +1990,11 @@ function timedToolResultPresentation(
 }
 
 /** Plain content/export projection of the same sections, without applying a host clock preference. */
-function resultPresentationText(
-  result: ToolResultPresentation,
-  cron: boolean,
-): string {
+function resultPresentationText(result: ToolResultPresentation, cron: boolean): string {
   return result.sections
     .map((section) =>
       [
-        ...section.fields.map(
-          (field) => `${field.label}: ${field.value.value}`,
-        ),
+        ...section.fields.map((field) => `${field.label}: ${field.value.value}`),
         ...(section.text !== undefined ? [section.text] : []),
       ].join("\n"),
     )
@@ -2213,59 +2054,51 @@ function formatIsoTimestamp(value: unknown): string | undefined {
 }
 
 function scheduleWakeupResultPresentation(
-	toolName: string,
-	rawResult: unknown,
-	rawContent: unknown,
+  toolName: string,
+  rawResult: unknown,
+  rawContent: unknown,
 ): ToolResultPresentation | undefined {
-	if (toolName !== SCHEDULE_WAKEUP_TOOL_NAME) {
-		return undefined;
-	}
+  if (toolName !== SCHEDULE_WAKEUP_TOOL_NAME) {
+    return undefined;
+  }
 
-	const candidates = resultRecordCandidates(rawResult, rawContent);
-	for (const parsed of [
-		parseJsonCandidate(rawResult),
-		parseJsonCandidate(rawContent),
-	]) {
-		candidates.push(...resultRecordCandidates(parsed, undefined));
-	}
+  const candidates = resultRecordCandidates(rawResult, rawContent);
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)]) {
+    candidates.push(...resultRecordCandidates(parsed, undefined));
+  }
 
-	for (const candidate of candidates) {
-		if (candidate.stopped === true) {
-			const fields = [resultField("Stopped", "yes")];
-			const cancelled = recordNonNegativeInteger(candidate, "cancelledWakeups");
-			if (cancelled !== undefined)
-				fields.push(resultField("Cancelled wakeups", String(cancelled)));
-			return { sections: [{ fields }] };
-		}
-		const scheduledFor =
-			typeof candidate.scheduledFor === "number"
-				? formatLocalTimestamp(candidate.scheduledFor)
-				: undefined;
-		const clampedDelaySeconds =
-			typeof candidate.clampedDelaySeconds === "number"
-				? formatDurationSeconds(candidate.clampedDelaySeconds)
-				: undefined;
-		if (
-			!scheduledFor ||
-			!clampedDelaySeconds ||
-			typeof candidate.wasClamped !== "boolean"
-		) {
-			continue;
-		}
-		return {
-			sections: [
-				{
-					fields: [
-						resultField("Scheduled for", scheduledFor),
-						resultField("Actual delay", clampedDelaySeconds),
-						resultField("Clamped", booleanLabel(candidate.wasClamped)),
-					],
-				},
-			],
-		};
-	}
+  for (const candidate of candidates) {
+    if (candidate.stopped === true) {
+      const fields = [resultField("Stopped", "yes")];
+      const cancelled = recordNonNegativeInteger(candidate, "cancelledWakeups");
+      if (cancelled !== undefined) fields.push(resultField("Cancelled wakeups", String(cancelled)));
+      return { sections: [{ fields }] };
+    }
+    const scheduledFor =
+      typeof candidate.scheduledFor === "number"
+        ? formatLocalTimestamp(candidate.scheduledFor)
+        : undefined;
+    const clampedDelaySeconds =
+      typeof candidate.clampedDelaySeconds === "number"
+        ? formatDurationSeconds(candidate.clampedDelaySeconds)
+        : undefined;
+    if (!scheduledFor || !clampedDelaySeconds || typeof candidate.wasClamped !== "boolean") {
+      continue;
+    }
+    return {
+      sections: [
+        {
+          fields: [
+            resultField("Scheduled for", scheduledFor),
+            resultField("Actual delay", clampedDelaySeconds),
+            resultField("Clamped", booleanLabel(candidate.wasClamped)),
+          ],
+        },
+      ],
+    };
+  }
 
-	return undefined;
+  return undefined;
 }
 
 function pushNotificationDisabledReason(value: unknown): string | undefined {
@@ -2281,12 +2114,12 @@ function pushNotificationDisabledReason(value: unknown): string | undefined {
   }
 }
 
-export function pushNotificationOutput(rawResult: unknown, rawContent: unknown): Record<string, unknown> | undefined {
+export function pushNotificationOutput(
+  rawResult: unknown,
+  rawContent: unknown,
+): Record<string, unknown> | undefined {
   const candidates = resultRecordCandidates(rawResult, rawContent);
-  for (const parsed of [
-    parseJsonCandidate(rawResult),
-    parseJsonCandidate(rawContent),
-  ]) {
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)]) {
     candidates.push(...resultRecordCandidates(parsed, undefined));
   }
 
@@ -2324,16 +2157,11 @@ function pushNotificationResultText(
     }
     pushBooleanField(lines, "Push sent", candidate.pushSent);
     pushBooleanField(lines, "Local sent", candidate.localSent);
-    const disabledReason = pushNotificationDisabledReason(
-      candidate.disabledReason,
-    );
+    const disabledReason = pushNotificationDisabledReason(candidate.disabledReason);
     if (disabledReason) {
       lines.push(`Disabled reason: ${disabledReason}`);
     }
-    if (
-      typeof candidate.idleSec === "number" &&
-      Number.isFinite(candidate.idleSec)
-    ) {
+    if (typeof candidate.idleSec === "number" && Number.isFinite(candidate.idleSec)) {
       lines.push(`Idle time: ${formatDurationSeconds(candidate.idleSec)}`);
     }
     pushBooleanField(lines, "App focused", candidate.hasFocus);
@@ -2390,18 +2218,12 @@ function remoteTriggerResultFields(
   }
 
   const candidates = resultRecordCandidates(rawResult, rawContent);
-  for (const parsed of [
-    parseJsonCandidate(rawResult),
-    parseJsonCandidate(rawContent),
-  ]) {
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)]) {
     candidates.push(...resultRecordCandidates(parsed, undefined));
   }
 
   for (const candidate of candidates) {
-    if (
-      typeof candidate.status !== "number" ||
-      typeof candidate.json !== "string"
-    ) {
+    if (typeof candidate.status !== "number" || typeof candidate.json !== "string") {
       continue;
     }
 
@@ -2450,131 +2272,109 @@ function isReplOutputRecord(record: Record<string, unknown>): boolean {
 }
 
 function replResultFields(
-	toolName: string,
-	rawResult: unknown,
-	rawContent: unknown,
-):
-	| { output?: string; failed: boolean; presentation?: ToolResultPresentation }
-	| undefined {
-	if (toolName !== REPL_TOOL_NAME) {
-		return undefined;
-	}
+  toolName: string,
+  rawResult: unknown,
+  rawContent: unknown,
+): { output?: string; failed: boolean; presentation?: ToolResultPresentation } | undefined {
+  if (toolName !== REPL_TOOL_NAME) {
+    return undefined;
+  }
 
-	const candidates = resultRecordCandidates(rawResult, rawContent);
-	for (const parsed of [
-		parseJsonCandidate(rawResult),
-		parseJsonCandidate(rawContent),
-	]) {
-		candidates.push(...resultRecordCandidates(parsed, undefined));
-	}
+  const candidates = resultRecordCandidates(rawResult, rawContent);
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)]) {
+    candidates.push(...resultRecordCandidates(parsed, undefined));
+  }
 
-	for (const candidate of candidates) {
-		if (!isReplOutputRecord(candidate)) {
-			continue;
-		}
+  for (const candidate of candidates) {
+    if (!isReplOutputRecord(candidate)) {
+      continue;
+    }
 
-		const fields: ToolResultPresentation["sections"][number]["fields"] = [];
-		let failed = false;
-		if ("error" in candidate) {
-			failed = true;
-			const error = compactJson(candidate.error);
-			if (error) {
-				fields.push(resultField("Error", error));
-			}
-		}
+    const fields: ToolResultPresentation["sections"][number]["fields"] = [];
+    let failed = false;
+    if ("error" in candidate) {
+      failed = true;
+      const error = compactJson(candidate.error);
+      if (error) {
+        fields.push(resultField("Error", error));
+      }
+    }
 
-		const stdout = typeof candidate.stdout === "string" ? candidate.stdout : "";
-		if (stdout) {
-			fields.push(resultField("Stdout", stdout));
-		}
-		const stderr = typeof candidate.stderr === "string" ? candidate.stderr : "";
-		if (stderr) {
-			fields.push(resultField("Stderr", stderr));
-		}
-		const result = compactJson(candidate.result);
-		if (result) {
-			fields.push(resultField("Result", result));
-		}
+    const stdout = typeof candidate.stdout === "string" ? candidate.stdout : "";
+    if (stdout) {
+      fields.push(resultField("Stdout", stdout));
+    }
+    const stderr = typeof candidate.stderr === "string" ? candidate.stderr : "";
+    if (stderr) {
+      fields.push(resultField("Stderr", stderr));
+    }
+    const result = compactJson(candidate.result);
+    if (result) {
+      fields.push(resultField("Result", result));
+    }
 
-		if (Array.isArray(candidate.registeredTools)) {
-			const registeredTools = candidate.registeredTools.filter(
-				(tool): tool is string =>
-					typeof tool === "string" && tool.trim().length > 0,
-			);
-			if (registeredTools.length > 0) {
-				fields.push(
-					resultField("Registered tools", registeredTools.join(", ")),
-				);
-			}
-		}
-		if (Array.isArray(candidate.images) && candidate.images.length > 0) {
-			fields.push(resultField("Images", String(candidate.images.length)));
-		}
-		if (Array.isArray(candidate.documents) && candidate.documents.length > 0) {
-			fields.push(resultField("Documents", String(candidate.documents.length)));
-		}
-		const imagesOmitted = nonNegativeInteger(candidate.imagesOmitted);
-		if (imagesOmitted !== undefined && imagesOmitted > 0) {
-			fields.push(resultField("Images omitted", String(imagesOmitted)));
-		}
-		const failedPages = Array.isArray(candidate.imagePagesFailed)
-			? candidate.imagePagesFailed
-			: [];
-		const failedPageLimit = 20;
-		let renderedFailedPages = 0;
-		let locallyOmittedFailedPages = 0;
-		for (const value of failedPages) {
-			const failedPage = asRecordOrNull(value);
-			const page = nonNegativeInteger(failedPage?.page);
-			if (!failedPage || page === undefined) {
-				continue;
-			}
-			if (renderedFailedPages >= failedPageLimit) {
-				locallyOmittedFailedPages += 1;
-				continue;
-			}
-			const file = nonEmptyString(failedPage.file);
-			const error = nonEmptyString(failedPage.error);
-			const context = [
-				file ? `file ${boundedDisplayText(file)}` : undefined,
-				error ? boundedDisplayText(error) : undefined,
-			]
-				.filter((value): value is string => value !== undefined)
-				.join(": ");
-			fields.push(
-				resultField(
-					"Failed image page",
-					`${page}${context ? ` (${context})` : ""}`,
-				),
-			);
-			renderedFailedPages += 1;
-		}
-		const upstreamFailedPagesOmitted =
-			nonNegativeInteger(candidate.imagePagesFailedOmitted) ?? 0;
-		const failedPagesOmitted =
-			upstreamFailedPagesOmitted + locallyOmittedFailedPages;
-		if (failedPagesOmitted > 0) {
-			fields.push(
-				resultField("Failed image pages omitted", String(failedPagesOmitted)),
-			);
-		}
-		const documentsOmitted = nonNegativeInteger(candidate.documentsOmitted);
-		if (documentsOmitted !== undefined && documentsOmitted > 0) {
-			fields.push(resultField("Documents omitted", String(documentsOmitted)));
-		}
+    if (Array.isArray(candidate.registeredTools)) {
+      const registeredTools = candidate.registeredTools.filter(
+        (tool): tool is string => typeof tool === "string" && tool.trim().length > 0,
+      );
+      if (registeredTools.length > 0) {
+        fields.push(resultField("Registered tools", registeredTools.join(", ")));
+      }
+    }
+    if (Array.isArray(candidate.images) && candidate.images.length > 0) {
+      fields.push(resultField("Images", String(candidate.images.length)));
+    }
+    if (Array.isArray(candidate.documents) && candidate.documents.length > 0) {
+      fields.push(resultField("Documents", String(candidate.documents.length)));
+    }
+    const imagesOmitted = nonNegativeInteger(candidate.imagesOmitted);
+    if (imagesOmitted !== undefined && imagesOmitted > 0) {
+      fields.push(resultField("Images omitted", String(imagesOmitted)));
+    }
+    const failedPages = Array.isArray(candidate.imagePagesFailed) ? candidate.imagePagesFailed : [];
+    const failedPageLimit = 20;
+    let renderedFailedPages = 0;
+    let locallyOmittedFailedPages = 0;
+    for (const value of failedPages) {
+      const failedPage = asRecordOrNull(value);
+      const page = nonNegativeInteger(failedPage?.page);
+      if (!failedPage || page === undefined) {
+        continue;
+      }
+      if (renderedFailedPages >= failedPageLimit) {
+        locallyOmittedFailedPages += 1;
+        continue;
+      }
+      const file = nonEmptyString(failedPage.file);
+      const error = nonEmptyString(failedPage.error);
+      const context = [
+        file ? `file ${boundedDisplayText(file)}` : undefined,
+        error ? boundedDisplayText(error) : undefined,
+      ]
+        .filter((value): value is string => value !== undefined)
+        .join(": ");
+      fields.push(resultField("Failed image page", `${page}${context ? ` (${context})` : ""}`));
+      renderedFailedPages += 1;
+    }
+    const upstreamFailedPagesOmitted = nonNegativeInteger(candidate.imagePagesFailedOmitted) ?? 0;
+    const failedPagesOmitted = upstreamFailedPagesOmitted + locallyOmittedFailedPages;
+    if (failedPagesOmitted > 0) {
+      fields.push(resultField("Failed image pages omitted", String(failedPagesOmitted)));
+    }
+    const documentsOmitted = nonNegativeInteger(candidate.documentsOmitted);
+    if (documentsOmitted !== undefined && documentsOmitted > 0) {
+      fields.push(resultField("Documents omitted", String(documentsOmitted)));
+    }
 
-		const presentation =
-			fields.length > 0 ? { sections: [{ fields }] } : undefined;
-		return {
-			output: presentation
-				? resultPresentationText(presentation, false)
-				: undefined,
-			failed,
-			presentation,
-		};
-	}
+    const presentation = fields.length > 0 ? { sections: [{ fields }] } : undefined;
+    return {
+      output: presentation ? resultPresentationText(presentation, false) : undefined,
+      failed,
+      presentation,
+    };
+  }
 
-	return undefined;
+  return undefined;
 }
 
 type BackgroundLaunchResult = {
@@ -2589,26 +2389,32 @@ function collectResultCandidates(
   rawContent: unknown,
 ): Record<string, unknown>[] {
   const candidates = resultRecordCandidates(rawResult, rawContent);
-  for (const parsed of [
-    parseJsonCandidate(rawResult),
-    parseJsonCandidate(rawContent),
-  ]) {
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)]) {
     candidates.push(...resultRecordCandidates(parsed, undefined));
   }
   return candidates;
 }
 
 /** Successful SendMessage acknowledgements explicitly identify a resumed task. */
-export function resumedAgentTaskIdFromResult(toolName: string, rawResult: unknown, rawContent: unknown): string | undefined {
+export function resumedAgentTaskIdFromResult(
+  toolName: string,
+  rawResult: unknown,
+  rawContent: unknown,
+): string | undefined {
   if (toolName !== "SendMessage") return undefined;
-  const result = collectResultCandidates(rawResult, rawContent).find(candidate => candidate.success === true && nonEmptyString(candidate.resumedAgentId));
+  const result = collectResultCandidates(rawResult, rawContent).find(
+    (candidate) => candidate.success === true && nonEmptyString(candidate.resumedAgentId),
+  );
   return nonEmptyString(result?.resumedAgentId);
 }
 
 /** Saved SDK Agent acknowledgements can replace an originally foreground call. */
 export function isDeferredAgentResult(rawResult: unknown, rawContent: unknown): boolean {
-  return collectResultCandidates(rawResult, rawContent).some(candidate => candidate.status === "async_launched" || candidate.isAsync === true)
-    || extractText(rawContent).trimStart().startsWith("Async agent launched successfully");
+  return (
+    collectResultCandidates(rawResult, rawContent).some(
+      (candidate) => candidate.status === "async_launched" || candidate.isAsync === true,
+    ) || extractText(rawContent).trimStart().startsWith("Async agent launched successfully")
+  );
 }
 
 /** Common task metadata supplied by a saved Agent invocation. */
@@ -2661,10 +2467,7 @@ function parseSkillResult(
       if (!agentId || typeof candidate.result !== "string") {
         continue;
       }
-      if (
-        candidate.background !== undefined &&
-        typeof candidate.background !== "boolean"
-      ) {
+      if (candidate.background !== undefined && typeof candidate.background !== "boolean") {
         continue;
       }
       return {
@@ -2673,9 +2476,7 @@ function parseSkillResult(
         status: "forked",
         agentId,
         result: candidate.result,
-        ...(typeof candidate.background === "boolean"
-          ? { background: candidate.background }
-          : {}),
+        ...(typeof candidate.background === "boolean" ? { background: candidate.background } : {}),
       };
     }
 
@@ -2683,11 +2484,8 @@ function parseSkillResult(
       const allowedToolsValid =
         candidate.allowedTools === undefined ||
         (Array.isArray(candidate.allowedTools) &&
-          candidate.allowedTools.every(
-            (tool): tool is string => typeof tool === "string",
-          ));
-      const modelValid =
-        candidate.model === undefined || typeof candidate.model === "string";
+          candidate.allowedTools.every((tool): tool is string => typeof tool === "string"));
+      const modelValid = candidate.model === undefined || typeof candidate.model === "string";
       if (!allowedToolsValid || !modelValid) {
         continue;
       }
@@ -2714,8 +2512,7 @@ function monitorResultFields(
   for (const candidate of collectResultCandidates(rawResult, rawContent)) {
     const taskId = nonEmptyString(candidate.taskId);
     const timeoutMs =
-      typeof candidate.timeoutMs === "number" &&
-      Number.isFinite(candidate.timeoutMs)
+      typeof candidate.timeoutMs === "number" && Number.isFinite(candidate.timeoutMs)
         ? Math.max(0, Math.trunc(candidate.timeoutMs))
         : undefined;
     const persistent =
@@ -2727,9 +2524,7 @@ function monitorResultFields(
             ? false
             : undefined;
     const isStructuredMonitorOutput =
-      taskId !== undefined ||
-      timeoutMs !== undefined ||
-      persistent !== undefined;
+      taskId !== undefined || timeoutMs !== undefined || persistent !== undefined;
     if (!isStructuredMonitorOutput) {
       continue;
     }
@@ -2856,19 +2651,22 @@ function backgroundLaunchResultFields(
 ): BackgroundLaunchResult | undefined {
   if (isAgentLikeToolName(toolName)) {
     const record = resultRecordCandidates(rawResult, rawContent).find(
-      candidate => candidate.status === "async_launched",
+      (candidate) => candidate.status === "async_launched",
     );
     const taskId = nonEmptyString(record?.agentId);
     if (record && taskId) {
-      return { taskId, keepRunning: true, failed: false, output: nonEmptyString(record.description) };
+      return {
+        taskId,
+        keepRunning: true,
+        failed: false,
+        output: nonEmptyString(record.description),
+      };
     }
   }
   if (isShellToolName(toolName)) {
     const record = findShellResultRecord(rawResult, rawContent);
     const taskId =
-      typeof record?.backgroundTaskId === "string"
-        ? record.backgroundTaskId.trim()
-        : "";
+      typeof record?.backgroundTaskId === "string" ? record.backgroundTaskId.trim() : "";
     if (record && taskId) {
       return {
         output: buildShellDisplayOutput(record),
@@ -2903,10 +2701,7 @@ function enterPlanModeStructuredOutputHandled(
   }
 
   const candidates = resultRecordCandidates(rawResult, rawContent);
-  for (const parsed of [
-    parseJsonCandidate(rawResult),
-    parseJsonCandidate(rawContent),
-  ]) {
+  for (const parsed of [parseJsonCandidate(rawResult), parseJsonCandidate(rawContent)]) {
     candidates.push(...resultRecordCandidates(parsed, undefined));
   }
 
@@ -2974,19 +2769,11 @@ function webFetchResultText(
       const codeText = nonEmptyString(candidate.codeText);
       lines.push(`Status: ${candidate.code}${codeText ? ` ${codeText}` : ""}`);
     }
-    if (
-      typeof candidate.bytes === "number" &&
-      Number.isFinite(candidate.bytes)
-    ) {
+    if (typeof candidate.bytes === "number" && Number.isFinite(candidate.bytes)) {
       lines.push(`Bytes: ${Math.max(0, Math.trunc(candidate.bytes))}`);
     }
-    if (
-      typeof candidate.durationMs === "number" &&
-      Number.isFinite(candidate.durationMs)
-    ) {
-      lines.push(
-        `Duration: ${Math.max(0, Math.trunc(candidate.durationMs))}ms`,
-      );
+    if (typeof candidate.durationMs === "number" && Number.isFinite(candidate.durationMs)) {
+      lines.push(`Duration: ${Math.max(0, Math.trunc(candidate.durationMs))}ms`);
     }
     return lines.length > 0 ? lines.join("\n") : undefined;
   }
@@ -2995,11 +2782,13 @@ function webFetchResultText(
 }
 
 /** SDK-owned deferred tool notification, never ordinary user or peer text. */
-export function parseDetachedToolNotification(message: Record<string, unknown>): {
-  toolUseId: string;
-  isError: boolean;
-  output: string;
-} | undefined {
+export function parseDetachedToolNotification(message: Record<string, unknown>):
+  | {
+      toolUseId: string;
+      isError: boolean;
+      output: string;
+    }
+  | undefined {
   if (asRecordOrNull(message.origin)?.kind !== "task-notification") {
     return undefined;
   }
@@ -3014,7 +2803,10 @@ export function parseDetachedToolNotification(message: Record<string, unknown>):
             .filter((value): value is string => typeof value === "string")
             .join("\n")
         : "";
-  const match = /^<task-notification>\r?\n<tool-use-id>([^<\r\n]+)<\/tool-use-id>\r?\n<task-type>tool_call<\/task-type>\r?\n<status>(completed|failed)<\/status>\r?\n<summary>[^\r\n]*<\/summary>(?:\r?\n<result>\r?\n([\s\S]*)\r?\n<\/result>)?\r?\n<\/task-notification>$/.exec(text);
+  const match =
+    /^<task-notification>\r?\n<tool-use-id>([^<\r\n]+)<\/tool-use-id>\r?\n<task-type>tool_call<\/task-type>\r?\n<status>(completed|failed)<\/status>\r?\n<summary>[^\r\n]*<\/summary>(?:\r?\n<result>\r?\n([\s\S]*)\r?\n<\/result>)?\r?\n<\/task-notification>$/.exec(
+      text,
+    );
   if (!match) {
     return undefined;
   }
@@ -3026,48 +2818,49 @@ export function parseDetachedToolNotification(message: Record<string, unknown>):
 }
 
 export function buildToolResultFields(
-	isError: boolean,
-	rawContent: unknown,
-	base?: ToolCall,
-	rawResult?: unknown,
-	metadata?: ToolResultMetadata,
+  isError: boolean,
+  rawContent: unknown,
+  base?: ToolCall,
+  rawResult?: unknown,
+  metadata?: ToolResultMetadata,
 ): ToolCallUpdateFields {
-	if (metadata?.rewrittenByPlugin) {
-		// tool_use_result is still the tool's original output. Special renderers,
-		// input-derived diffs and cached output must never reconstruct it here.
-		const text = normalizeToolResultText(rawContent, isError);
-		const content: ToolCall["content"] = text
-			? [{ type: "content", content: { type: "text", text } }]
-			: [];
-		return {
-			status: isError ? "failed" : base?.status === "detached" ? "detached" : "completed",
-			raw_output: text,
-			content: appendResourceLinks(content, Array.isArray(rawContent)
-				? rawContent.filter(block => asRecordOrNull(block)?.type === "resource_link") : []) ?? content,
-			output_metadata: { rewritten_by_plugin: true },
-		};
-	}
-	const toolName = resolveToolName(base);
-	if (
-		!isError &&
-		(toolName === "WebFetch" || toolName === "WebSearch") &&
-		resultRecordCandidates(rawResult, rawContent).some(
-			(candidate) => candidate.detachedToolCall === true,
-		)
-	) {
-		return { status: "detached", raw_output: "", content: [] };
-	}
-	const fields: ToolCallUpdateFields = {
-		status: isError ? "failed" : "completed",
-	};
-	const outputMetadata = extractToolOutputMetadata(
-		toolName,
-		rawResult,
-		rawContent,
-	);
-	if (outputMetadata) {
-		fields.output_metadata = outputMetadata;
-	}
+  if (metadata?.rewrittenByPlugin) {
+    // tool_use_result is still the tool's original output. Special renderers,
+    // input-derived diffs and cached output must never reconstruct it here.
+    const text = normalizeToolResultText(rawContent, isError);
+    const content: ToolCall["content"] = text
+      ? [{ type: "content", content: { type: "text", text } }]
+      : [];
+    return {
+      status: isError ? "failed" : base?.status === "detached" ? "detached" : "completed",
+      raw_output: text,
+      content:
+        appendResourceLinks(
+          content,
+          Array.isArray(rawContent)
+            ? rawContent.filter((block) => asRecordOrNull(block)?.type === "resource_link")
+            : [],
+        ) ?? content,
+      output_metadata: { rewritten_by_plugin: true },
+    };
+  }
+  const toolName = resolveToolName(base);
+  if (
+    !isError &&
+    (toolName === "WebFetch" || toolName === "WebSearch") &&
+    resultRecordCandidates(rawResult, rawContent).some(
+      (candidate) => candidate.detachedToolCall === true,
+    )
+  ) {
+    return { status: "detached", raw_output: "", content: [] };
+  }
+  const fields: ToolCallUpdateFields = {
+    status: isError ? "failed" : "completed",
+  };
+  const outputMetadata = extractToolOutputMetadata(toolName, rawResult, rawContent);
+  if (outputMetadata) {
+    fields.output_metadata = outputMetadata;
+  }
   if (!isError && toolName === "TaskCreate") {
     const task = taskCreateResult(rawResult, rawContent, base?.raw_input, base?.tool_call_id ?? "");
     if (task) {
@@ -3083,350 +2876,278 @@ export function buildToolResultFields(
       return fields;
     }
   }
-	const skillResult = !isError
-		? parseSkillResult(toolName, rawResult, rawContent)
-		: undefined;
-	if (skillResult) {
-		fields.title = `${SKILL_TOOL_NAME}: ${skillDisplayName(skillResult.commandName)}`;
-		if (!skillResult.success) {
-			fields.status = "failed";
-		} else if (skillResult.status === "inline") {
-			return fields;
-		} else {
-			const output = skillResult.result.trim();
-			if (output) {
-				fields.raw_output = output;
-				fields.content = [
-					{ type: "content", content: { type: "text", text: output } },
-				];
-			}
-			return fields;
-		}
-	}
-	const imageReadText =
-		!isError && toolName === "Read"
-			? imageReadResultText(rawResult, rawContent, base?.raw_input)
-			: undefined;
-	if (imageReadText !== undefined) {
-		fields.raw_output = imageReadText;
-		fields.content = [
-			{ type: "content", content: { type: "text", text: imageReadText } },
-		];
-		return fields;
-	}
-	const readText =
-		!isError && toolName === "Read"
-			? readTextResult(rawResult, rawContent)
-			: undefined;
-	if (readText) {
-		// The body carries the file source; line numbers come from the metadata.
-		fields.output_metadata = {
-			...fields.output_metadata,
-			read: { file_path: readText.filePath, start_line: readText.startLine },
-		};
-		fields.raw_output = readText.content;
-		fields.content = [
-			{ type: "content", content: { type: "text", text: readText.content } },
-		];
-		return fields;
-	}
-	const fileUnchangedText =
-		!isError && toolName === "Read"
-			? fileUnchangedResultText(rawResult, rawContent)
-			: "";
-	if (fileUnchangedText) {
-		fields.raw_output = fileUnchangedText;
-		fields.content = [
-			{ type: "content", content: { type: "text", text: fileUnchangedText } },
-		];
-		return fields;
-	}
-	const agentTitle =
-		!isError && toolName === "Agent"
-			? agentTitleFromAgentOutput(rawResult, rawContent, base)
-			: "";
-	if (agentTitle) {
-		fields.title = agentTitle;
-	}
-	const readMcpResourceError = mcpResourceReadErrorText(
-		toolName,
-		rawResult,
-		rawContent,
-	);
-	if (readMcpResourceError) {
-		fields.status = "failed";
-		fields.raw_output = readMcpResourceError;
-		fields.content = [
-			{
-				type: "content",
-				content: { type: "text", text: readMcpResourceError },
-			},
-		];
-		return fields;
-	}
-	const readMcpResourceDirOutput = !isError
-		? mcpResourceDirTextFromResult(toolName, rawResult, rawContent)
-		: undefined;
-	if (readMcpResourceDirOutput !== undefined) {
-		fields.raw_output = readMcpResourceDirOutput;
-		fields.content = [
-			{
-				type: "content",
-				content: { type: "text", text: readMcpResourceDirOutput },
-			},
-		];
-		return fields;
-	}
-	const searchOutput = !isError
-		? searchResultText(toolName, rawResult, rawContent)
-		: undefined;
-	if (searchOutput !== undefined) {
-		fields.raw_output = searchOutput;
-		fields.content = [
-			{ type: "content", content: { type: "text", text: searchOutput } },
-		];
-		return fields;
-	}
-	const webFetchOutput = !isError
-		? webFetchResultText(toolName, rawResult, rawContent)
-		: undefined;
-	if (webFetchOutput !== undefined) {
-		fields.raw_output = webFetchOutput;
-		fields.content = [
-			{ type: "content", content: { type: "text", text: webFetchOutput } },
-		];
-		return fields;
-	}
-	const worktreeOutput = !isError
-		? worktreeResultFields(toolName, rawResult, rawContent)
-		: undefined;
-	if (worktreeOutput) {
-		if (worktreeOutput.presentation)
-			fields.output_metadata = {
-				...fields.output_metadata,
-				presentation: worktreeOutput.presentation,
-			};
-		if (worktreeOutput.output) {
-			fields.raw_output = worktreeOutput.output;
-			fields.content = [
-				{
-					type: "content",
-					content: { type: "text", text: worktreeOutput.output },
-				},
-			];
-		}
-		return fields;
-	}
-	const presentation = !isError
-		? timedToolResultPresentation(
-				toolName,
-				rawResult,
-				rawContent,
-				base?.raw_input,
-			)
-		: undefined;
-	if (presentation) {
-		fields.output_metadata = { ...fields.output_metadata, presentation };
-		const output = resultPresentationText(
-			presentation,
-			isCronToolName(toolName),
-		);
-		fields.raw_output = output;
-		fields.content = [
-			{ type: "content", content: { type: "text", text: output } },
-		];
-		return fields;
-	}
-	const scheduleWakeupPresentation = !isError
-		? scheduleWakeupResultPresentation(toolName, rawResult, rawContent)
-		: undefined;
-	if (scheduleWakeupPresentation !== undefined) {
-		const scheduleWakeupOutput = resultPresentationText(
-			scheduleWakeupPresentation,
-			false,
-		);
-		fields.output_metadata = {
-			...fields.output_metadata,
-			presentation: scheduleWakeupPresentation,
-		};
-		fields.raw_output = scheduleWakeupOutput;
-		fields.content = [
-			{
-				type: "content",
-				content: { type: "text", text: scheduleWakeupOutput },
-			},
-		];
-		return fields;
-	}
-	const pushNotificationOutput = !isError
-		? pushNotificationResultText(
-				toolName,
-				rawResult,
-				rawContent,
-				base?.raw_input,
-			)
-		: undefined;
-	if (pushNotificationOutput !== undefined) {
-		fields.raw_output = pushNotificationOutput;
-		fields.content = [
-			{
-				type: "content",
-				content: { type: "text", text: pushNotificationOutput },
-			},
-		];
-		return fields;
-	}
-	if (
-		!isError &&
-		enterPlanModeStructuredOutputHandled(toolName, rawResult, rawContent)
-	) {
-		return fields;
-	}
-	const remoteTriggerOutput = remoteTriggerResultFields(
-		toolName,
-		rawResult,
-		rawContent,
-	);
-	if (remoteTriggerOutput !== undefined) {
-		if (remoteTriggerOutput.failed) {
-			fields.status = "failed";
-		}
-		if (remoteTriggerOutput.output) {
-			fields.raw_output = remoteTriggerOutput.output;
-			fields.content = [
-				{
-					type: "content",
-					content: { type: "text", text: remoteTriggerOutput.output },
-				},
-			];
-		}
-		return fields;
-	}
-	const replOutput = replResultFields(toolName, rawResult, rawContent);
-	if (replOutput !== undefined) {
-		if (replOutput.presentation)
-			fields.output_metadata = {
-				...fields.output_metadata,
-				presentation: replOutput.presentation,
-			};
-		if (replOutput.failed) {
-			fields.status = "failed";
-		}
-		if (replOutput.output) {
-			fields.raw_output = replOutput.output;
-			fields.content = [
-				{ type: "content", content: { type: "text", text: replOutput.output } },
-			];
-		}
-		return fields;
-	}
-	const backgroundLaunchOutput = !isError
-		? backgroundLaunchResultFields(toolName, rawResult, rawContent)
-		: undefined;
-	if (backgroundLaunchOutput !== undefined) {
-		fields.status = backgroundLaunchOutput.failed
-			? "failed"
-			: backgroundLaunchOutput.keepRunning
-				? "detached"
-				: "completed";
-		if (backgroundLaunchOutput.output) {
-			fields.raw_output = backgroundLaunchOutput.output;
-			fields.content = [
-				{
-					type: "content",
-					content: { type: "text", text: backgroundLaunchOutput.output },
-				},
-			];
-		}
-		return fields;
-	}
-	const shellResultRecord = isShellToolName(toolName)
-		? findShellResultRecord(rawResult, rawContent)
-		: undefined;
-	const normalizedRawOutput = normalizeToolResultText(rawContent, isError);
-	const rawOutput = shellResultRecord
-		? buildShellDisplayOutput(shellResultRecord)
-		: normalizedRawOutput || JSON.stringify(rawContent);
-	if (rawOutput && !(isTaskToolName(toolName) && !isError)) {
-		fields.raw_output = rawOutput;
-	}
-	if (!isError && isTaskToolName(toolName)) {
-		if (
-			toolName === "TaskUpdate" &&
-			taskUpdateSucceeded(rawResult, rawContent) === false
-		) {
-			fields.status = "failed";
-		}
-		const taskOutput = taskToolResultText(
-			toolName,
-			rawResult,
-			rawContent,
-			base?.raw_input,
-		);
-		if (taskOutput) {
-			fields.content = [
-				{ type: "content", content: { type: "text", text: taskOutput } },
-			];
-			return fields;
-		}
-		if (
-			toolName === "TaskCreate" ||
-			toolName === "TaskUpdate" ||
-			toolName === "TaskOutput" ||
-			toolName === "TaskStop"
-		) {
-			return fields;
-		}
-	}
+  const skillResult = !isError ? parseSkillResult(toolName, rawResult, rawContent) : undefined;
+  if (skillResult) {
+    fields.title = `${SKILL_TOOL_NAME}: ${skillDisplayName(skillResult.commandName)}`;
+    if (!skillResult.success) {
+      fields.status = "failed";
+    } else if (skillResult.status === "inline") {
+      return fields;
+    } else {
+      const output = skillResult.result.trim();
+      if (output) {
+        fields.raw_output = output;
+        fields.content = [{ type: "content", content: { type: "text", text: output } }];
+      }
+      return fields;
+    }
+  }
+  const imageReadText =
+    !isError && toolName === "Read"
+      ? imageReadResultText(rawResult, rawContent, base?.raw_input)
+      : undefined;
+  if (imageReadText !== undefined) {
+    fields.raw_output = imageReadText;
+    fields.content = [{ type: "content", content: { type: "text", text: imageReadText } }];
+    return fields;
+  }
+  const readText =
+    !isError && toolName === "Read" ? readTextResult(rawResult, rawContent) : undefined;
+  if (readText) {
+    // The body carries the file source; line numbers come from the metadata.
+    fields.output_metadata = {
+      ...fields.output_metadata,
+      read: { file_path: readText.filePath, start_line: readText.startLine },
+    };
+    fields.raw_output = readText.content;
+    fields.content = [{ type: "content", content: { type: "text", text: readText.content } }];
+    return fields;
+  }
+  const fileUnchangedText =
+    !isError && toolName === "Read" ? fileUnchangedResultText(rawResult, rawContent) : "";
+  if (fileUnchangedText) {
+    fields.raw_output = fileUnchangedText;
+    fields.content = [{ type: "content", content: { type: "text", text: fileUnchangedText } }];
+    return fields;
+  }
+  const agentTitle =
+    !isError && toolName === "Agent" ? agentTitleFromAgentOutput(rawResult, rawContent, base) : "";
+  if (agentTitle) {
+    fields.title = agentTitle;
+  }
+  const readMcpResourceError = mcpResourceReadErrorText(toolName, rawResult, rawContent);
+  if (readMcpResourceError) {
+    fields.status = "failed";
+    fields.raw_output = readMcpResourceError;
+    fields.content = [
+      {
+        type: "content",
+        content: { type: "text", text: readMcpResourceError },
+      },
+    ];
+    return fields;
+  }
+  const readMcpResourceDirOutput = !isError
+    ? mcpResourceDirTextFromResult(toolName, rawResult, rawContent)
+    : undefined;
+  if (readMcpResourceDirOutput !== undefined) {
+    fields.raw_output = readMcpResourceDirOutput;
+    fields.content = [
+      {
+        type: "content",
+        content: { type: "text", text: readMcpResourceDirOutput },
+      },
+    ];
+    return fields;
+  }
+  const searchOutput = !isError ? searchResultText(toolName, rawResult, rawContent) : undefined;
+  if (searchOutput !== undefined) {
+    fields.raw_output = searchOutput;
+    fields.content = [{ type: "content", content: { type: "text", text: searchOutput } }];
+    return fields;
+  }
+  const webFetchOutput = !isError ? webFetchResultText(toolName, rawResult, rawContent) : undefined;
+  if (webFetchOutput !== undefined) {
+    fields.raw_output = webFetchOutput;
+    fields.content = [{ type: "content", content: { type: "text", text: webFetchOutput } }];
+    return fields;
+  }
+  const worktreeOutput = !isError
+    ? worktreeResultFields(toolName, rawResult, rawContent)
+    : undefined;
+  if (worktreeOutput) {
+    if (worktreeOutput.presentation)
+      fields.output_metadata = {
+        ...fields.output_metadata,
+        presentation: worktreeOutput.presentation,
+      };
+    if (worktreeOutput.output) {
+      fields.raw_output = worktreeOutput.output;
+      fields.content = [
+        {
+          type: "content",
+          content: { type: "text", text: worktreeOutput.output },
+        },
+      ];
+    }
+    return fields;
+  }
+  const presentation = !isError
+    ? timedToolResultPresentation(toolName, rawResult, rawContent, base?.raw_input)
+    : undefined;
+  if (presentation) {
+    fields.output_metadata = { ...fields.output_metadata, presentation };
+    const output = resultPresentationText(presentation, isCronToolName(toolName));
+    fields.raw_output = output;
+    fields.content = [{ type: "content", content: { type: "text", text: output } }];
+    return fields;
+  }
+  const scheduleWakeupPresentation = !isError
+    ? scheduleWakeupResultPresentation(toolName, rawResult, rawContent)
+    : undefined;
+  if (scheduleWakeupPresentation !== undefined) {
+    const scheduleWakeupOutput = resultPresentationText(scheduleWakeupPresentation, false);
+    fields.output_metadata = {
+      ...fields.output_metadata,
+      presentation: scheduleWakeupPresentation,
+    };
+    fields.raw_output = scheduleWakeupOutput;
+    fields.content = [
+      {
+        type: "content",
+        content: { type: "text", text: scheduleWakeupOutput },
+      },
+    ];
+    return fields;
+  }
+  const pushNotificationOutput = !isError
+    ? pushNotificationResultText(toolName, rawResult, rawContent, base?.raw_input)
+    : undefined;
+  if (pushNotificationOutput !== undefined) {
+    fields.raw_output = pushNotificationOutput;
+    fields.content = [
+      {
+        type: "content",
+        content: { type: "text", text: pushNotificationOutput },
+      },
+    ];
+    return fields;
+  }
+  if (!isError && enterPlanModeStructuredOutputHandled(toolName, rawResult, rawContent)) {
+    return fields;
+  }
+  const remoteTriggerOutput = remoteTriggerResultFields(toolName, rawResult, rawContent);
+  if (remoteTriggerOutput !== undefined) {
+    if (remoteTriggerOutput.failed) {
+      fields.status = "failed";
+    }
+    if (remoteTriggerOutput.output) {
+      fields.raw_output = remoteTriggerOutput.output;
+      fields.content = [
+        {
+          type: "content",
+          content: { type: "text", text: remoteTriggerOutput.output },
+        },
+      ];
+    }
+    return fields;
+  }
+  const replOutput = replResultFields(toolName, rawResult, rawContent);
+  if (replOutput !== undefined) {
+    if (replOutput.presentation)
+      fields.output_metadata = {
+        ...fields.output_metadata,
+        presentation: replOutput.presentation,
+      };
+    if (replOutput.failed) {
+      fields.status = "failed";
+    }
+    if (replOutput.output) {
+      fields.raw_output = replOutput.output;
+      fields.content = [{ type: "content", content: { type: "text", text: replOutput.output } }];
+    }
+    return fields;
+  }
+  const backgroundLaunchOutput = !isError
+    ? backgroundLaunchResultFields(toolName, rawResult, rawContent)
+    : undefined;
+  if (backgroundLaunchOutput !== undefined) {
+    fields.status = backgroundLaunchOutput.failed
+      ? "failed"
+      : backgroundLaunchOutput.keepRunning
+        ? "detached"
+        : "completed";
+    if (backgroundLaunchOutput.output) {
+      fields.raw_output = backgroundLaunchOutput.output;
+      fields.content = [
+        {
+          type: "content",
+          content: { type: "text", text: backgroundLaunchOutput.output },
+        },
+      ];
+    }
+    return fields;
+  }
+  const shellResultRecord = isShellToolName(toolName)
+    ? findShellResultRecord(rawResult, rawContent)
+    : undefined;
+  const normalizedRawOutput = normalizeToolResultText(rawContent, isError);
+  const rawOutput = shellResultRecord
+    ? buildShellDisplayOutput(shellResultRecord)
+    : normalizedRawOutput || JSON.stringify(rawContent);
+  if (rawOutput && !(isTaskToolName(toolName) && !isError)) {
+    fields.raw_output = rawOutput;
+  }
+  if (!isError && isTaskToolName(toolName)) {
+    if (toolName === "TaskUpdate" && taskUpdateSucceeded(rawResult, rawContent) === false) {
+      fields.status = "failed";
+    }
+    const taskOutput = taskToolResultText(toolName, rawResult, rawContent, base?.raw_input);
+    if (taskOutput) {
+      fields.content = [{ type: "content", content: { type: "text", text: taskOutput } }];
+      return fields;
+    }
+    if (
+      toolName === "TaskCreate" ||
+      toolName === "TaskUpdate" ||
+      toolName === "TaskOutput" ||
+      toolName === "TaskStop"
+    ) {
+      return fields;
+    }
+  }
 
-	if (!isError && toolName === "Write") {
-		const presentation = writeResultPresentation(rawResult, rawContent);
-		if (presentation?.kind === "diff") {
-			fields.content = presentation.content;
-			return fields;
-		}
-		if (presentation?.kind === "text") {
-			fields.raw_output = presentation.text;
-			fields.content = [
-				{ type: "content", content: { type: "text", text: presentation.text } },
-			];
-			return fields;
-		}
-		const inputDiff = writeDiffFromInput(base?.raw_input);
-		if (inputDiff.length > 0) {
-			fields.content = inputDiff;
-			return fields;
-		}
-	}
+  if (!isError && toolName === "Write") {
+    const presentation = writeResultPresentation(rawResult, rawContent);
+    if (presentation?.kind === "diff") {
+      fields.content = presentation.content;
+      return fields;
+    }
+    if (presentation?.kind === "text") {
+      fields.raw_output = presentation.text;
+      fields.content = [{ type: "content", content: { type: "text", text: presentation.text } }];
+      return fields;
+    }
+    const inputDiff = writeDiffFromInput(base?.raw_input);
+    if (inputDiff.length > 0) {
+      fields.content = inputDiff;
+      return fields;
+    }
+  }
 
-	if (!isError && toolName === "Edit") {
-		const structuredDiff = editDiffFromResult(rawResult, base?.raw_input);
-		if (structuredDiff.length > 0) {
-			fields.content = structuredDiff;
-			return fields;
-		}
-		if (base?.content.some((entry) => entry.type === "diff")) {
-			return fields;
-		}
-	}
+  if (!isError && toolName === "Edit") {
+    const structuredDiff = editDiffFromResult(rawResult, base?.raw_input);
+    if (structuredDiff.length > 0) {
+      fields.content = structuredDiff;
+      return fields;
+    }
+    if (base?.content.some((entry) => entry.type === "diff")) {
+      return fields;
+    }
+  }
 
-	if (!isError && toolName === READ_MCP_RESOURCE_TOOL_NAME) {
-		const structuredResourceContent = mcpResourceContentFromResult(
-			rawResult,
-			rawContent,
-		);
-		if (structuredResourceContent.length > 0) {
-			fields.content = structuredResourceContent;
-			return fields;
-		}
-	}
+  if (!isError && toolName === READ_MCP_RESOURCE_TOOL_NAME) {
+    const structuredResourceContent = mcpResourceContentFromResult(rawResult, rawContent);
+    if (structuredResourceContent.length > 0) {
+      fields.content = structuredResourceContent;
+      return fields;
+    }
+  }
 
-	if (rawOutput) {
-		fields.content = [
-			{ type: "content", content: { type: "text", text: rawOutput } },
-		];
-	}
-	return fields;
+  if (rawOutput) {
+    fields.content = [{ type: "content", content: { type: "text", text: rawOutput } }];
+  }
+  return fields;
 }
 
 export function unwrapToolUseResult(rawResult: unknown): {

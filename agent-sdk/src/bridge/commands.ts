@@ -69,12 +69,7 @@ const MODE_OPTIONS: ModeInfo[] = [
   },
 ];
 
-const BASE_SUPPORTED_MODE_IDS: PermissionMode[] = [
-  "default",
-  "acceptEdits",
-  "plan",
-  "dontAsk",
-];
+const BASE_SUPPORTED_MODE_IDS: PermissionMode[] = ["default", "acceptEdits", "plan", "dontAsk"];
 
 function currentModelSupportsAutoMode(session: SessionState): boolean {
   const currentModel = session.currentModel ?? resolveCurrentModel(session);
@@ -92,9 +87,9 @@ function modeInfoForId(mode: PermissionMode): ModeInfo {
 
 function uniqueModeIds(modeIds: PermissionMode[]): PermissionMode[] {
   const unique = new Set(modeIds);
-  const ordered = MODE_OPTIONS.map(
-    (entry) => entry.id as PermissionMode,
-  ).filter((mode) => unique.has(mode));
+  const ordered = MODE_OPTIONS.map((entry) => entry.id as PermissionMode).filter((mode) =>
+    unique.has(mode),
+  );
   const extras = Array.from(unique).filter((mode) => !ordered.includes(mode));
   return [...ordered, ...extras];
 }
@@ -116,9 +111,7 @@ function computedSupportedModeIds(session: SessionState): PermissionMode[] {
 export function refreshSupportedModesForSession(session: SessionState): void {
   const computed = computedSupportedModeIds(session);
   session.supportedModeIds = computed.filter(
-    (mode) =>
-      mode === session.mode ||
-      !session.runtimeUnavailableModeIds.includes(mode),
+    (mode) => mode === session.mode || !session.runtimeUnavailableModeIds.includes(mode),
   );
 }
 
@@ -129,10 +122,7 @@ export function markModeUnavailableForSession(
   if (session.runtimeUnavailableModeIds.includes(mode)) {
     return false;
   }
-  session.runtimeUnavailableModeIds = [
-    ...session.runtimeUnavailableModeIds,
-    mode,
-  ];
+  session.runtimeUnavailableModeIds = [...session.runtimeUnavailableModeIds, mode];
   refreshSupportedModesForSession(session);
   return true;
 }
@@ -159,11 +149,7 @@ function asRecord(value: unknown, context: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function expectString(
-  record: Record<string, unknown>,
-  key: string,
-  context: string,
-): string {
+function expectString(record: Record<string, unknown>, key: string, context: string): string {
   const value = record[key];
   if (typeof value !== "string") {
     throw new Error(`${context}.${key} must be a string`);
@@ -178,9 +164,7 @@ function expectEffortLevel(
 ): EffortLevel {
   const value = expectString(record, key, context);
   if (!isEffortLevel(value)) {
-    throw new Error(
-      `${context}.${key} must be one of low, medium, high, xhigh, max`,
-    );
+    throw new Error(`${context}.${key} must be one of low, medium, high, xhigh, max`);
   }
   return value;
 }
@@ -227,10 +211,7 @@ function optionalString(
   return value;
 }
 
-function optionalMetadata(
-  record: Record<string, unknown>,
-  key: string,
-): Record<string, Json> {
+function optionalMetadata(record: Record<string, unknown>, key: string): Record<string, Json> {
   const value = record[key];
   if (value === undefined || value === null) {
     return {};
@@ -254,23 +235,26 @@ function optionalLaunchSettings(
     throw new Error(`${context}.${key}.permission_mode is unsupported: ${permissionMode}`);
   }
   const agent = optionalString(parsed, "agent", `${context}.${key}`);
-  const effort = parsed.effort == null ? undefined : expectEffortLevel(parsed, "effort", `${context}.${key}`);
+  const effort =
+    parsed.effort == null ? undefined : expectEffortLevel(parsed, "effort", `${context}.${key}`);
   const where = `${context}.${key}`;
   const name = optionalString(parsed, "name", where);
   const forkSession = optionalBoolean(parsed, "fork_session", where);
-  const additionalDirectories = parsed.additional_directories == null
-    ? []
-    : expectStringArray(parsed, "additional_directories", where);
+  const additionalDirectories =
+    parsed.additional_directories == null
+      ? []
+      : expectStringArray(parsed, "additional_directories", where);
   const settings = optionalJsonObject(parsed, "settings", where);
-  const mcpConfigs = parsed.mcp_configs == null
-    ? []
-    : expectJsonObjectArray(parsed, "mcp_configs", where);
+  const mcpConfigs =
+    parsed.mcp_configs == null ? [] : expectJsonObjectArray(parsed, "mcp_configs", where);
   const strictMcpConfig = optionalBoolean(parsed, "strict_mcp_config", where);
   const systemPrompt = optionalString(parsed, "system_prompt", where);
   const appendSystemPrompt = optionalString(parsed, "append_system_prompt", where);
   return {
     ...(model ? { model } : {}),
-    ...(permissionMode ? { permission_mode: permissionMode as SessionLaunchSettings["permission_mode"] } : {}),
+    ...(permissionMode
+      ? { permission_mode: permissionMode as SessionLaunchSettings["permission_mode"] }
+      : {}),
     ...(agent ? { agent } : {}),
     ...(effort !== undefined ? { effort } : {}),
     ...(name ? { name } : {}),
@@ -358,11 +342,7 @@ function parsePromptChunks(
   });
 }
 
-function expectBoolean(
-  record: Record<string, unknown>,
-  key: string,
-  context: string,
-): boolean {
+function expectBoolean(record: Record<string, unknown>, key: string, context: string): boolean {
   const value = record[key];
   if (typeof value !== "boolean") {
     throw new Error(`${context}.${key} must be a boolean`);
@@ -377,9 +357,7 @@ function expectRefusalFallbackPromptChoice(
 ): RefusalFallbackPromptChoice {
   const value = expectString(record, key, context);
   if (value !== "retry_fallback" && value !== "edit_prompt") {
-    throw new Error(
-      `${context}.${key} must be 'retry_fallback' or 'edit_prompt'`,
-    );
+    throw new Error(`${context}.${key} must be 'retry_fallback' or 'edit_prompt'`);
   }
   return value;
 }
@@ -388,33 +366,41 @@ export function parseCommandEnvelope(line: string): {
   requestId?: string;
   command: BridgeCommand;
 } {
-  const raw = asRecord(
-    JSON.parse(line) as BridgeCommandEnvelope,
-    "command envelope",
-  );
-  const requestId =
-    typeof raw.request_id === "string" ? raw.request_id : undefined;
+  const raw = asRecord(JSON.parse(line) as BridgeCommandEnvelope, "command envelope");
+  const requestId = typeof raw.request_id === "string" ? raw.request_id : undefined;
   const commandName = expectString(raw, "command", "command envelope");
 
   const command: BridgeCommand = (() => {
     switch (commandName) {
       case "inspect_settings": {
         const appSettingsPath = optionalString(raw, "app_settings_path", commandName);
-        return { command: "inspect_settings", session_id: expectString(raw, "session_id", commandName), ...(appSettingsPath ? { app_settings_path: appSettingsPath } : {}) };
+        return {
+          command: "inspect_settings",
+          session_id: expectString(raw, "session_id", commandName),
+          ...(appSettingsPath ? { app_settings_path: appSettingsPath } : {}),
+        };
       }
       case "mutate_setting": {
         const appSettingsPath = optionalString(raw, "app_settings_path", commandName);
         const input = asRecord(raw.mutation, "mutate_setting.mutation");
         const scope = expectString(input, "scope", commandName);
         const operation = expectString(input, "operation", commandName);
-        if (!["user", "project", "local"].includes(scope) || !["set", "remove"].includes(operation)) throw new Error("Invalid settings scope or operation.");
+        if (!["user", "project", "local"].includes(scope) || !["set", "remove"].includes(operation))
+          throw new Error("Invalid settings scope or operation.");
         const mutation: SettingsMutation = {
-          context: expectString(input, "context", commandName), id: expectString(input, "id", commandName),
-          scope: scope as SettingsMutation["scope"], operation: operation as SettingsMutation["operation"],
+          context: expectString(input, "context", commandName),
+          id: expectString(input, "id", commandName),
+          scope: scope as SettingsMutation["scope"],
+          operation: operation as SettingsMutation["operation"],
           expected_revision: expectString(input, "expected_revision", commandName),
           ...(operation === "set" ? { value: input.value as Json } : {}),
         };
-        return { command: "mutate_setting", session_id: expectString(raw, "session_id", commandName), mutation, ...(appSettingsPath ? { app_settings_path: appSettingsPath } : {}) };
+        return {
+          command: "mutate_setting",
+          session_id: expectString(raw, "session_id", commandName),
+          mutation,
+          ...(appSettingsPath ? { app_settings_path: appSettingsPath } : {}),
+        };
       }
       case "initialize":
         return {
@@ -428,48 +414,28 @@ export function parseCommandEnvelope(line: string): {
           cwd: expectString(raw, "cwd", "create_session"),
           resume: optionalString(raw, "resume", "create_session"),
           continue_session: optionalBoolean(raw, "continue_session", "create_session"),
-          launch_settings: optionalLaunchSettings(
-            raw,
-            "launch_settings",
-            "create_session",
-          ),
+          launch_settings: optionalLaunchSettings(raw, "launch_settings", "create_session"),
           metadata: optionalMetadata(raw, "metadata"),
         };
       case "resume_session":
         return {
           command: "resume_session",
           session_id: expectString(raw, "session_id", "resume_session"),
-          launch_settings: optionalLaunchSettings(
-            raw,
-            "launch_settings",
-            "resume_session",
-          ),
+          launch_settings: optionalLaunchSettings(raw, "launch_settings", "resume_session"),
           metadata: optionalMetadata(raw, "metadata"),
         };
       case "resume_session_at":
         return {
           command: "resume_session_at",
           session_id: expectString(raw, "session_id", "resume_session_at"),
-          target_user_message_id: expectString(
-            raw,
-            "target_user_message_id",
-            "resume_session_at",
-          ),
-          launch_settings: optionalLaunchSettings(
-            raw,
-            "launch_settings",
-            "resume_session_at",
-          ),
+          target_user_message_id: expectString(raw, "target_user_message_id", "resume_session_at"),
+          launch_settings: optionalLaunchSettings(raw, "launch_settings", "resume_session_at"),
         };
       case "new_session":
         return {
           command: "new_session",
           cwd: expectString(raw, "cwd", "new_session"),
-          launch_settings: optionalLaunchSettings(
-            raw,
-            "launch_settings",
-            "new_session",
-          ),
+          launch_settings: optionalLaunchSettings(raw, "launch_settings", "new_session"),
         };
       case "prompt":
         if (
@@ -556,11 +522,7 @@ export function parseCommandEnvelope(line: string): {
         return {
           command: "generate_session_title",
           session_id: expectString(raw, "session_id", "generate_session_title"),
-          description: expectString(
-            raw,
-            "description",
-            "generate_session_title",
-          ),
+          description: expectString(raw, "description", "generate_session_title"),
         };
       case "rename_session":
         return {
@@ -615,23 +577,17 @@ export function parseCommandEnvelope(line: string): {
         return {
           command: "rewind",
           session_id: expectString(raw, "session_id", "rewind"),
-          target_user_message_id: expectString(
-            raw,
-            "target_user_message_id",
-            "rewind",
-          ),
+          target_user_message_id: expectString(raw, "target_user_message_id", "rewind"),
           restore_mode: expectRewindRestoreMode(raw, "restore_mode", "rewind"),
-          launch_settings: optionalLaunchSettings(
-            raw,
-            "launch_settings",
-            "rewind",
-          ),
+          launch_settings: optionalLaunchSettings(raw, "launch_settings", "rewind"),
         };
       case "reload_plugins":
-        if (raw.add_plugins !== undefined && (
-          !Array.isArray(raw.add_plugins) || raw.add_plugins.some(value =>
-            typeof value !== "string" || !value.trim())
-        )) throw new Error("reload_plugins.add_plugins must contain nonempty local folder paths");
+        if (
+          raw.add_plugins !== undefined &&
+          (!Array.isArray(raw.add_plugins) ||
+            raw.add_plugins.some((value) => typeof value !== "string" || !value.trim()))
+        )
+          throw new Error("reload_plugins.add_plugins must contain nonempty local folder paths");
         return {
           command: "reload_plugins",
           session_id: expectString(raw, "session_id", "reload_plugins"),
@@ -669,56 +625,33 @@ export function parseCommandEnvelope(line: string): {
         return {
           command: "mcp_set_servers",
           session_id: expectString(raw, "session_id", "mcp_set_servers"),
-          servers: parseMcpServersRecord(
-            raw.servers ?? {},
-            "mcp_set_servers.servers",
-          ),
+          servers: parseMcpServersRecord(raw.servers ?? {}, "mcp_set_servers.servers"),
         };
       case "permission_response": {
         const outcome = asRecord(raw.outcome, "permission_response.outcome");
-        const outcomeType = expectString(
-          outcome,
-          "outcome",
-          "permission_response.outcome",
-        );
+        const outcomeType = expectString(outcome, "outcome", "permission_response.outcome");
         if (outcomeType !== "selected" && outcomeType !== "cancelled") {
-          throw new Error(
-            "permission_response.outcome.outcome must be 'selected' or 'cancelled'",
-          );
+          throw new Error("permission_response.outcome.outcome must be 'selected' or 'cancelled'");
         }
         const parsedOutcome: PermissionOutcome =
           outcomeType === "selected"
             ? {
                 outcome: "selected",
-                option_id: expectString(
-                  outcome,
-                  "option_id",
-                  "permission_response.outcome",
-                ),
+                option_id: expectString(outcome, "option_id", "permission_response.outcome"),
               }
             : { outcome: "cancelled" };
         return {
           command: "permission_response",
           session_id: expectString(raw, "session_id", "permission_response"),
-          tool_call_id: expectString(
-            raw,
-            "tool_call_id",
-            "permission_response",
-          ),
+          tool_call_id: expectString(raw, "tool_call_id", "permission_response"),
           outcome: parsedOutcome,
         };
       }
       case "question_response": {
         const outcome = asRecord(raw.outcome, "question_response.outcome");
-        const outcomeType = expectString(
-          outcome,
-          "outcome",
-          "question_response.outcome",
-        );
+        const outcomeType = expectString(outcome, "outcome", "question_response.outcome");
         if (outcomeType !== "answered" && outcomeType !== "cancelled") {
-          throw new Error(
-            "question_response.outcome.outcome must be 'answered' or 'cancelled'",
-          );
+          throw new Error("question_response.outcome.outcome must be 'answered' or 'cancelled'");
         }
         const parsedOutcome: QuestionOutcome =
           outcomeType === "answered"
@@ -729,8 +662,7 @@ export function parseCommandEnvelope(line: string): {
                   "selected_option_ids",
                   "question_response.outcome",
                 ),
-                ...(outcome.annotation === undefined ||
-                outcome.annotation === null
+                ...(outcome.annotation === undefined || outcome.annotation === null
                   ? {}
                   : {
                       annotation: parseQuestionAnnotation(outcome.annotation),
@@ -746,15 +678,9 @@ export function parseCommandEnvelope(line: string): {
       }
       case "user_dialog_response": {
         const outcome = asRecord(raw.outcome, "user_dialog_response.outcome");
-        const outcomeType = expectString(
-          outcome,
-          "outcome",
-          "user_dialog_response.outcome",
-        );
+        const outcomeType = expectString(outcome, "outcome", "user_dialog_response.outcome");
         if (outcomeType !== "selected" && outcomeType !== "cancelled") {
-          throw new Error(
-            "user_dialog_response.outcome.outcome must be 'selected' or 'cancelled'",
-          );
+          throw new Error("user_dialog_response.outcome.outcome must be 'selected' or 'cancelled'");
         }
         const parsedOutcome: UserDialogOutcome =
           outcomeType === "selected"
@@ -783,18 +709,10 @@ export function parseCommandEnvelope(line: string): {
             "elicitation_request_id",
             "elicitation_response",
           ),
-          action: expectElicitationAction(
-            raw,
-            "action",
-            "elicitation_response",
-          ),
+          action: expectElicitationAction(raw, "action", "elicitation_response"),
           ...(optionalJsonObject(raw, "content", "elicitation_response")
             ? {
-                content: optionalJsonObject(
-                  raw,
-                  "content",
-                  "elicitation_response",
-                ),
+                content: optionalJsonObject(raw, "content", "elicitation_response"),
               }
             : {}),
         };
@@ -814,16 +732,8 @@ export function parseCommandEnvelope(line: string): {
         return {
           command: "mcp_oauth_callback_url",
           session_id: expectString(raw, "session_id", "mcp_oauth_callback_url"),
-          server_name: expectString(
-            raw,
-            "server_name",
-            "mcp_oauth_callback_url",
-          ),
-          callback_url: expectString(
-            raw,
-            "callback_url",
-            "mcp_oauth_callback_url",
-          ),
+          server_name: expectString(raw, "server_name", "mcp_oauth_callback_url"),
+          callback_url: expectString(raw, "callback_url", "mcp_oauth_callback_url"),
         };
       case "shutdown":
         return { command: "shutdown" };
@@ -857,16 +767,8 @@ function parseQuestionAnnotation(value: unknown): {
   notes?: string;
 } {
   const record = asRecord(value, "question_response.outcome.annotation");
-  const preview = optionalString(
-    record,
-    "preview",
-    "question_response.outcome.annotation",
-  );
-  const notes = optionalString(
-    record,
-    "notes",
-    "question_response.outcome.annotation",
-  );
+  const preview = optionalString(record, "preview", "question_response.outcome.annotation");
+  const notes = optionalString(record, "notes", "question_response.outcome.annotation");
   return {
     ...(preview !== undefined ? { preview } : {}),
     ...(notes !== undefined ? { notes } : {}),
@@ -887,10 +789,7 @@ export function toPermissionMode(mode: string): PermissionMode | null {
   return null;
 }
 
-export function buildModeState(
-  session: SessionState,
-  mode: PermissionMode | null,
-): ModeState {
+export function buildModeState(session: SessionState, mode: PermissionMode | null): ModeState {
   return {
     current_mode_id: mode ?? "unknown",
     current_mode_name: mode ? MODE_NAMES[mode] : "Unknown",

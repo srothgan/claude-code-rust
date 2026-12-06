@@ -16,8 +16,11 @@ export type MainAgentResponse = {
  * cannot be correlated and counts as streamed.
  */
 export function responseNeverStreamed(session: SessionState, responseId: unknown): boolean {
-  return typeof responseId === "string" && responseId.length > 0 &&
-    responseId !== session.lastStreamedResponseId;
+  return (
+    typeof responseId === "string" &&
+    responseId.length > 0 &&
+    responseId !== session.lastStreamedResponseId
+  );
 }
 
 export function resetMainAgentActivity(session: SessionState): void {
@@ -56,12 +59,16 @@ export function observeMainAgentStream(
   const wasThinking = response.thinkingBlock !== undefined;
   if (event.type === "content_block_start") {
     const block = event.content_block as Record<string, unknown> | undefined;
-    response.thinkingBlock = block?.type === "thinking" || block?.type === "redacted_thinking" ? index : undefined;
+    response.thinkingBlock =
+      block?.type === "thinking" || block?.type === "redacted_thinking" ? index : undefined;
   } else if (event.type === "content_block_stop") {
     if (response.thinkingBlock === index) response.thinkingBlock = undefined;
   }
   const thinking = response.thinkingBlock !== undefined;
   if (thinking !== wasThinking) {
-    emitSessionUpdate(session.sessionId, { type: "agent_activity_update", phase: thinking ? "thinking" : "working" });
+    emitSessionUpdate(session.sessionId, {
+      type: "agent_activity_update",
+      phase: thinking ? "thinking" : "working",
+    });
   }
 }

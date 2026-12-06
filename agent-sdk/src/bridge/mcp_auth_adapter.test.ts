@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -26,8 +20,7 @@ import type { BridgeEvent } from "../types.js";
 import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 
 test("MCP capabilities independently reflect callable methods without invoking them", () => {
-  const callable = () =>
-    assert.fail("capability inspection must not invoke the SDK");
+  const callable = () => assert.fail("capability inspection must not invoke the SDK");
   const cases = [
     {
       query: {},
@@ -98,8 +91,7 @@ test("MCP capabilities independently reflect callable methods without invoking t
       },
     },
   ];
-  for (const row of cases)
-    assert.deepEqual(detectMcpAuthCapabilities(row.query), row.expected);
+  for (const row of cases) assert.deepEqual(detectMcpAuthCapabilities(row.query), row.expected);
 });
 test("MCP auth adapter preserves receiver and forwards exact arguments", async () => {
   const calls: Array<{ method: string; args: string[] }> = [];
@@ -136,11 +128,7 @@ test("MCP auth adapter preserves receiver and forwards exact arguments", async (
     requires_user_action: true,
   });
   await clearMcpServerAuth(query, "docs");
-  await submitMcpOAuthCallbackUrl(
-    query,
-    "docs",
-    "https://callback.example.test/code",
-  );
+  await submitMcpOAuthCallbackUrl(query, "docs", "https://callback.example.test/code");
 
   assert.deepEqual(calls, [
     { method: "authenticate", args: ["docs"] },
@@ -157,21 +145,14 @@ test("MCP auth rejects incompatible capabilities and responses while preserving 
     [() => authenticateMcpServer({}, "docs"), "mcpAuthenticate"],
     [() => clearMcpServerAuth({}, "docs"), "mcpClearAuth"],
     [
-      () =>
-        submitMcpOAuthCallbackUrl(
-          {},
-          "docs",
-          "https://callback.example.test/code",
-        ),
+      () => submitMcpOAuthCallbackUrl({}, "docs", "https://callback.example.test/code"),
       "mcpSubmitOAuthCallbackUrl",
     ],
   ] as const) {
     await assert.rejects(
       operation,
       (error) =>
-        error instanceof Error &&
-        error.message.includes(method) &&
-        /support/.test(error.message),
+        error instanceof Error && error.message.includes(method) && /support/.test(error.message),
     );
   }
   for (const [response, cause] of [
@@ -198,18 +179,9 @@ test("MCP auth rejects incompatible capabilities and responses while preserving 
         cause.test(error.message),
     );
   }
-  for (const response of [
-    undefined,
-    null,
-    {},
-    { authUrl: undefined },
-    { authUrl: null },
-  ]) {
+  for (const response of [undefined, null, {}, { authUrl: undefined }, { authUrl: null }]) {
     assert.equal(
-      await authenticateMcpServer(
-        { mcpAuthenticate: async () => response },
-        "docs",
-      ),
+      await authenticateMcpServer({ mcpAuthenticate: async () => response }, "docs"),
       null,
     );
   }
@@ -220,10 +192,7 @@ test("MCP auth rejects incompatible capabilities and responses while preserving 
     [{ authUrl: url, requiresUserAction: true }, true],
   ] as const) {
     assert.deepEqual(
-      await authenticateMcpServer(
-        { mcpAuthenticate: async () => response },
-        "selected-docs",
-      ),
+      await authenticateMcpServer({ mcpAuthenticate: async () => response }, "selected-docs"),
       {
         server_name: "selected-docs",
         auth_url: url,
@@ -302,14 +271,10 @@ test("installed SDK transports auth, clear and callback operations through the p
     `,
     );
     const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key]) => !/^(CLAUDE|ANTHROPIC)/i.test(key),
-      ),
+      Object.entries(process.env).filter(([key]) => !/^(CLAUDE|ANTHROPIC)/i.test(key)),
     );
     env.CLAUDE_CONFIG_DIR = profile;
-    context.diagnostic(
-      `Installed SDK ${resolveInstalledAgentSdkVersion() ?? "unknown"}`,
-    );
+    context.diagnostic(`Installed SDK ${resolveInstalledAgentSdkVersion() ?? "unknown"}`);
     sdk = query({
       prompt: "unused-local-control-input",
       options: {
@@ -320,11 +285,7 @@ test("installed SDK transports auth, clear and callback operations through the p
         persistSession: false,
         mcpServers: {},
         spawnClaudeCodeProcess(options) {
-          assert.equal(
-            options.command,
-            peer,
-            "spawn only this fixture-owned CLI",
-          );
+          assert.equal(options.command, peer, "spawn only this fixture-owned CLI");
           const owned = spawn(process.execPath, [peer, ...options.args], {
             cwd: project,
             env,
@@ -335,24 +296,20 @@ test("installed SDK transports auth, clear and callback operations through the p
           owned.stderr.on("data", (chunk) => {
             stderr += chunk.toString();
           });
-          closed = new Promise<void>((resolve) =>
-            owned.once("close", () => resolve()),
-          );
+          closed = new Promise<void>((resolve) => owned.once("close", () => resolve()));
           return owned;
         },
       },
     });
-    await bounded(
-      sdk.initializationResult(),
-      "the controlled native Query must initialize",
-    );
+    await bounded(sdk.initializationResult(), "the controlled native Query must initialize");
     type Request = {
       request_id: string;
       request: { subtype: string; serverName?: string; callbackUrl?: string };
     };
     const requests = (): Request[] => {
       const content = readFileSync(journal, "utf8");
-      return content.slice(0, content.lastIndexOf("\n") + 1)
+      return content
+        .slice(0, content.lastIndexOf("\n") + 1)
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line));
@@ -377,24 +334,15 @@ test("installed SDK transports auth, clear and callback operations through the p
       while (!received) {
         received = requests().find(
           (message) =>
-            message.request.subtype === subtype &&
-            message.request.serverName === serverName,
+            message.request.subtype === subtype && message.request.serverName === serverName,
         );
-        assert.ok(
-          Date.now() - started < 5_000,
-          `missing ${subtype}/${serverName}: ${stderr}`,
-        );
-        if (!received)
-          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        assert.ok(Date.now() - started < 5_000, `missing ${subtype}/${serverName}: ${stderr}`);
+        if (!received) await new Promise<void>((resolve) => setTimeout(resolve, 10));
       }
       assert.equal(typeof received.request_id, "string");
       assert.ok(received.request_id.length > 0);
       await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.equal(
-        settled,
-        false,
-        "the adapter must await the correlated native response",
-      );
+      assert.equal(settled, false, "the adapter must await the correlated native response");
       writeFileSync(release, received.request_id);
       if (failure)
         await assert.rejects(
@@ -408,11 +356,7 @@ test("installed SDK transports auth, clear and callback operations through the p
         );
     }
     assert.deepEqual(
-      await control(
-        authenticateMcpServer(sdk, "docs-auth"),
-        "mcp_authenticate",
-        "docs-auth",
-      ),
+      await control(authenticateMcpServer(sdk, "docs-auth"), "mcp_authenticate", "docs-auth"),
       {
         server_name: "docs-auth",
         auth_url: "https://auth.example.test/native?state=literal%2Bvalue",
@@ -420,15 +364,10 @@ test("installed SDK transports auth, clear and callback operations through the p
       },
     );
     assert.equal(
-      await control(
-        clearMcpServerAuth(sdk, "docs-clear"),
-        "mcp_clear_auth",
-        "docs-clear",
-      ),
+      await control(clearMcpServerAuth(sdk, "docs-clear"), "mcp_clear_auth", "docs-clear"),
       undefined,
     );
-    const callback =
-      "https://callback.example.test/complete?code=a%2Bb&state=literal+value";
+    const callback = "https://callback.example.test/complete?code=a%2Bb&state=literal+value";
     assert.equal(
       await control(
         submitMcpOAuthCallbackUrl(sdk, "docs-callback", callback),
@@ -437,21 +376,14 @@ test("installed SDK transports auth, clear and callback operations through the p
       ),
       undefined,
     );
-    await control(
-      clearMcpServerAuth(sdk, "reject-clear"),
-      "mcp_clear_auth",
-      "reject-clear",
-      true,
-    );
+    await control(clearMcpServerAuth(sdk, "reject-clear"), "mcp_clear_auth", "reject-clear", true);
     assert.deepEqual(
       requests()
         .filter((message) => message.request.subtype.startsWith("mcp_"))
         .map(({ request }) => ({
           subtype: request.subtype,
           serverName: request.serverName,
-          ...(request.callbackUrl === undefined
-            ? {}
-            : { callbackUrl: request.callbackUrl }),
+          ...(request.callbackUrl === undefined ? {} : { callbackUrl: request.callbackUrl }),
         })),
       [
         { subtype: "mcp_authenticate", serverName: "docs-auth" },
@@ -469,13 +401,8 @@ test("installed SDK transports auth, clear and callback operations through the p
       sdk?.close();
     } finally {
       try {
-        if (child && child.exitCode === null && child.signalCode === null)
-          child.kill();
-        if (closed)
-          await bounded(
-            closed,
-            `owned CLI must exit and drain output: ${stderr}`,
-          );
+        if (child && child.exitCode === null && child.signalCode === null) child.kill();
+        if (closed) await bounded(closed, `owned CLI must exit and drain output: ${stderr}`);
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
@@ -523,9 +450,7 @@ test("clear-auth forgets only confirmed removed credentials and later connection
           assert.equal(this.marker, "selected-query");
           reconnects.push(serverName);
           statuses = statuses.map((server) =>
-            server.name === serverName
-              ? { ...server, status: "connected" }
-              : server,
+            server.name === serverName ? { ...server, status: "connected" } : server,
           );
         },
       };
@@ -546,17 +471,12 @@ test("clear-auth forgets only confirmed removed credentials and later connection
         mcpStatusRevalidatedAt: new Map(),
         mcpAuthMonitors: new Map(),
         query: {
-          mcpClearAuth: async () =>
-            assert.fail("wrong session must not clear credentials"),
-          mcpServerStatus: async () =>
-            assert.fail("wrong session must not supply status"),
-          reconnectMcpServer: async () =>
-            assert.fail("wrong session must not reconnect"),
+          mcpClearAuth: async () => assert.fail("wrong session must not clear credentials"),
+          mcpServerStatus: async () => assert.fail("wrong session must not supply status"),
+          reconnectMcpServer: async () => assert.fail("wrong session must not reconnect"),
         },
       } as unknown as SessionState;
-      const previous = new Map(
-        [id, otherId].map((key) => [key, sessions.get(key)]),
-      );
+      const previous = new Map([id, otherId].map((key) => [key, sessions.get(key)]));
       sessions.set(id, session);
       sessions.set(otherId, unrelated);
       const scheduler = new BridgeCommandScheduler();
@@ -564,10 +484,7 @@ test("clear-auth forgets only confirmed removed credentials and later connection
       const restore = replaceProtocolEventWriter((line) => {
         events.push(JSON.parse(line));
       });
-      const dispatch = async (
-        command: "mcp_status" | "mcp_clear_auth",
-        requestId: string,
-      ) => {
+      const dispatch = async (command: "mcp_status" | "mcp_clear_auth", requestId: string) => {
         const parsed = parseCommandEnvelope(
           JSON.stringify({
             command,
@@ -582,14 +499,9 @@ test("clear-auth forgets only confirmed removed credentials and later connection
       };
       const snapshot = (requestId: string) => {
         const matching = events.filter(
-          (event) =>
-            event.event === "mcp_snapshot" && event.request_id === requestId,
+          (event) => event.event === "mcp_snapshot" && event.request_id === requestId,
         );
-        assert.equal(
-          matching.length,
-          1,
-          "one snapshot for the selected status request",
-        );
+        assert.equal(matching.length, 1, "one snapshot for the selected status request");
         const event = matching[0];
         assert.ok(event.event === "mcp_snapshot");
         assert.equal(event.session_id, id);
@@ -598,13 +510,11 @@ test("clear-auth forgets only confirmed removed credentials and later connection
       try {
         await dispatch("mcp_status", "seed-connected");
         assert.equal(
-          snapshot("seed-connected").find((server) => server.name === target)
-            ?.status,
+          snapshot("seed-connected").find((server) => server.name === target)?.status,
           "connected",
         );
         assert.equal(
-          snapshot("seed-connected").find((server) => server.name === sibling)
-            ?.status,
+          snapshot("seed-connected").find((server) => server.name === sibling)?.status,
           "connected",
         );
         const offset = events.length;
@@ -618,16 +528,9 @@ test("clear-auth forgets only confirmed removed credentials and later connection
             settled = true;
           },
         );
-        await bounded(
-          started,
-          "registered clear must invoke the selected native Query",
-        );
+        await bounded(started, "registered clear must invoke the selected native Query");
         await new Promise<void>((resolve) => setImmediate(resolve));
-        assert.equal(
-          settled,
-          false,
-          "clear must await confirmed native removal",
-        );
+        assert.equal(settled, false, "clear must await confirmed native removal");
         release();
         await clearing;
         assert.deepEqual(clearCalls, ["docs-selected"]);
@@ -636,9 +539,7 @@ test("clear-auth forgets only confirmed removed credentials and later connection
           responses.some((event) => event.event === "slash_error"),
           false,
         );
-        const errors = responses.filter(
-          (event) => event.event === "mcp_operation_error",
-        );
+        const errors = responses.filter((event) => event.event === "mcp_operation_error");
         assert.equal(errors.length, rejected ? 1 : 0);
         if (rejected) {
           const failure = errors[0];
@@ -647,10 +548,7 @@ test("clear-auth forgets only confirmed removed credentials and later connection
           assert.equal(failure.request_id, "selected-clear");
           assert.equal(failure.error.server_name, "docs-selected");
           assert.equal(failure.error.operation, "clear-auth");
-          assert.match(
-            failure.error.message,
-            /selected credential removal rejected/,
-          );
+          assert.match(failure.error.message, /selected credential removal rejected/);
         }
         statuses = [
           { name: target, status: "needs-auth" },
@@ -662,13 +560,11 @@ test("clear-auth forgets only confirmed removed credentials and later connection
           rejected ? ["docs-selected", "search-retained"] : ["search-retained"],
         );
         assert.equal(
-          snapshot("after-clear").find((server) => server.name === target)
-            ?.status,
+          snapshot("after-clear").find((server) => server.name === target)?.status,
           rejected ? "connected" : "needs-auth",
         );
         assert.equal(
-          snapshot("after-clear").find((server) => server.name === sibling)
-            ?.status,
+          snapshot("after-clear").find((server) => server.name === sibling)?.status,
           "connected",
         );
         if (!rejected) {
@@ -679,9 +575,7 @@ test("clear-auth forgets only confirmed removed credentials and later connection
           ];
           await dispatch("mcp_status", "observed-connected-again");
           assert.equal(
-            snapshot("observed-connected-again").find(
-              (server) => server.name === target,
-            )?.status,
+            snapshot("observed-connected-again").find((server) => server.name === target)?.status,
             "connected",
           );
           now += 24 * 60 * 60 * 1_000;
@@ -693,16 +587,12 @@ test("clear-auth forgets only confirmed removed credentials and later connection
           await dispatch("mcp_status", "later-revalidation");
           assert.deepEqual(reconnects.slice(before), ["docs-selected"]);
           assert.equal(
-            snapshot("later-revalidation").find(
-              (server) => server.name === target,
-            )?.status,
+            snapshot("later-revalidation").find((server) => server.name === target)?.status,
             "connected",
           );
         }
         assert.equal(
-          events.some(
-            (event) => "session_id" in event && event.session_id === otherId,
-          ),
+          events.some((event) => "session_id" in event && event.session_id === otherId),
           false,
         );
       } finally {

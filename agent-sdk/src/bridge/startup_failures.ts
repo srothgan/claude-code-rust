@@ -5,14 +5,21 @@ import { asRecordOrNull } from "./shared.js";
 /** Optional structured guidance must not discard an otherwise valid startup refusal. */
 export function invalidConfigFileDetails(value: unknown): StartupFailure["invalid_config_file"] {
   const config = asRecordOrNull(value);
-  if (!config || typeof config.path !== "string" || !config.path.trim() ||
-      typeof config.is_global !== "boolean" || typeof config.backup_searched !== "boolean") return undefined;
+  if (
+    !config ||
+    typeof config.path !== "string" ||
+    !config.path.trim() ||
+    typeof config.is_global !== "boolean" ||
+    typeof config.backup_searched !== "boolean"
+  )
+    return undefined;
   return {
     path: redactStartupDetail(config.path).slice(0, 1_024),
     is_global: config.is_global,
     backup_searched: config.backup_searched,
     ...(typeof config.backup_path === "string" && config.backup_path.trim()
-      ? { backup_path: redactStartupDetail(config.backup_path).slice(0, 1_024) } : {}),
+      ? { backup_path: redactStartupDetail(config.backup_path).slice(0, 1_024) }
+      : {}),
   };
 }
 
@@ -21,9 +28,7 @@ export function startupFailureDetails(errors: unknown): string[] {
   if (!Array.isArray(errors) || !errors.every((entry) => typeof entry === "string")) {
     return [];
   }
-  return errors.slice(0, 8).map((error: string) =>
-    redactStartupDetail(error).slice(0, 1_024),
-  );
+  return errors.slice(0, 8).map((error: string) => redactStartupDetail(error).slice(0, 1_024));
 }
 
 /**

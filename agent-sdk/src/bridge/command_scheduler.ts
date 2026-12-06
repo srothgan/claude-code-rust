@@ -63,10 +63,7 @@ function settle(task: Promise<void>): Promise<void> {
 }
 
 // The timer is armed before the lane can start the task, so a task that starts at once clears it.
-function withQueueDeadline(
-  task: CommandTask,
-  deadline: QueueDeadline,
-): CommandTask {
+function withQueueDeadline(task: CommandTask, deadline: QueueDeadline): CommandTask {
   let expired = false;
   const timer = setTimeout(() => {
     expired = true;
@@ -84,8 +81,7 @@ export class BridgeCommandScheduler {
   private lifecycleTail: Promise<void> | undefined;
   private readonly sessionTails = new Map<string, Promise<void>>();
   private readonly activeTasks = new Set<Promise<void>>();
-  private shutdownState: "accepting" | "queued" | "running" | "complete" =
-    "accepting";
+  private shutdownState: "accepting" | "queued" | "running" | "complete" = "accepting";
 
   schedule(
     command: BridgeCommand,
@@ -97,9 +93,7 @@ export class BridgeCommandScheduler {
       return undefined;
     }
 
-    const boundedTask = queueDeadline
-      ? withQueueDeadline(task, queueDeadline)
-      : task;
+    const boundedTask = queueDeadline ? withQueueDeadline(task, queueDeadline) : task;
     let scheduledTask = boundedTask;
     if (command.command === "shutdown") {
       this.shutdownState = "queued";
@@ -158,9 +152,7 @@ export class BridgeCommandScheduler {
       dependencies.add(this.lifecycleTail);
     }
     const operation =
-      dependencies.size === 0
-        ? this.start(task)
-        : Promise.all(dependencies).then(task);
+      dependencies.size === 0 ? this.start(task) : Promise.all(dependencies).then(task);
     const tail = settle(operation);
     this.lifecycleTail = tail;
     void tail.then(() => {
@@ -181,9 +173,7 @@ export class BridgeCommandScheduler {
       dependencies.push(previousSessionTask);
     }
     const operation =
-      dependencies.length === 0
-        ? this.start(task)
-        : Promise.all(dependencies).then(task);
+      dependencies.length === 0 ? this.start(task) : Promise.all(dependencies).then(task);
     const tail = settle(operation);
     this.sessionTails.set(sessionId, tail);
     void tail.then(() => {

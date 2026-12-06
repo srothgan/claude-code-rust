@@ -7,7 +7,7 @@ import type { SessionState } from "./session_lifecycle.js";
 import { SessionObservations } from "./session_observations.js";
 
 export function isEffortLevel(value: unknown): value is EffortLevel {
-  return typeof value === "string" && EFFORT_LEVELS.some(level => level === value);
+  return typeof value === "string" && EFFORT_LEVELS.some((level) => level === value);
 }
 
 function resolvedEffort(value: unknown): EffortLevel | null {
@@ -20,7 +20,11 @@ export async function readSessionEffort(query: Query): Promise<EffortLevel | nul
 }
 
 export function emitEffortConfigOptionUpdate(sessionId: string, effort: EffortLevel | null): void {
-  emitSessionUpdate(sessionId, { type: "config_option_update", option_id: "effortLevel", value: effort });
+  emitSessionUpdate(sessionId, {
+    type: "config_option_update",
+    option_id: "effortLevel",
+    value: effort,
+  });
 }
 
 // Observations may arrive while a control read is in flight. A later init message wins.
@@ -45,10 +49,19 @@ export async function refreshSessionEffort(
   let verified = false;
   let effort: EffortLevel | null = null;
   try {
-    effort = read ? resolvedEffort((await read.applied).effort) : await readSessionEffort(session.query);
+    effort = read
+      ? resolvedEffort((await read.applied).effort)
+      : await readSessionEffort(session.query);
     verified = true;
   } catch (error) {
-    bridgeLogger.warn({ target: LOG_TARGETS.APP_SESSION, eventName: "effort_verification_failed", message: "Applied effort could not be verified", outcome: "failure", sessionId, fields: { error_message: error instanceof Error ? error.message : String(error) } });
+    bridgeLogger.warn({
+      target: LOG_TARGETS.APP_SESSION,
+      eventName: "effort_verification_failed",
+      message: "Applied effort could not be verified",
+      outcome: "failure",
+      sessionId,
+      fields: { error_message: error instanceof Error ? error.message : String(error) },
+    });
   }
   if (current()) {
     emitEffortConfigOptionUpdate(sessionId, effort);

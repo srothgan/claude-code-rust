@@ -1,10 +1,6 @@
 import type { SessionState } from "./session_lifecycle.js";
 
-export function linkTaskToolUse(
-  session: SessionState,
-  taskId: string,
-  toolUseId: string,
-): void {
+export function linkTaskToolUse(session: SessionState, taskId: string, toolUseId: string): void {
   if (!taskId || !toolUseId) {
     return;
   }

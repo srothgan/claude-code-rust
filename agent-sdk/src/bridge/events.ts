@@ -38,12 +38,7 @@ function isWouldBlock(error: unknown): boolean {
 function writeChunkToStdout(payload: Buffer, offset: number): number {
   for (;;) {
     try {
-      return writeSync(
-        process.stdout.fd,
-        payload,
-        offset,
-        payload.length - offset,
-      );
+      return writeSync(process.stdout.fd, payload, offset, payload.length - offset);
     } catch (error) {
       if (!isWouldBlock(error)) {
         throw error;
@@ -67,9 +62,7 @@ export function writeProtocolEventToStdout(line: string): void {
 
 let protocolEventWriter: ProtocolEventWriter = writeProtocolEventToStdout;
 
-export function replaceProtocolEventWriter(
-  writer: ProtocolEventWriter,
-): () => void {
+export function replaceProtocolEventWriter(writer: ProtocolEventWriter): () => void {
   const previous = protocolEventWriter;
   protocolEventWriter = writer;
   return () => {
@@ -95,11 +88,7 @@ export function currentSessionListOptions(): ListSessionsOptions {
 }
 
 export function writeEvent(event: BridgeEvent, requestId?: string): void {
-  if (
-    "session_id" in event &&
-    event.event !== "connected" &&
-    event.event !== "session_replaced"
-  ) {
+  if ("session_id" in event && event.event !== "connected" && event.event !== "session_replaced") {
     const session = sessionById(event.session_id);
     if (session?.deferConnect) {
       const events = session.deferredBridgeEvents ?? [];
@@ -125,15 +114,8 @@ export function failConnection(message: string, requestId?: string): void {
   writeEvent({ event: "connection_failed", message }, requestId);
 }
 
-export function slashError(
-  sessionId: string,
-  message: string,
-  requestId?: string,
-): void {
-  writeEvent(
-    { event: "slash_error", session_id: sessionId, message },
-    requestId,
-  );
+export function slashError(sessionId: string, message: string, requestId?: string): void {
+  writeEvent({ event: "slash_error", session_id: sessionId, message }, requestId);
 }
 
 export function emitSessionResumeFailed(
@@ -158,7 +140,12 @@ export function emitRuntimeReloadCompleted(
   reconciliationError?: string,
 ): void {
   writeEvent(
-    { event: "runtime_reload_completed", session_id: sessionId, error_count: errorCount, ...(reconciliationError ? { reconciliation_error: reconciliationError } : {}) },
+    {
+      event: "runtime_reload_completed",
+      session_id: sessionId,
+      error_count: errorCount,
+      ...(reconciliationError ? { reconciliation_error: reconciliationError } : {}),
+    },
     requestId,
   );
 }
@@ -170,7 +157,12 @@ export function emitRuntimeReloadHeld(
   errorCount = 0,
 ): void {
   writeEvent(
-    { event: "runtime_reload_held", session_id: sessionId, cache_impact: cacheImpact, error_count: errorCount },
+    {
+      event: "runtime_reload_held",
+      session_id: sessionId,
+      cache_impact: cacheImpact,
+      error_count: errorCount,
+    },
     requestId,
   );
 }
@@ -180,10 +172,7 @@ export function emitRuntimeReloadFailed(
   message: string,
   requestId?: string,
 ): void {
-  writeEvent(
-    { event: "runtime_reload_failed", session_id: sessionId, message },
-    requestId,
-  );
+  writeEvent({ event: "runtime_reload_failed", session_id: sessionId, message }, requestId);
 }
 
 export function emitMcpOperationError(
@@ -191,10 +180,7 @@ export function emitMcpOperationError(
   error: McpOperationError,
   requestId?: string,
 ): void {
-  writeEvent(
-    { event: "mcp_operation_error", session_id: sessionId, error },
-    requestId,
-  );
+  writeEvent({ event: "mcp_operation_error", session_id: sessionId, error }, requestId);
 }
 
 export function emitSystemNoticeUpdate(
@@ -333,12 +319,8 @@ export function buildConnectBridgeEvent(
         ...(session.fastModeDisabledReason
           ? { fast_mode_disabled_reason: session.fastModeDisabledReason }
           : {}),
-        ...(historyUpdates && historyUpdates.length > 0
-          ? { history_updates: historyUpdates }
-          : {}),
-        ...(session.restoredInput !== undefined
-          ? { restored_input: session.restoredInput }
-          : {}),
+        ...(historyUpdates && historyUpdates.length > 0 ? { history_updates: historyUpdates } : {}),
+        ...(session.restoredInput !== undefined ? { restored_input: session.restoredInput } : {}),
       }
     : {
         event: "connected",
@@ -352,9 +334,7 @@ export function buildConnectBridgeEvent(
         ...(session.fastModeDisabledReason
           ? { fast_mode_disabled_reason: session.fastModeDisabledReason }
           : {}),
-        ...(historyUpdates && historyUpdates.length > 0
-          ? { history_updates: historyUpdates }
-          : {}),
+        ...(historyUpdates && historyUpdates.length > 0 ? { history_updates: historyUpdates } : {}),
       };
 }
 
@@ -366,9 +346,7 @@ function logConnectEventEmission(
   bridgeLogger.info({
     target: LOG_TARGETS.APP_SESSION,
     eventName:
-      eventName === "session_replaced"
-        ? "session_replaced_emitted"
-        : "session_connected_emitted",
+      eventName === "session_replaced" ? "session_replaced_emitted" : "session_connected_emitted",
     message:
       eventName === "session_replaced"
         ? "session replaced event emitted"
@@ -399,11 +377,7 @@ export function emitConnectEvent(session: SessionState): Promise<void> {
     }
   }
   const bridgeEvent = buildConnectBridgeEvent(session, session.connectEvent);
-  logConnectEventEmission(
-    session,
-    session.connectEvent,
-    session.connectRequestId,
-  );
+  logConnectEventEmission(session, session.connectEvent, session.connectRequestId);
   writeEvent(bridgeEvent, session.connectRequestId);
   if (session.pendingRewindResult) {
     writeEvent(
@@ -455,10 +429,7 @@ export function emitConnectEvent(session: SessionState): Promise<void> {
   return titleRead;
 }
 
-export function emitSessionReplacedEvent(
-  session: SessionState,
-  requestId?: string,
-): void {
+export function emitSessionReplacedEvent(session: SessionState, requestId?: string): void {
   const bridgeEvent = buildConnectBridgeEvent(session, "session_replaced");
   logConnectEventEmission(session, "session_replaced", requestId);
   writeEvent(bridgeEvent, requestId);
@@ -467,10 +438,7 @@ export function emitSessionReplacedEvent(
   emitAvailableAgentsSnapshot(session);
   void emitSessionTitle(session);
   if (session.pendingRewindResult) {
-    writeEvent(
-      { ...session.pendingRewindResult, session_id: session.sessionId },
-      requestId,
-    );
+    writeEvent({ ...session.pendingRewindResult, session_id: session.sessionId }, requestId);
     session.pendingRewindResult = undefined;
   }
   session.resumeUpdates = undefined;
@@ -573,7 +541,11 @@ export function emitAvailableAgentsSnapshot(session: SessionState): void {
 }
 
 export function emitInteractionCancelled(sessionId: string, interactionId: string): void {
-  writeEvent({ event: "interaction_cancelled", session_id: sessionId, interaction_id: interactionId });
+  writeEvent({
+    event: "interaction_cancelled",
+    session_id: sessionId,
+    interaction_id: interactionId,
+  });
 }
 
 /** Replay the current authority after the host resets its session inventory. */

@@ -27,21 +27,15 @@ export function mapAvailableAgents(value: unknown): AvailableAgent[] {
     if (!name) {
       continue;
     }
-    const description =
-      typeof record.description === "string" ? record.description : "";
+    const description = typeof record.description === "string" ? record.description : "";
     const model =
-      typeof record.model === "string" && record.model.trim().length > 0
-        ? record.model
-        : undefined;
+      typeof record.model === "string" && record.model.trim().length > 0 ? record.model : undefined;
     const existing = byName.get(name);
     if (!existing) {
       byName.set(name, { name, description, model });
       continue;
     }
-    if (
-      existing.description.trim().length === 0 &&
-      description.trim().length > 0
-    ) {
+    if (existing.description.trim().length === 0 && description.trim().length > 0) {
       existing.description = description;
     }
     if (!existing.model && model) {

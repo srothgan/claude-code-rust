@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import readline from "node:readline";
@@ -1321,14 +1329,8 @@ test("bridge process reports actionable session initialization failure", async (
 
     assertProtocolEvent(envelope, "connection_failed");
     assert.equal(envelope.request_id, "req-create");
-    assert.match(
-      String(envelope.message),
-      /bridge command failed \(create_session\)/,
-    );
-    assert.match(
-      String(envelope.message),
-      /CLAUDE_CODE_EXECUTABLE does not exist/,
-    );
+    assert.match(String(envelope.message), /bridge command failed \(create_session\)/);
+    assert.match(String(envelope.message), /CLAUDE_CODE_EXECUTABLE does not exist/);
   } finally {
     await bridge.stop();
     rmSync(directory, { recursive: true, force: true });
@@ -1854,25 +1856,118 @@ test("resume command restores the screenshot conversation without internal task 
 <note>No completion record was found for it in the previous session. It may have been stopped (via the UI, Monitor timeout, or agent teardown — these leave no transcript marker), or it may have been running when the previous Claude Code process exited. Check the output file for partial results before assuming it completed.</note>
 </task-notification>`;
   const records: Record<string, unknown>[] = [];
-  const add = (uuid: string, parentUuid: string | null, type: string, message: unknown, extra = {}) => {
-    records.push({ uuid, parentUuid, type, message, sessionId, cwd, timestamp: `2026-10-06T11:07:${String(records.length).padStart(2, "0")}.000Z`, ...extra });
+  const add = (
+    uuid: string,
+    parentUuid: string | null,
+    type: string,
+    message: unknown,
+    extra = {},
+  ) => {
+    records.push({
+      uuid,
+      parentUuid,
+      type,
+      message,
+      sessionId,
+      cwd,
+      timestamp: `2026-10-06T11:07:${String(records.length).padStart(2, "0")}.000Z`,
+      ...extra,
+    });
   };
-  add("earlier-user", null, "user", { role: "user", content: [{ type: "text", text: "Earlier conversation" }] });
-  add("earlier-answer", "earlier-user", "assistant", { id: "earlier", role: "assistant", content: [{ type: "text", text: "Earlier response" }] });
-  add("boundary", null, "system", undefined, { subtype: "compact_boundary", logicalParentUuid: "earlier-answer" });
-  add("compact-summary", "boundary", "user", { role: "user", content: "Internal compaction summary" }, { isCompactSummary: true });
-  add("check", "compact-summary", "user", { role: "user", content: "any other places/test that had this place useless sloppy issue?" }, { origin: { kind: "human" } });
-  add("tool", "check", "assistant", { id: "read", role: "assistant", content: [{ type: "tool_use", id: "read-source", name: "Read", input: { file_path: "fixture.xml" } }] });
-  add("tool-result", "tool", "user", { role: "user", content: [{ type: "tool_result", tool_use_id: "read-source", content: "<source>legitimate XML tool output</source>" }] });
-  add("completed", "tool-result", "user", { role: "user", content: completed }, { origin: { kind: "task-notification", producer: "session-task" } });
-  add("interrupted", "completed", "user", { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] });
-  add("no-response", "interrupted", "assistant", { id: "interrupted-response", role: "assistant", content: [{ type: "text", text: "No response requested." }] });
-  add("stopped", "no-response", "user", { role: "user", content: stopped }, { origin: { kind: "task-notification" } });
-  add("hello", "stopped", "user", { role: "user", content: [{ type: "text", text: "hello? does this session onyl hold two messages?" }] }, { origin: { kind: "human" } });
-  add("answer", "hello", "assistant", { id: "answer", role: "assistant", content: [{ type: "text", text: "No, the session holds everything." }] });
-  add("user-xml", "answer", "user", { role: "user", content: [{ type: "text", text: "<task-notification>user-provided XML</task-notification>" }] }, { origin: { kind: "human" } });
+  add("earlier-user", null, "user", {
+    role: "user",
+    content: [{ type: "text", text: "Earlier conversation" }],
+  });
+  add("earlier-answer", "earlier-user", "assistant", {
+    id: "earlier",
+    role: "assistant",
+    content: [{ type: "text", text: "Earlier response" }],
+  });
+  add("boundary", null, "system", undefined, {
+    subtype: "compact_boundary",
+    logicalParentUuid: "earlier-answer",
+  });
+  add(
+    "compact-summary",
+    "boundary",
+    "user",
+    { role: "user", content: "Internal compaction summary" },
+    { isCompactSummary: true },
+  );
+  add(
+    "check",
+    "compact-summary",
+    "user",
+    { role: "user", content: "any other places/test that had this place useless sloppy issue?" },
+    { origin: { kind: "human" } },
+  );
+  add("tool", "check", "assistant", {
+    id: "read",
+    role: "assistant",
+    content: [
+      { type: "tool_use", id: "read-source", name: "Read", input: { file_path: "fixture.xml" } },
+    ],
+  });
+  add("tool-result", "tool", "user", {
+    role: "user",
+    content: [
+      {
+        type: "tool_result",
+        tool_use_id: "read-source",
+        content: "<source>legitimate XML tool output</source>",
+      },
+    ],
+  });
+  add(
+    "completed",
+    "tool-result",
+    "user",
+    { role: "user", content: completed },
+    { origin: { kind: "task-notification", producer: "session-task" } },
+  );
+  add("interrupted", "completed", "user", {
+    role: "user",
+    content: [{ type: "text", text: "[Request interrupted by user]" }],
+  });
+  add("no-response", "interrupted", "assistant", {
+    id: "interrupted-response",
+    role: "assistant",
+    content: [{ type: "text", text: "No response requested." }],
+  });
+  add(
+    "stopped",
+    "no-response",
+    "user",
+    { role: "user", content: stopped },
+    { origin: { kind: "task-notification" } },
+  );
+  add(
+    "hello",
+    "stopped",
+    "user",
+    {
+      role: "user",
+      content: [{ type: "text", text: "hello? does this session onyl hold two messages?" }],
+    },
+    { origin: { kind: "human" } },
+  );
+  add("answer", "hello", "assistant", {
+    id: "answer",
+    role: "assistant",
+    content: [{ type: "text", text: "No, the session holds everything." }],
+  });
+  add(
+    "user-xml",
+    "answer",
+    "user",
+    {
+      role: "user",
+      content: [{ type: "text", text: "<task-notification>user-provided XML</task-notification>" }],
+    },
+    { origin: { kind: "human" } },
+  );
   const transcriptPath = join(projectDir, `${sessionId}.jsonl`);
-  const transcript = `${records.map(record => JSON.stringify(record)).join("\n")}\n`;
+  const transcript = `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
   writeFileSync(transcriptPath, transcript);
   const { bridge, cleanup } = ultracodeFixtureBridge({
     CLAUDE_CONFIG_DIR: configDir,
@@ -1881,32 +1976,88 @@ test("resume command restores the screenshot conversation without internal task 
     STARTUP_SESSIONS_FIXTURE: JSON.stringify([{ sessionId, cwd, lastModified: 1 }]),
   });
   try {
-    bridge.writeCommand({ command: "resume_session", session_id: sessionId, request_id: "resume-screenshot", launch_settings: {} });
-    const connected = await nextMatching(bridge, event => event.event === "connected" || event.event === "slash_command_error");
+    bridge.writeCommand({
+      command: "resume_session",
+      session_id: sessionId,
+      request_id: "resume-screenshot",
+      launch_settings: {},
+    });
+    const connected = await nextMatching(
+      bridge,
+      (event) => event.event === "connected" || event.event === "slash_command_error",
+    );
     assertProtocolEvent(connected, "connected");
     assert.equal(connected.session_id, sessionId);
     assert.equal(connected.request_id, "resume-screenshot");
     const updates = connected.history_updates as SessionUpdate[];
-    const text = updates.filter(update => update.type === "user_message_chunk" || update.type === "agent_message_chunk");
-    assert.deepEqual(text.map(update => [update.type, update.source_message_uuid, update.content]), [
-      ["user_message_chunk", "earlier-user", { type: "text", text: "Earlier conversation" }],
-      ["agent_message_chunk", "earlier-answer", { type: "text", text: "Earlier response" }],
-      ["user_message_chunk", "check", { type: "text", text: "any other places/test that had this place useless sloppy issue?" }],
-      ["user_message_chunk", "interrupted", { type: "text", text: "[Request interrupted by user]" }],
-      ["agent_message_chunk", "no-response", { type: "text", text: "No response requested." }],
-      ["user_message_chunk", "hello", { type: "text", text: "hello? does this session onyl hold two messages?" }],
-      ["agent_message_chunk", "answer", { type: "text", text: "No, the session holds everything." }],
-      ["user_message_chunk", "user-xml", { type: "text", text: "<task-notification>user-provided XML</task-notification>" }],
-    ]);
-    assert.deepEqual(updates.filter(update => update.type === "message_metadata").map(update => update.source_message_uuid), ["earlier-user", "earlier-answer", "check", "tool", "tool-result", "interrupted", "no-response", "hello", "answer", "user-xml"]);
-    const tools = updates.filter(update => update.type === "tool_call");
+    const text = updates.filter(
+      (update) => update.type === "user_message_chunk" || update.type === "agent_message_chunk",
+    );
+    assert.deepEqual(
+      text.map((update) => [update.type, update.source_message_uuid, update.content]),
+      [
+        ["user_message_chunk", "earlier-user", { type: "text", text: "Earlier conversation" }],
+        ["agent_message_chunk", "earlier-answer", { type: "text", text: "Earlier response" }],
+        [
+          "user_message_chunk",
+          "check",
+          { type: "text", text: "any other places/test that had this place useless sloppy issue?" },
+        ],
+        [
+          "user_message_chunk",
+          "interrupted",
+          { type: "text", text: "[Request interrupted by user]" },
+        ],
+        ["agent_message_chunk", "no-response", { type: "text", text: "No response requested." }],
+        [
+          "user_message_chunk",
+          "hello",
+          { type: "text", text: "hello? does this session onyl hold two messages?" },
+        ],
+        [
+          "agent_message_chunk",
+          "answer",
+          { type: "text", text: "No, the session holds everything." },
+        ],
+        [
+          "user_message_chunk",
+          "user-xml",
+          { type: "text", text: "<task-notification>user-provided XML</task-notification>" },
+        ],
+      ],
+    );
+    assert.deepEqual(
+      updates
+        .filter((update) => update.type === "message_metadata")
+        .map((update) => update.source_message_uuid),
+      [
+        "earlier-user",
+        "earlier-answer",
+        "check",
+        "tool",
+        "tool-result",
+        "interrupted",
+        "no-response",
+        "hello",
+        "answer",
+        "user-xml",
+      ],
+    );
+    const tools = updates.filter((update) => update.type === "tool_call");
     assert.equal(tools.length, 1);
     assert.equal(tools[0].tool_call.tool_call_id, "read-source");
     assert.equal(tools[0].tool_call.status, "in_progress");
-    const result = updates.find(update => update.type === "tool_call_update" && update.tool_call_update.tool_call_id === "read-source");
+    const result = updates.find(
+      (update) =>
+        update.type === "tool_call_update" &&
+        update.tool_call_update.tool_call_id === "read-source",
+    );
     assert.ok(result?.type === "tool_call_update");
     assert.equal(result.tool_call_update.fields.status, "completed");
-    assert.equal(result.tool_call_update.fields.raw_output, "<source>legitimate XML tool output</source>");
+    assert.equal(
+      result.tool_call_update.fields.raw_output,
+      "<source>legitimate XML tool output</source>",
+    );
     assert.equal(readFileSync(transcriptPath, "utf8"), transcript);
   } finally {
     await cleanup();
@@ -2098,7 +2249,10 @@ test("continue selects the newest eligible project session with correlated fork 
       // The listing that chose the session also supplies its record: no second lookup before launch.
       const queryIndex = entries.findIndex((entry) => entry.type === "query");
       assert.equal(
-        entries.slice(0, queryIndex).filter((entry) => entry.type === "list" && (entry.options as BridgeEnvelope).dir === cwd).length,
+        entries
+          .slice(0, queryIndex)
+          .filter((entry) => entry.type === "list" && (entry.options as BridgeEnvelope).dir === cwd)
+          .length,
         1,
       );
       if (mode === "resume") assert.equal(connected.session_id, "newest-here");
@@ -2125,24 +2279,50 @@ test("a held initialize history listing does not delay the fresh session query o
   });
   try {
     bridge.writeCommand({ command: "initialize", request_id: "held-init", cwd: bridge.cwd });
-    await nextMatching(bridge, (event) => event.event === "initialized" && event.request_id === "held-init");
-    bridge.writeCommand({ command: "create_session", request_id: "held-create", cwd: bridge.cwd, launch_settings: {} });
-    await nextMatching(bridge, (event) => event.event === "connected" && event.request_id === "held-create");
+    await nextMatching(
+      bridge,
+      (event) => event.event === "initialized" && event.request_id === "held-init",
+    );
+    bridge.writeCommand({
+      command: "create_session",
+      request_id: "held-create",
+      cwd: bridge.cwd,
+      launch_settings: {},
+    });
+    await nextMatching(
+      bridge,
+      (event) => event.event === "connected" && event.request_id === "held-create",
+    );
     const held = launchJournal(journal);
-    assert.ok(held.some((entry) => entry.type === "query"), "the SDK query started while the listing was held");
-    assert.equal(held.some((entry) => entry.type === "list-released"), false, "the initialize listing is still held");
+    assert.ok(
+      held.some((entry) => entry.type === "query"),
+      "the SDK query started while the listing was held",
+    );
+    assert.equal(
+      held.some((entry) => entry.type === "list-released"),
+      false,
+      "the initialize listing is still held",
+    );
     // The refresh that follows connect reports the inventory, independently of the held listing.
-    await nextMatching(bridge, (event) => event.event === "sessions_listed" && event.request_id === undefined);
+    await nextMatching(
+      bridge,
+      (event) => event.event === "sessions_listed" && event.request_id === undefined,
+    );
     writeFileSync(release, "");
     const deadline = Date.now() + 5_000;
-    while (!launchJournal(journal).some((entry) => entry.type === "list-released") && Date.now() < deadline) {
+    while (
+      !launchJournal(journal).some((entry) => entry.type === "list-released") &&
+      Date.now() < deadline
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.ok(launchJournal(journal).some((entry) => entry.type === "list-released"));
     // The released listing started before the refresh that was already reported, so it is superseded.
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(
-      bridge.events.some((event) => event.event === "sessions_listed" && event.request_id === "held-init"),
+      bridge.events.some(
+        (event) => event.event === "sessions_listed" && event.request_id === "held-init",
+      ),
       false,
     );
   } finally {
@@ -2175,7 +2355,10 @@ test("a continue launch reads the running initialize listing instead of scanning
       continue_session: true,
       launch_settings: {},
     });
-    await nextMatching(bridge, (event) => event.event === "initialized" && event.request_id === "joined-init");
+    await nextMatching(
+      bridge,
+      (event) => event.event === "initialized" && event.request_id === "joined-init",
+    );
     // Both the initialize listing and the continue lookup are waiting on the one held scan.
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(launchJournal(journal).filter((entry) => entry.type === "list").length, 1);
@@ -2208,17 +2391,27 @@ test("the initialize listing still answers its request when nothing newer was re
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "init-listing-"))),
     journal = join(directory, "calls.jsonl"),
     release = join(directory, "release");
-  const { bridge, cleanup } = ultracodeFixtureBridge({ STARTUP_JOURNAL: journal, LIST_RELEASE_FILE: release });
+  const { bridge, cleanup } = ultracodeFixtureBridge({
+    STARTUP_JOURNAL: journal,
+    LIST_RELEASE_FILE: release,
+  });
   try {
     bridge.writeCommand({ command: "initialize", request_id: "picker-init", cwd: bridge.cwd });
-    await nextMatching(bridge, (event) => event.event === "initialized" && event.request_id === "picker-init");
+    await nextMatching(
+      bridge,
+      (event) => event.event === "initialized" && event.request_id === "picker-init",
+    );
     writeFileSync(release, "");
     const listed = await nextMatching(
       bridge,
       (event) => event.event === "sessions_listed" && event.request_id === "picker-init",
     );
     assert.deepEqual(listed.sessions, []);
-    assert.equal(launchJournal(journal).some((entry) => entry.type === "query"), false, "listing alone spawns no Claude process");
+    assert.equal(
+      launchJournal(journal).some((entry) => entry.type === "query"),
+      false,
+      "listing alone spawns no Claude process",
+    );
   } finally {
     writeFileSync(release, "");
     await cleanup();
@@ -2229,15 +2422,26 @@ test("the initialize listing still answers its request when nothing newer was re
 test("initialization shares one applied-settings read and a streamed init during it still wins", async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "shared-settings-read-"))),
     journal = join(directory, "calls.jsonl");
-  const { bridge, cleanup } = ultracodeFixtureBridge({ STARTUP_JOURNAL: journal, LATE_INIT_FIXTURE: "1" });
+  const { bridge, cleanup } = ultracodeFixtureBridge({
+    STARTUP_JOURNAL: journal,
+    LATE_INIT_FIXTURE: "1",
+  });
   try {
-    bridge.writeCommand({ command: "create_session", request_id: "late-read", cwd: bridge.cwd, launch_settings: {} });
+    bridge.writeCommand({
+      command: "create_session",
+      request_id: "late-read",
+      cwd: bridge.cwd,
+      launch_settings: {},
+    });
     const connected = await nextMatching(
       bridge,
       (event) => event.event === "connected" && event.request_id === "late-read",
     );
     const deadline = Date.now() + 5_000;
-    while (!launchJournal(journal).some((entry) => entry.type === "late-read-resolved") && Date.now() < deadline) {
+    while (
+      !launchJournal(journal).some((entry) => entry.type === "late-read-resolved") &&
+      Date.now() < deadline
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     // Let the initialization handler finish with the late snapshot.
@@ -2245,12 +2449,20 @@ test("initialization shares one applied-settings read and a streamed init during
     const reads = launchJournal(journal).filter((entry) => entry.type === "applied-read");
     assert.equal(reads.length, 1, "Ultracode, model and effort share one getSettings call");
     const efforts = bridge.events
-      .filter((event) => event.event === "session_update" && event.session_id === connected.session_id)
+      .filter(
+        (event) => event.event === "session_update" && event.session_id === connected.session_id,
+      )
       .map((event) => event.update as BridgeEnvelope)
-      .filter((update) => update.type === "config_option_update" && update.option_id === "effortLevel")
+      .filter(
+        (update) => update.type === "config_option_update" && update.option_id === "effortLevel",
+      )
       .map((update) => update.value);
     assert.equal(efforts.at(-1), "xhigh", `effort updates: ${JSON.stringify(efforts)}`);
-    assert.equal(efforts.includes("high"), false, "the older snapshot never overwrote the streamed effort");
+    assert.equal(
+      efforts.includes("high"),
+      false,
+      "the older snapshot never overwrote the streamed effort",
+    );
   } finally {
     await cleanup();
     rmSync(directory, { recursive: true, force: true });
@@ -2263,7 +2475,8 @@ function launchJournal(journal: string): BridgeEnvelope[] {
   // Only newline-terminated records have crossed the journal boundary.
   const end = source.lastIndexOf("\n");
   if (end < 0) return [];
-  return source.slice(0, end)
+  return source
+    .slice(0, end)
     .split("\n")
     .filter((line) => line.length > 0)
     .map((line) => JSON.parse(line) as BridgeEnvelope);
@@ -2286,7 +2499,11 @@ test("launch journal exposes complete records while native calls are still appen
       { type: "query", queryId: "next-🦀" },
     ]);
     appendFileSync(journal, '{"invalid"\n');
-    assert.throws(() => launchJournal(journal), SyntaxError, "complete malformed records remain errors");
+    assert.throws(
+      () => launchJournal(journal),
+      SyntaxError,
+      "complete malformed records remain errors",
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -3659,7 +3876,11 @@ test("acknowledged session controls publish native outcomes without rewriting sa
         // correlated listing fences every publication from this control operation.
         const settledRequest = `settled-${request}`;
         bridge.writeCommand({ command: "initialize", request_id: settledRequest, cwd });
-        await phaseEvent(bridge, phase, event => event.event === "sessions_listed" && event.request_id === settledRequest);
+        await phaseEvent(
+          bridge,
+          phase,
+          (event) => event.event === "sessions_listed" && event.request_id === settledRequest,
+        );
         assert.equal(readFileSync(file, "utf8"), bytes, request);
         return {
           event,

@@ -8,10 +8,8 @@ import type {
 } from "../types.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 
-type SdkMcpServerConfig =
-  import("@anthropic-ai/claude-agent-sdk").McpServerConfig;
-type SdkMcpServerStatus =
-  import("@anthropic-ai/claude-agent-sdk").McpServerStatus;
+type SdkMcpServerConfig = import("@anthropic-ai/claude-agent-sdk").McpServerConfig;
+type SdkMcpServerStatus = import("@anthropic-ai/claude-agent-sdk").McpServerStatus;
 type SdkMcpServerStatusConfig = NonNullable<SdkMcpServerStatus["config"]>;
 
 type McpServerDiagnosticSummary = {
@@ -35,11 +33,7 @@ const TOOL_PERMISSION_POLICIES = new Set<McpServerToolPermissionPolicy>([
   "always_deny",
 ]);
 
-const ORG_MAX_PERMISSIONS = new Set<McpServerOrgMaxPermission>([
-  "allow",
-  "ask",
-  "blocked",
-]);
+const ORG_MAX_PERMISSIONS = new Set<McpServerOrgMaxPermission>(["allow", "ask", "blocked"]);
 
 function asRecord(value: unknown, context: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -57,10 +51,7 @@ function optionalStringArray(
   if (value === undefined) {
     return undefined;
   }
-  if (
-    !Array.isArray(value) ||
-    !value.every((entry) => typeof entry === "string")
-  ) {
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
     throw new Error(`${context}.${key} must be an array of strings`);
   }
   return value;
@@ -84,10 +75,7 @@ function optionalStringMap(
   return map as Record<string, string>;
 }
 
-function optionalTimeout(
-  record: Record<string, unknown>,
-  context: string,
-): number | undefined {
+function optionalTimeout(record: Record<string, unknown>, context: string): number | undefined {
   const value = record.timeout;
   if (value === undefined) {
     return undefined;
@@ -122,10 +110,7 @@ function optionalRequestTimeoutMs(
   return value;
 }
 
-function optionalAlwaysLoad(
-  record: Record<string, unknown>,
-  context: string,
-): boolean | undefined {
+function optionalAlwaysLoad(record: Record<string, unknown>, context: string): boolean | undefined {
   const value = record.always_load;
   if (value === undefined) {
     return undefined;
@@ -158,16 +143,13 @@ function optionalToolPolicies(
     if (permissionPolicy !== undefined) {
       if (
         typeof permissionPolicy !== "string" ||
-        !TOOL_PERMISSION_POLICIES.has(
-          permissionPolicy as McpServerToolPermissionPolicy,
-        )
+        !TOOL_PERMISSION_POLICIES.has(permissionPolicy as McpServerToolPermissionPolicy)
       ) {
         throw new Error(
           `${context}.tools[${index}].permission_policy must be one of always_allow, always_ask, always_deny`,
         );
       }
-      policy.permission_policy =
-        permissionPolicy as McpServerToolPermissionPolicy;
+      policy.permission_policy = permissionPolicy as McpServerToolPermissionPolicy;
     }
     const orgMaxPermission = item.org_max_permission;
     if (orgMaxPermission !== undefined) {
@@ -185,10 +167,7 @@ function optionalToolPolicies(
   });
 }
 
-export function parseMcpServerConfig(
-  value: unknown,
-  context: string,
-): McpServerConfig {
+export function parseMcpServerConfig(value: unknown, context: string): McpServerConfig {
   const record = asRecord(value, context);
   const rawType = record.type;
   const type = rawType === undefined ? "stdio" : rawType;
@@ -203,9 +182,7 @@ export function parseMcpServerConfig(
   switch (type) {
     case "stdio": {
       if (record.tools !== undefined) {
-        throw new Error(
-          `${context}.tools is only supported for http and sse MCP servers`,
-        );
+        throw new Error(`${context}.tools is only supported for http and sse MCP servers`);
       }
       const command = record.command;
       if (typeof command !== "string") {
@@ -221,9 +198,7 @@ export function parseMcpServerConfig(
           ? { env: optionalStringMap(record, "env", context) }
           : {}),
         ...(timeout === undefined ? {} : { timeout }),
-        ...(requestTimeoutMs === undefined
-          ? {}
-          : { request_timeout_ms: requestTimeoutMs }),
+        ...(requestTimeoutMs === undefined ? {} : { request_timeout_ms: requestTimeoutMs }),
         ...(alwaysLoad === undefined ? {} : { always_load: alwaysLoad }),
       };
     }
@@ -242,9 +217,7 @@ export function parseMcpServerConfig(
           : {}),
         ...(tools === undefined ? {} : { tools }),
         ...(timeout === undefined ? {} : { timeout }),
-        ...(requestTimeoutMs === undefined
-          ? {}
-          : { request_timeout_ms: requestTimeoutMs }),
+        ...(requestTimeoutMs === undefined ? {} : { request_timeout_ms: requestTimeoutMs }),
         ...(alwaysLoad === undefined ? {} : { always_load: alwaysLoad }),
       };
     }
@@ -271,9 +244,7 @@ function toSdkToolPolicies(
 ): import("@anthropic-ai/claude-agent-sdk").McpServerToolPolicy[] | undefined {
   return tools?.map((tool) => ({
     name: tool.name,
-    ...(tool.permission_policy === undefined
-      ? {}
-      : { permission_policy: tool.permission_policy }),
+    ...(tool.permission_policy === undefined ? {} : { permission_policy: tool.permission_policy }),
     ...(tool.org_max_permission === undefined
       ? {}
       : { org_max_permission: tool.org_max_permission }),
@@ -288,9 +259,7 @@ function sdkRequestTimeoutConfig(config: { request_timeout_ms?: number }): {
     : { requestTimeoutMs: config.request_timeout_ms };
 }
 
-export function bridgeMcpConfigToSdk(
-  config: McpServerConfig,
-): SdkMcpServerConfig {
+export function bridgeMcpConfigToSdk(config: McpServerConfig): SdkMcpServerConfig {
   switch (config.type) {
     case "stdio":
       return {
@@ -300,9 +269,7 @@ export function bridgeMcpConfigToSdk(
         ...(config.env ? { env: config.env } : {}),
         ...(config.timeout === undefined ? {} : { timeout: config.timeout }),
         ...sdkRequestTimeoutConfig(config),
-        ...(config.always_load === undefined
-          ? {}
-          : { alwaysLoad: config.always_load }),
+        ...(config.always_load === undefined ? {} : { alwaysLoad: config.always_load }),
       };
     case "sse":
       return {
@@ -312,9 +279,7 @@ export function bridgeMcpConfigToSdk(
         ...(config.tools ? { tools: toSdkToolPolicies(config.tools) } : {}),
         ...(config.timeout === undefined ? {} : { timeout: config.timeout }),
         ...sdkRequestTimeoutConfig(config),
-        ...(config.always_load === undefined
-          ? {}
-          : { alwaysLoad: config.always_load }),
+        ...(config.always_load === undefined ? {} : { alwaysLoad: config.always_load }),
       };
     case "http":
       return {
@@ -324,9 +289,7 @@ export function bridgeMcpConfigToSdk(
         ...(config.tools ? { tools: toSdkToolPolicies(config.tools) } : {}),
         ...(config.timeout === undefined ? {} : { timeout: config.timeout }),
         ...sdkRequestTimeoutConfig(config),
-        ...(config.always_load === undefined
-          ? {}
-          : { alwaysLoad: config.always_load }),
+        ...(config.always_load === undefined ? {} : { alwaysLoad: config.always_load }),
       };
   }
 }
@@ -335,10 +298,7 @@ export function bridgeMcpServersToSdk(
   servers: Record<string, McpServerConfig>,
 ): Record<string, SdkMcpServerConfig> {
   return Object.fromEntries(
-    Object.entries(servers).map(([name, config]) => [
-      name,
-      bridgeMcpConfigToSdk(config),
-    ]),
+    Object.entries(servers).map(([name, config]) => [name, bridgeMcpConfigToSdk(config)]),
   );
 }
 
@@ -359,35 +319,27 @@ function mapSdkToolPolicies(tools: unknown): McpServerToolPolicy[] | undefined {
       if (raw.permission_policy !== undefined) {
         if (
           typeof raw.permission_policy !== "string" ||
-          !TOOL_PERMISSION_POLICIES.has(
-            raw.permission_policy as McpServerToolPermissionPolicy,
-          )
+          !TOOL_PERMISSION_POLICIES.has(raw.permission_policy as McpServerToolPermissionPolicy)
         ) {
           return null;
         }
-        policy.permission_policy =
-          raw.permission_policy as McpServerToolPermissionPolicy;
+        policy.permission_policy = raw.permission_policy as McpServerToolPermissionPolicy;
       }
       if (raw.org_max_permission !== undefined) {
         if (
           typeof raw.org_max_permission !== "string" ||
-          !ORG_MAX_PERMISSIONS.has(
-            raw.org_max_permission as McpServerOrgMaxPermission,
-          )
+          !ORG_MAX_PERMISSIONS.has(raw.org_max_permission as McpServerOrgMaxPermission)
         ) {
           return null;
         }
-        policy.org_max_permission =
-          raw.org_max_permission as McpServerOrgMaxPermission;
+        policy.org_max_permission = raw.org_max_permission as McpServerOrgMaxPermission;
       }
       return policy;
     })
     .filter((tool): tool is McpServerToolPolicy => tool !== null);
 }
 
-export function mapMcpServerStatus(
-  status: SdkMcpServerStatus,
-): McpServerStatus {
+export function mapMcpServerStatus(status: SdkMcpServerStatus): McpServerStatus {
   return {
     name: status.name,
     status: status.status,
@@ -400,9 +352,7 @@ export function mapMcpServerStatus(
         }
       : {}),
     ...(status.error ? { error: status.error } : {}),
-    ...(status.config
-      ? { config: mapMcpServerStatusConfig(status.config) }
-      : {}),
+    ...(status.config ? { config: mapMcpServerStatusConfig(status.config) } : {}),
     ...(status.scope ? { scope: status.scope } : {}),
     ...(status.source ? { source: status.source } : {}),
     tools: Array.isArray(status.tools)
@@ -435,32 +385,24 @@ function sdkRequestTimeoutMs(config: unknown): number | undefined {
   }
   const raw = config as Record<string, unknown>;
   const value = raw.requestTimeoutMs ?? raw.request_timeout_ms;
-  return typeof value === "number" &&
-    Number.isFinite(value) &&
-    Number.isInteger(value)
+  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value)
     ? value
     : undefined;
 }
 
-export function mapMcpServerStatusConfig(
-  config: SdkMcpServerStatusConfig,
-): McpServerStatusConfig {
+export function mapMcpServerStatusConfig(config: SdkMcpServerStatusConfig): McpServerStatusConfig {
   switch (config.type) {
     case "stdio":
       return {
         type: "stdio",
         command: config.command,
-        ...(Array.isArray(config.args) && config.args.length > 0
-          ? { args: config.args }
-          : {}),
+        ...(Array.isArray(config.args) && config.args.length > 0 ? { args: config.args } : {}),
         ...(config.env ? { env: config.env } : {}),
         ...(config.timeout === undefined ? {} : { timeout: config.timeout }),
         ...(sdkRequestTimeoutMs(config) === undefined
           ? {}
           : { request_timeout_ms: sdkRequestTimeoutMs(config) }),
-        ...(config.alwaysLoad === undefined
-          ? {}
-          : { always_load: config.alwaysLoad }),
+        ...(config.alwaysLoad === undefined ? {} : { always_load: config.alwaysLoad }),
       };
     case "sse": {
       const tools = mapSdkToolPolicies(config.tools);
@@ -473,9 +415,7 @@ export function mapMcpServerStatusConfig(
         ...(sdkRequestTimeoutMs(config) === undefined
           ? {}
           : { request_timeout_ms: sdkRequestTimeoutMs(config) }),
-        ...(config.alwaysLoad === undefined
-          ? {}
-          : { always_load: config.alwaysLoad }),
+        ...(config.alwaysLoad === undefined ? {} : { always_load: config.alwaysLoad }),
       };
     }
     case "http": {
@@ -489,9 +429,7 @@ export function mapMcpServerStatusConfig(
         ...(sdkRequestTimeoutMs(config) === undefined
           ? {}
           : { request_timeout_ms: sdkRequestTimeoutMs(config) }),
-        ...(config.alwaysLoad === undefined
-          ? {}
-          : { always_load: config.alwaysLoad }),
+        ...(config.alwaysLoad === undefined ? {} : { always_load: config.alwaysLoad }),
       };
     }
     case "sdk":
@@ -521,9 +459,7 @@ export function mapMcpServerStatusConfig(
   }
 }
 
-function mcpStatusConfigDiagnostics(
-  config: McpServerStatusConfig | undefined,
-): {
+function mcpStatusConfigDiagnostics(config: McpServerStatusConfig | undefined): {
   config_type: string;
   timeout_ms?: number;
   request_timeout_ms?: number;
@@ -545,9 +481,7 @@ function mcpStatusConfigDiagnostics(
         ...(config.request_timeout_ms === undefined
           ? {}
           : { request_timeout_ms: config.request_timeout_ms }),
-        ...(config.always_load === undefined
-          ? {}
-          : { always_load: config.always_load }),
+        ...(config.always_load === undefined ? {} : { always_load: config.always_load }),
         configured_tool_policy_count: 0,
       };
     case "sse":
@@ -558,9 +492,7 @@ function mcpStatusConfigDiagnostics(
         ...(config.request_timeout_ms === undefined
           ? {}
           : { request_timeout_ms: config.request_timeout_ms }),
-        ...(config.always_load === undefined
-          ? {}
-          : { always_load: config.always_load }),
+        ...(config.always_load === undefined ? {} : { always_load: config.always_load }),
         configured_tool_policy_count: config.tools?.length ?? 0,
       };
     case "sdk":
@@ -593,15 +525,11 @@ export function summarizeMcpServersForDiagnostics(
       config_type: config.config_type,
       ...(server.scope ? { scope: server.scope } : {}),
       ...(server.source ? { source: server.source } : {}),
-      ...(config.timeout_ms === undefined
-        ? {}
-        : { timeout_ms: config.timeout_ms }),
+      ...(config.timeout_ms === undefined ? {} : { timeout_ms: config.timeout_ms }),
       ...(config.request_timeout_ms === undefined
         ? {}
         : { request_timeout_ms: config.request_timeout_ms }),
-      ...(config.always_load === undefined
-        ? {}
-        : { always_load: config.always_load }),
+      ...(config.always_load === undefined ? {} : { always_load: config.always_load }),
       tool_count: server.tools.length,
       configured_tool_policy_count: config.configured_tool_policy_count,
       has_error: typeof server.error === "string" && server.error.length > 0,

@@ -4,10 +4,7 @@ import { writeEvent } from "./events.js";
 import { emitSessionUpdate } from "./events.js";
 import type { SessionState } from "./session_lifecycle.js";
 import { SessionObservations } from "./session_observations.js";
-import {
-  parseFastModeDisabledReason,
-  parseFastModeState,
-} from "./state_parsing.js";
+import { parseFastModeDisabledReason, parseFastModeState } from "./state_parsing.js";
 
 export function emitAuthRequired(session: SessionState, detail?: string): void {
   if (session.deferConnect) {
@@ -22,9 +19,7 @@ export function emitAuthRequired(session: SessionState, detail?: string): void {
     event: "auth_required",
     method_name: "Claude Login",
     method_description:
-      detail && detail.trim().length > 0
-        ? detail
-        : "Type /login to authenticate.",
+      detail && detail.trim().length > 0 ? detail : "Type /login to authenticate.",
   });
 }
 

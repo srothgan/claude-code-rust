@@ -53,10 +53,18 @@ async function listTranscripts(
     if (!session) throw new Error(NO_SESSION);
     const agentIds = await listSubagents(session.sessionId, { dir: session.cwd });
     await restoreSavedSubagents(session, agentIds);
-    writeEvent({ event: "subagents_listed", session_id: command.session_id, agent_ids: agentIds }, requestId);
+    writeEvent(
+      { event: "subagents_listed", session_id: command.session_id, agent_ids: agentIds },
+      requestId,
+    );
   } catch (error) {
     writeEvent(
-      { event: "subagents_listed", session_id: command.session_id, agent_ids: [], error: errorMessage(error) },
+      {
+        event: "subagents_listed",
+        session_id: command.session_id,
+        agent_ids: [],
+        error: errorMessage(error),
+      },
       requestId,
     );
   }
@@ -67,10 +75,16 @@ async function readTranscript(
   requestId?: string,
 ): Promise<void> {
   const session = activeSession(command.session_id);
-  const result = { event: "subagent_messages" as const, session_id: command.session_id, agent_id: command.agent_id };
+  const result = {
+    event: "subagent_messages" as const,
+    session_id: command.session_id,
+    agent_id: command.agent_id,
+  };
   try {
     if (!session) throw new Error(NO_SESSION);
-    const history = await getSubagentMessages(session.sessionId, command.agent_id, { dir: session.cwd });
+    const history = await getSubagentMessages(session.sessionId, command.agent_id, {
+      dir: session.cwd,
+    });
     writeEvent({ ...result, messages: transcriptEntries(history) }, requestId);
   } catch (error) {
     writeEvent({ ...result, messages: [], error: errorMessage(error) }, requestId);
@@ -88,16 +102,27 @@ function handbackReport(tool: ToolCall): string | undefined {
 }
 
 /** The text a reader follows: prompts, SDK reminders, replies and the titles of tool calls. */
-function transcriptEntries(history: Parameters<typeof mapSessionMessagesToEntries>[0]): SubagentMessage[] {
+function transcriptEntries(
+  history: Parameters<typeof mapSessionMessagesToEntries>[0],
+): SubagentMessage[] {
   return mapSessionMessagesToEntries(history, true).flatMap((update): SubagentMessage[] => {
     if (update.type === "system_reminder") return [{ role: "system_reminder", text: update.text }];
     if (update.type === "tool_call") {
       const report = handbackReport(update.tool_call);
-      return [report === undefined ? { role: "tool", text: update.tool_call.title } : { role: "assistant", text: report }];
+      return [
+        report === undefined
+          ? { role: "tool", text: update.tool_call.title }
+          : { role: "assistant", text: report },
+      ];
     }
     if (update.type !== "user_message_chunk" && update.type !== "agent_message_chunk") return [];
     if (update.content.type !== "text" || update.content.text.trim() === "") return [];
-    return [{ role: update.type === "user_message_chunk" ? "user" : "assistant", text: update.content.text }];
+    return [
+      {
+        role: update.type === "user_message_chunk" ? "user" : "assistant",
+        text: update.content.text,
+      },
+    ];
   });
 }
 
@@ -107,11 +132,17 @@ async function requestStop(
 ): Promise<void> {
   const session = activeSession(command.session_id);
   // Capture the operation before awaiting; the task may resume meanwhile.
-  const result = { event: "subagent_stop_result" as const, session_id: command.session_id, task_id: command.task_id, run_id: command.expected_run_id };
+  const result = {
+    event: "subagent_stop_result" as const,
+    session_id: command.session_id,
+    task_id: command.task_id,
+    run_id: command.expected_run_id,
+  };
   try {
     if (!session) throw new Error(NO_SESSION);
     const task = session.tasksById.get(command.task_id);
-    if (task?.run_id !== command.expected_run_id) throw new Error("This subagent's execution has changed.");
+    if (task?.run_id !== command.expected_run_id)
+      throw new Error("This subagent's execution has changed.");
     if (
       task?.status !== "in_progress" ||
       asRecordOrNull(task.metadata)?.task_type !== "local_agent"
