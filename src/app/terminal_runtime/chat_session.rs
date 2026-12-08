@@ -24,6 +24,7 @@ use ratatui::widgets::Paragraph;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub(super) struct ChatTerminalSession<I: TerminalIo = NativeTerminalIo> {
@@ -276,7 +277,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         let serialization_excluded_ids = if app.chat_render.viewport.is_reading() {
             &reading_excluded_ids
         } else {
-            &base_excluded_ids
+            base_excluded_ids.as_ref()
         };
         let snapshot = TerminalSnapshot::new(width, terminal_height);
         let observed_resize = Cell::new(None);
@@ -425,7 +426,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         width: u16,
         terminal_height: u16,
         serialized_rows: &SerializedLiveRows,
-        base_excluded_ids: BTreeSet<HistoryOutputId>,
+        base_excluded_ids: Rc<BTreeSet<HistoryOutputId>>,
     ) -> anyhow::Result<()> {
         app.surface_dirty.chat.take_repaint();
         let composer = Self::build_composer_surface(app, width);
@@ -561,7 +562,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         &mut self,
         serialized_rows: &'rows SerializedLiveRows,
         width: u16,
-        base_excluded_ids: BTreeSet<HistoryOutputId>,
+        base_excluded_ids: Rc<BTreeSet<HistoryOutputId>>,
     ) -> HistoryFlushPlan<'rows> {
         let width = width.max(1);
         if !self.history.is_synced() {
@@ -571,25 +572,31 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         Self::prepare_static_history_flush(serialized_rows, width, base_excluded_ids)
     }
 
-    fn base_history_excluded_ids(&self) -> BTreeSet<HistoryOutputId> {
+    /// Confirmed IDs plus IDs queued for insertion. Shares the confirmed set unless
+    /// history is pending, so frames without pending history do not copy it.
+    fn base_history_excluded_ids(&self) -> Rc<BTreeSet<HistoryOutputId>> {
+        let pending = self.terminal.pending_history_ids();
+        if pending.is_empty() {
+            return self.history.shared_confirmed_ids();
+        }
         let mut excluded_ids = self.history.confirmed_ids().clone();
-        excluded_ids.extend(self.terminal.pending_history_ids());
-        excluded_ids
+        excluded_ids.extend(pending);
+        Rc::new(excluded_ids)
     }
 
     fn prepare_replay_history_flush<'rows>(
         &mut self,
         serialized_rows: &'rows SerializedLiveRows,
         width: u16,
-        base_excluded_ids: BTreeSet<HistoryOutputId>,
+        base_excluded_ids: Rc<BTreeSet<HistoryOutputId>>,
     ) -> HistoryFlushPlan<'rows> {
         if self.terminal.is_replay_active() {
             if !self.terminal.active_replay_matches_width(width) {
                 self.terminal.cancel_replay();
             } else if self.terminal.has_pending_history_rows() {
-                let mut excluded_ids = base_excluded_ids;
+                let mut excluded_ids = Rc::unwrap_or_clone(base_excluded_ids);
                 excluded_ids.extend(self.terminal.replay_pending_ids());
-                return history_flush_without_action(serialized_rows, excluded_ids, true);
+                return history_flush_without_action(serialized_rows, &excluded_ids, true);
             }
         }
 
@@ -600,17 +607,17 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             && !self.terminal.is_replay_active()
         {
             self.history.confirm(Vec::new());
-            return history_flush_without_action(serialized_rows, base_excluded_ids, true);
+            return history_flush_without_action(serialized_rows, &base_excluded_ids, true);
         }
 
-        let mut excluded_ids = base_excluded_ids;
+        let mut excluded_ids = Rc::unwrap_or_clone(base_excluded_ids);
         excluded_ids.extend(replay.confirm_ids.iter().cloned());
         let live_rows = serialized_rows.rows_excluding_ids(&excluded_ids);
         let replay_rows = replay.rows;
         HistoryFlushPlan::new(
             live_rows,
             excluded_row_count(serialized_rows, &excluded_ids),
-            excluded_ids,
+            excluded_ids.len(),
             HistoryFlushAction::FeedReplay {
                 render_width: width,
                 batches: replay.batches,
@@ -624,26 +631,26 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
     fn prepare_static_history_flush(
         serialized_rows: &SerializedLiveRows,
         width: u16,
-        base_excluded_ids: BTreeSet<HistoryOutputId>,
+        base_excluded_ids: Rc<BTreeSet<HistoryOutputId>>,
     ) -> HistoryFlushPlan<'_> {
         let candidate_batches =
             build_static_history_batches(serialized_rows, width, &base_excluded_ids);
         if candidate_batches.is_empty() {
-            return history_flush_without_action(serialized_rows, base_excluded_ids, false);
+            return history_flush_without_action(serialized_rows, &base_excluded_ids, false);
         }
 
         let candidate_ids = candidate_batches
             .iter()
             .flat_map(|batch| batch.confirm_ids.iter().cloned())
             .collect::<Vec<_>>();
-        let mut candidate_excluded_ids = base_excluded_ids.clone();
+        let mut candidate_excluded_ids = Rc::unwrap_or_clone(base_excluded_ids);
         candidate_excluded_ids.extend(candidate_ids);
         let candidate_live_rows = serialized_rows.rows_excluding_ids(&candidate_excluded_ids);
         let candidate_rows = candidate_batches.iter().map(|batch| batch.rows.len()).sum();
         HistoryFlushPlan::new(
             candidate_live_rows,
             excluded_row_count(serialized_rows, &candidate_excluded_ids),
-            candidate_excluded_ids,
+            candidate_excluded_ids.len(),
             HistoryFlushAction::QueueStatic(candidate_batches),
             candidate_rows,
             false,
@@ -821,7 +828,7 @@ fn log_prepared_draw(prepared: &PreparedDrawLog<'_>) {
             .saturating_add(prepared.layout_plan.live_window.hidden_rows_above()),
         history_queued_rows: prepared.history_plan.queued_rows,
         history_excluded_rows: prepared.history_plan.excluded_rows,
-        history_excluded_ids: prepared.history_plan.excluded_ids.len(),
+        history_excluded_ids: prepared.history_plan.excluded_id_count,
         history_full_rebuild: prepared.history_plan.full_rebuild,
         stable_rows: prepared.serialized_rows.stable_row_count(),
         first_mutable_boundary_start: prepared.serialized_rows.first_mutable_boundary_start(),
@@ -899,13 +906,14 @@ struct DrawCompletion {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HistoryCommitState {
-    confirmed: BTreeSet<HistoryOutputId>,
+    /// Shared with the frame that reads it; `confirm` copies only while a frame still holds it.
+    confirmed: Rc<BTreeSet<HistoryOutputId>>,
     history_in_sync: bool,
 }
 
 impl Default for HistoryCommitState {
     fn default() -> Self {
-        Self { confirmed: BTreeSet::new(), history_in_sync: true }
+        Self { confirmed: Rc::default(), history_in_sync: true }
     }
 }
 
@@ -922,6 +930,10 @@ impl HistoryCommitState {
         &self.confirmed
     }
 
+    fn shared_confirmed_ids(&self) -> Rc<BTreeSet<HistoryOutputId>> {
+        Rc::clone(&self.confirmed)
+    }
+
     fn confirmed_len(&self) -> usize {
         self.confirmed.len()
     }
@@ -931,12 +943,14 @@ impl HistoryCommitState {
     }
 
     fn confirm(&mut self, ids: Vec<HistoryOutputId>) {
-        self.confirmed.extend(ids);
+        if !ids.is_empty() {
+            Rc::make_mut(&mut self.confirmed).extend(ids);
+        }
         self.history_in_sync = true;
     }
 
     fn mark_out_of_sync(&mut self) {
-        self.confirmed.clear();
+        self.confirmed = Rc::default();
         self.history_in_sync = false;
     }
 }
@@ -944,7 +958,7 @@ impl HistoryCommitState {
 struct HistoryFlushPlan<'rows> {
     live_rows: Cow<'rows, [Line<'static>]>,
     excluded_rows: usize,
-    excluded_ids: BTreeSet<HistoryOutputId>,
+    excluded_id_count: usize,
     action: HistoryFlushAction,
     queued_rows: usize,
     full_rebuild: bool,
@@ -954,12 +968,12 @@ impl<'rows> HistoryFlushPlan<'rows> {
     fn new(
         live_rows: Cow<'rows, [Line<'static>]>,
         excluded_rows: usize,
-        excluded_ids: BTreeSet<HistoryOutputId>,
+        excluded_id_count: usize,
         action: HistoryFlushAction,
         queued_rows: usize,
         full_rebuild: bool,
     ) -> Self {
-        Self { live_rows, excluded_rows, excluded_ids, action, queued_rows, full_rebuild }
+        Self { live_rows, excluded_rows, excluded_id_count, action, queued_rows, full_rebuild }
     }
 
     fn take_action(&mut self) -> HistoryFlushAction {
@@ -983,16 +997,16 @@ struct ReplayHistoryPlan {
     rows: usize,
 }
 
-fn history_flush_without_action(
-    serialized_rows: &SerializedLiveRows,
-    excluded_ids: BTreeSet<HistoryOutputId>,
+fn history_flush_without_action<'rows>(
+    serialized_rows: &'rows SerializedLiveRows,
+    excluded_ids: &BTreeSet<HistoryOutputId>,
     full_rebuild: bool,
-) -> HistoryFlushPlan<'_> {
-    let live_rows = serialized_rows.rows_excluding_ids(&excluded_ids);
+) -> HistoryFlushPlan<'rows> {
+    let live_rows = serialized_rows.rows_excluding_ids(excluded_ids);
     HistoryFlushPlan::new(
         live_rows,
-        excluded_row_count(serialized_rows, &excluded_ids),
-        excluded_ids,
+        excluded_row_count(serialized_rows, excluded_ids),
+        excluded_ids.len(),
         HistoryFlushAction::None,
         0,
         full_rebuild,
@@ -1636,7 +1650,7 @@ mod tests {
         let mut session = session_with_history(history);
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
         let rows = session.prepare_rows(&mut app, 80, &BTreeSet::new(), &control).unwrap();
-        let mut plan = session.prepare_history_flush(&rows, 80, BTreeSet::new());
+        let mut plan = session.prepare_history_flush(&rows, 80, std::rc::Rc::default());
         session.queue_history_plan(plan.take_action());
         assert!(session.terminal.has_pending_history_rows());
 
