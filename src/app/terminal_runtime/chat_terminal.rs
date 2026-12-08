@@ -17,7 +17,9 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::collections::{BTreeSet, VecDeque};
 use std::error::Error;
 use std::fmt;
-use std::io::{Stdout, Write};
+use std::io::Write;
+
+use super::frame_writer::{FrameWriter, StdoutFrame};
 
 type InlineTerminal<I> =
     Terminal<super::tracked_cursor_backend::TrackedCursorBackend<<I as TerminalIo>::Backend>>;
@@ -38,20 +40,20 @@ pub(super) trait TerminalIo: Clone {
 pub(crate) struct NativeTerminalIo;
 
 impl TerminalIo for NativeTerminalIo {
-    type Backend = CrosstermBackend<Stdout>;
+    type Backend = CrosstermBackend<FrameWriter>;
     fn backend(&self) -> Self::Backend {
-        CrosstermBackend::new(std::io::stdout())
+        CrosstermBackend::new(FrameWriter)
     }
     fn snapshot(&self) -> anyhow::Result<TerminalSnapshot> {
         TerminalSnapshot::current("failed to read terminal size")
     }
     fn move_cursor(&self, position: Position) -> anyhow::Result<()> {
-        let mut stdout = std::io::stdout();
+        let mut stdout = FrameWriter;
         queue!(stdout, MoveTo(position.x, position.y)).context("failed to queue cursor move")?;
         stdout.flush().context("failed to flush cursor move")
     }
     fn clear_lines(&self, rows: std::ops::Range<u16>) -> anyhow::Result<()> {
-        let mut stdout = std::io::stdout();
+        let mut stdout = FrameWriter;
         for row in rows {
             queue!(stdout, MoveTo(0, row), Clear(ClearType::CurrentLine))
                 .context("failed to queue bounded inline clear")?;
@@ -59,7 +61,7 @@ impl TerminalIo for NativeTerminalIo {
         stdout.flush().context("failed to flush bounded inline clear")
     }
     fn append_blank_lines(&self, bottom: u16, rows: u16) -> anyhow::Result<()> {
-        let mut stdout = std::io::stdout();
+        let mut stdout = FrameWriter;
         queue!(stdout, MoveTo(0, bottom)).context("failed to move cursor before owned growth")?;
         for _ in 0..rows {
             queue!(stdout, Print("\r\n")).context("failed to queue owned growth newline")?;
@@ -67,16 +69,22 @@ impl TerminalIo for NativeTerminalIo {
         stdout.flush().context("failed to flush owned growth newlines")
     }
     fn purge(&self) -> anyhow::Result<()> {
-        let mut stdout = std::io::stdout();
+        let mut stdout = FrameWriter;
         stdout
             .write_all(PURGE_REPLAY_CLEAR_ANSI.as_bytes())
             .context("failed to queue purge replay clear")?;
         stdout.flush().context("failed to flush purge replay clear")
     }
     fn synchronized<T>(&self, draw: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
-        std::io::stdout()
+        // One frame write per draw: the backend and the operations above share the buffer.
+        let frame = StdoutFrame::begin();
+        let drawn = FrameWriter
             .sync_update(|_| draw())
-            .context("failed synchronized inline chat terminal update")?
+            .context("failed synchronized inline chat terminal update");
+        let written = frame.finish().context("failed to write inline chat terminal frame");
+        let drawn = drawn?;
+        written?;
+        drawn
     }
 }
 pub(super) const PURGE_REPLAY_CLEAR_ANSI: &str = "\x1b[r\x1b[0m\x1b[H\x1b[2J\x1b[3J\x1b[H";

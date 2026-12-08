@@ -2,6 +2,7 @@
 
 mod chat_session;
 mod chat_terminal;
+mod frame_writer;
 mod fullscreen_session;
 mod history_insert;
 mod input;
