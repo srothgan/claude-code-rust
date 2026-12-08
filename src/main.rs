@@ -9,6 +9,7 @@ use tracing::info_span;
 
 #[allow(clippy::exit)]
 fn main() {
+    claude_code_rust::perf_trace::init();
     claude_code_rust::failure::install_panic_hook();
     match run() {
         Ok(0) => {}
@@ -78,6 +79,7 @@ fn run() -> anyhow::Result<i32> {
             duration_ms,
             launcher = %bridge_launcher.describe(),
         );
+        claude_code_rust::perf_trace::mark("bridge_resolved");
         bridge_launcher
     };
 

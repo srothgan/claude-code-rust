@@ -160,6 +160,9 @@ fn should_dispatch_key_event(app: &App, key: crossterm::event::KeyEvent) -> bool
 
 fn handle_resize(app: &mut App, width: u16, height: u16) -> bool {
     let size_change = app.chat_render.observe_terminal_size(width, height);
+    if !matches!(size_change, TerminalSizeChange::Unchanged { .. }) {
+        crate::perf_trace::resize(width, height);
+    }
     let mut active_surface_repaint = false;
     let action = match size_change {
         TerminalSizeChange::Unchanged { .. } => "ignored_same_size",
