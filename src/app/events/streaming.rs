@@ -81,24 +81,19 @@ fn split_tail_text_block(blocks: &mut Vec<MessageBlock>) {
             break;
         };
 
-        let (tail_id, source_message_uuids, completed, remainder) = match blocks.get(tail_idx) {
-            Some(MessageBlock::Text(block)) => (
-                block.id,
-                block.source_message_uuids.clone(),
-                block.text[..split.split_at].to_owned(),
-                block.text[split.split_at..].to_owned(),
-            ),
-            _ => break,
+        let Some(MessageBlock::Text(tail)) = blocks.get_mut(tail_idx) else {
+            break;
         };
-
-        if completed.is_empty() || remainder.is_empty() {
+        if split.split_at == 0 || split.split_at >= tail.text.len() {
             break;
         }
-
-        blocks[tail_idx] = MessageBlock::Text(
-            TextBlock::new_with_id(tail_id, remainder)
-                .with_source_message_uuids(source_message_uuids.clone()),
-        );
+        // Keep the tail block and advance its source revision, so (id, revision) never names two
+        // different texts.
+        let remainder = tail.text.split_off(split.split_at);
+        let completed = std::mem::replace(&mut tail.text, remainder);
+        tail.trailing_spacing = TextBlockSpacing::None;
+        tail.cache.invalidate();
+        let source_message_uuids = tail.source_message_uuids.clone();
         blocks.insert(tail_idx, completed_text_block(completed, split, source_message_uuids));
     }
 }
@@ -156,6 +151,30 @@ mod tests {
         assert_eq!(first.trailing_spacing, TextBlockSpacing::ParagraphBreak);
         assert_eq!(second.text, "second");
         assert_eq!(second.trailing_spacing, TextBlockSpacing::None);
+    }
+
+    #[test]
+    fn split_keeps_the_tail_block_and_advances_its_source_revision() {
+        let mut blocks = Vec::new();
+        super::append_agent_stream_text(&mut blocks, "abc", None);
+        let Some(MessageBlock::Text(tail)) = blocks.last() else { panic!("expected text") };
+        let (id, revision) = (tail.id, tail.cache.source_revision());
+
+        super::append_agent_stream_text(
+            &mut blocks,
+            "
+
+xyz",
+            None,
+        );
+
+        assert_eq!(blocks.len(), 2);
+        let Some(MessageBlock::Text(tail)) = blocks.last() else { panic!("expected text") };
+        assert_eq!(tail.text, "xyz");
+        assert_eq!(tail.id, id);
+        // Layout caches name a block's text by (id, revision); the same text length must not
+        // reuse a revision that once named different text.
+        assert!(tail.cache.source_revision() > revision);
     }
 
     #[test]

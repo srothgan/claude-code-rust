@@ -21,6 +21,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -271,10 +272,11 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             app.chat_render.viewport.pause();
         }
         let base_excluded_ids = self.base_history_excluded_ids();
+        let reading_excluded_ids = BTreeSet::new();
         let serialization_excluded_ids = if app.chat_render.viewport.is_reading() {
-            BTreeSet::new()
+            &reading_excluded_ids
         } else {
-            base_excluded_ids.clone()
+            &base_excluded_ids
         };
         let snapshot = TerminalSnapshot::new(width, terminal_height);
         let observed_resize = Cell::new(None);
@@ -299,7 +301,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             |budget| LayoutControl::with_budget(&check_size, budget),
         );
         let Some(serialized_rows) =
-            self.prepare_rows(app, width, &serialization_excluded_ids, &control)
+            self.prepare_rows(app, width, serialization_excluded_ids, &control)
         else {
             return Ok(());
         };
@@ -435,13 +437,17 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             !preparation.finished || preparation.reading != app.chat_render.viewport.is_reading()
         });
         if !layout_pending && app.chat_render.viewport.is_reading() {
-            history_plan.live_rows = self.preparation.as_ref().map_or_else(
-                || serialized_rows.rows().to_vec(),
-                |preparation| preparation.reading_rows.rows().to_vec(),
-            );
+            history_plan.live_rows = self
+                .preparation
+                .as_ref()
+                .map_or(Cow::Borrowed(serialized_rows.rows()), |preparation| {
+                    Cow::Owned(preparation.reading_rows.rows().to_vec())
+                });
             history_plan.excluded_rows = 0;
         }
-        let live_rows = history_plan.live_rows.as_slice();
+        // Owned separately so the plan can hand over its history action while rows are drawn.
+        let live_rows = std::mem::take(&mut history_plan.live_rows);
+        let live_rows = live_rows.as_ref();
         let reading_rows = self
             .preparation
             .as_ref()
@@ -454,19 +460,6 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         } else {
             viewport_layout(app, viewport_rows, live_rows, &composer, terminal_height)
         };
-        let visible_activity_rows =
-            layout_plan.activity_window.slice(&composer.activity_rows).to_vec();
-        let visible_hint_rows = layout_plan.hint_visible_rows(&composer.hint_rows).to_vec();
-        let visible_btw_rows = layout_plan.btw_visible_rows(&composer.btw_rows).to_vec();
-        let visible_editor_rows = composer.editor_visible_rows(layout_plan.editor_height).to_vec();
-        let visible_footer_rows = layout_plan.footer_visible_rows(&composer.footer_rows).to_vec();
-        let composer_preview_rows = composer.preview_rows(
-            &visible_activity_rows,
-            &visible_hint_rows,
-            &visible_btw_rows,
-            &visible_editor_rows,
-            &visible_footer_rows,
-        );
         let visible_composer_row_count = layout_plan.visible_composer_len();
 
         log_prepared_draw(&PreparedDrawLog {
@@ -476,11 +469,10 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             layout_plan,
             composer: &composer,
             visible_composer_row_count,
-            composer_preview_rows: &composer_preview_rows,
             history_plan: &history_plan,
         });
 
-        let visible_live_rows = layout_plan.live_visible_rows(live_rows).to_vec();
+        let visible_live_rows = layout_plan.live_visible_rows(live_rows);
         let live_rows_mutable_count = live_rows.len();
         let visible_live_row_count = visible_live_rows.len();
         let chat_frame = ChatDrawRequest {
@@ -495,7 +487,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 app,
                 &composer,
                 layout_plan,
-                &visible_live_rows,
+                visible_live_rows,
                 viewport_area,
             );
         });
@@ -565,12 +557,12 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
     }
 
-    fn prepare_history_flush(
+    fn prepare_history_flush<'rows>(
         &mut self,
-        serialized_rows: &SerializedLiveRows,
+        serialized_rows: &'rows SerializedLiveRows,
         width: u16,
         base_excluded_ids: BTreeSet<HistoryOutputId>,
-    ) -> HistoryFlushPlan {
+    ) -> HistoryFlushPlan<'rows> {
         let width = width.max(1);
         if !self.history.is_synced() {
             return self.prepare_replay_history_flush(serialized_rows, width, base_excluded_ids);
@@ -585,12 +577,12 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         excluded_ids
     }
 
-    fn prepare_replay_history_flush(
+    fn prepare_replay_history_flush<'rows>(
         &mut self,
-        serialized_rows: &SerializedLiveRows,
+        serialized_rows: &'rows SerializedLiveRows,
         width: u16,
         base_excluded_ids: BTreeSet<HistoryOutputId>,
-    ) -> HistoryFlushPlan {
+    ) -> HistoryFlushPlan<'rows> {
         if self.terminal.is_replay_active() {
             if !self.terminal.active_replay_matches_width(width) {
                 self.terminal.cancel_replay();
@@ -633,7 +625,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         serialized_rows: &SerializedLiveRows,
         width: u16,
         base_excluded_ids: BTreeSet<HistoryOutputId>,
-    ) -> HistoryFlushPlan {
+    ) -> HistoryFlushPlan<'_> {
         let candidate_batches =
             build_static_history_batches(serialized_rows, width, &base_excluded_ids);
         if candidate_batches.is_empty() {
@@ -802,6 +794,19 @@ fn log_resize_interrupted_draw(interrupt: TerminalResizeDuringDraw) {
 }
 
 fn log_prepared_draw(prepared: &PreparedDrawLog<'_>) {
+    // The previews copy and format rows; build them only when the summary is logged.
+    if !tracing::enabled!(target: crate::logging::targets::APP_RENDER, tracing::Level::DEBUG) {
+        return;
+    }
+    let layout = prepared.layout_plan;
+    let composer = prepared.composer;
+    let composer_preview_rows = composer.preview_rows(
+        layout.activity_window.slice(&composer.activity_rows),
+        layout.hint_visible_rows(&composer.hint_rows),
+        layout.btw_visible_rows(&composer.btw_rows),
+        composer.editor_visible_rows(layout.editor_height),
+        layout.footer_visible_rows(&composer.footer_rows),
+    );
     log_inline_chat_draw(&InlineChatDrawSummary {
         app: prepared.app,
         live_rows_total: prepared.serialized_rows.rows(),
@@ -809,7 +814,7 @@ fn log_prepared_draw(prepared: &PreparedDrawLog<'_>) {
         live_rows_mutable: prepared.live_rows.len(),
         composer_rows_total: prepared.composer.total_len(),
         composer_rows_visible: prepared.visible_composer_row_count,
-        composer_preview: preview_rows(prepared.composer_preview_rows, 3),
+        composer_preview: preview_rows(&composer_preview_rows, 3),
         live_rows_hidden_above: prepared
             .history_plan
             .excluded_rows
@@ -835,8 +840,7 @@ struct PreparedDrawLog<'a> {
     layout_plan: MutableLayoutPlan,
     composer: &'a ComposerSurface,
     visible_composer_row_count: usize,
-    composer_preview_rows: &'a [Line<'static>],
-    history_plan: &'a HistoryFlushPlan,
+    history_plan: &'a HistoryFlushPlan<'a>,
 }
 
 fn complete_draw(app: &mut App, completion: DrawCompletion) {
@@ -937,8 +941,8 @@ impl HistoryCommitState {
     }
 }
 
-struct HistoryFlushPlan {
-    live_rows: Vec<Line<'static>>,
+struct HistoryFlushPlan<'rows> {
+    live_rows: Cow<'rows, [Line<'static>]>,
     excluded_rows: usize,
     excluded_ids: BTreeSet<HistoryOutputId>,
     action: HistoryFlushAction,
@@ -946,9 +950,9 @@ struct HistoryFlushPlan {
     full_rebuild: bool,
 }
 
-impl HistoryFlushPlan {
+impl<'rows> HistoryFlushPlan<'rows> {
     fn new(
-        live_rows: Vec<Line<'static>>,
+        live_rows: Cow<'rows, [Line<'static>]>,
         excluded_rows: usize,
         excluded_ids: BTreeSet<HistoryOutputId>,
         action: HistoryFlushAction,
@@ -983,7 +987,7 @@ fn history_flush_without_action(
     serialized_rows: &SerializedLiveRows,
     excluded_ids: BTreeSet<HistoryOutputId>,
     full_rebuild: bool,
-) -> HistoryFlushPlan {
+) -> HistoryFlushPlan<'_> {
     let live_rows = serialized_rows.rows_excluding_ids(&excluded_ids);
     HistoryFlushPlan::new(
         live_rows,
@@ -2200,4 +2204,11 @@ mod tests {
         }
     }
     include!("chat_session_audit_tests.rs");
+
+    // Timing statistics; precision loss in usize/f64 casts is irrelevant here.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
+    mod render_bench {
+        use super::*;
+        include!("chat_session_render_bench.rs");
+    }
 }

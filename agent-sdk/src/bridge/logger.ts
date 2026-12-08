@@ -39,7 +39,7 @@ export const LOG_TARGETS = {
 
 export type LogTarget = (typeof LOG_TARGETS)[keyof typeof LOG_TARGETS];
 
-type LogLevel = "error" | "warn" | "info" | "debug" | "trace";
+export type LogLevel = "error" | "warn" | "info" | "debug" | "trace";
 
 type DiagnosticFields = Record<string, unknown>;
 
@@ -89,11 +89,14 @@ function baselineFields(fields: DiagnosticFields): DiagnosticFields {
   );
 }
 
+/** Whether a record at `level` is written, so callers can skip building costly fields. */
+export function diagnosticEnabled(level: LogLevel): boolean {
+  return DETAILED_DIAGNOSTICS || (BASELINE_DIAGNOSTICS && (level === "warn" || level === "error"));
+}
+
 function writeDiagnostic(level: LogLevel, event: DiagnosticEvent): void {
-  if (!DETAILED_DIAGNOSTICS) {
-    if (!BASELINE_DIAGNOSTICS || (level !== "warn" && level !== "error")) {
-      return;
-    }
+  if (!diagnosticEnabled(level)) {
+    return;
   }
   const envelope: Record<string, unknown> = {
     schema: LOG_SCHEMA,
@@ -411,21 +414,28 @@ export function logBridgeCommandReceived(command: BridgeCommand, requestId?: str
   });
 }
 
+/** Logs a sent event. `serialized` is its protocol line without the newline; it is measured
+ * only when the record is written. */
 export function logBridgeEventSent(
   event: BridgeEvent,
   requestId: string | undefined,
-  sizeBytes: number,
+  serialized: string,
 ): void {
-  writeDiagnostic(protocolEventLevel(event), {
+  const level = protocolEventLevel(event);
+  if (!diagnosticEnabled(level)) {
+    return;
+  }
+  const toolCallId = eventToolCallId(event);
+  writeDiagnostic(level, {
     target: LOG_TARGETS.BRIDGE_PROTOCOL,
     eventName: "bridge_event_sent",
     message: "bridge event sent",
     outcome: event.event === "connection_failed" ? "failure" : "success",
     ...(requestId ? { requestId } : {}),
     ...("session_id" in event ? { sessionId: event.session_id } : {}),
-    ...(eventToolCallId(event) ? { toolCallId: eventToolCallId(event) } : {}),
+    ...(toolCallId ? { toolCallId } : {}),
     ...("error_kind" in event ? { errorKind: event.error_kind } : {}),
-    sizeBytes,
+    sizeBytes: Buffer.byteLength(serialized) + 1,
     fields: {
       bridge_event: event.event,
       ...("terminal_reason" in event ? { terminal_reason: event.terminal_reason } : {}),

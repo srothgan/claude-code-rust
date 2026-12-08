@@ -57,11 +57,23 @@ pub(super) fn highlight_code_with_control(
 pub(crate) struct SourceHighlighter {
     parser: ParseState,
     highlighter: Highlighter<'static>,
+    theme: &'static Theme,
     state: SourceHighlightState,
     syntax: &'static str,
     timings: HighlightTimings,
 }
 
+/// The syntax state between two source lines. Resuming from it styles the following lines
+/// exactly as an uninterrupted traversal would.
+#[derive(Clone)]
+pub(crate) struct SourceHighlightSnapshot {
+    parser: ParseState,
+    theme: &'static Theme,
+    state: SourceHighlightState,
+    syntax: &'static str,
+}
+
+#[derive(Clone)]
 enum SourceHighlightState {
     Styled(HighlightState),
     Scopes(ScopeStack),
@@ -101,8 +113,29 @@ impl SourceHighlighter {
         Self {
             parser: ParseState::new(syntax),
             highlighter,
+            theme,
             state,
             syntax: &syntax.name,
+            timings: HighlightTimings::default(),
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> SourceHighlightSnapshot {
+        SourceHighlightSnapshot {
+            parser: self.parser.clone(),
+            theme: self.theme,
+            state: self.state.clone(),
+            syntax: self.syntax,
+        }
+    }
+
+    pub(crate) fn resume(snapshot: &SourceHighlightSnapshot) -> Self {
+        Self {
+            parser: snapshot.parser.clone(),
+            highlighter: Highlighter::new(snapshot.theme),
+            theme: snapshot.theme,
+            state: snapshot.state.clone(),
+            syntax: snapshot.syntax,
             timings: HighlightTimings::default(),
         }
     }

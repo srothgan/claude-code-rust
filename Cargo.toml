@@ -73,6 +73,9 @@ uuid = { version = "1.23.2", features = ["v4"] }
 which = "8.0.2"
 zip = { version = "9.0.4", default-features = false, features = ["deflate", "time"] }
 
+[target.'cfg(windows)'.dependencies]
+crossterm_winapi = "0.9.1"
+
 [profile.dev]
 debug = "line-tables-only"
 incremental = false

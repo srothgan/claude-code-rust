@@ -106,7 +106,7 @@ function writeEventNow(event: BridgeEvent, requestId?: string): void {
     ...event,
   };
   const serialized = JSON.stringify(envelope);
-  logBridgeEventSent(event, requestId, Buffer.byteLength(serialized) + 1);
+  logBridgeEventSent(event, requestId, serialized);
   protocolEventWriter(`${serialized}\n`);
 }
 

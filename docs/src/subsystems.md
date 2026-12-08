@@ -26,6 +26,10 @@ Replayed timestamps come from the transcript. A local observation made while rep
 
 The transcript survives changes in terminal width. Row layout and native scrollback depend on the current viewport. [Inline layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/inline_chat_rows/layout_tests.rs)
 
+## Streaming render cost
+
+A frame's cost must not grow with the transcript or with the block being streamed. Work that would grow, such as laying out committed history or re-rendering the completed lines of a code block, is skipped or cached. A cache must draw exactly the rows a full layout draws, and must fall back to a full layout when its input changes in a way it does not track. [Render benchmark](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session_render_bench.rs) [Markdown layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown.rs) [Rendering performance](testing.md#rendering-performance)
+
 ## Resize replay
 
 A resize can interrupt insertion into native scrollback. Replaying a second time must retain the history already visible to the reader. [Terminal resize regressions](https://github.com/srothgan/claude-code-rust/blob/main/tests/terminal_resize.rs)

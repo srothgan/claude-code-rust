@@ -12,7 +12,8 @@ use tui_markdown::StyleSheet as _;
 
 use super::super::highlight;
 use super::super::wrap::{
-    StyledChunk, display_width, split_line_at_width, wrap_styled_chunks_with_hanging_prefix,
+    StyledChunk, display_width, split_line_at_width, wrap_lines_with_control,
+    wrap_styled_chunks_with_hanging_prefix,
 };
 use super::MarkdownStyle;
 use crate::ui::layout_control::LayoutControl;
@@ -145,6 +146,23 @@ pub(crate) struct DocumentCursor {
     state: DocumentState,
 }
 
+/// One layout step: logical rows, plus their rows wrapped at the layout width when known.
+pub(crate) struct DocumentRows {
+    /// Empty when cached code rows are replayed: those come only wrapped, so a long fence is
+    /// not copied twice per frame. Code rows follow their label row, so no caller needs them to
+    /// trim leading blank rows.
+    pub(crate) lines: Vec<Line<'static>>,
+    pub(crate) wrapped: Option<Vec<Line<'static>>>,
+    /// Whether the last logical row of replayed code rows has visible text.
+    replayed_ends_nonblank: Option<bool>,
+}
+
+impl DocumentRows {
+    fn logical(lines: Vec<Line<'static>>, wrapped: Option<Vec<Line<'static>>>) -> Self {
+        Self { lines, wrapped, replayed_ends_nonblank: None }
+    }
+}
+
 impl DocumentCursor {
     pub(crate) fn new(source: &str, control: &LayoutControl<'_>) -> Self {
         let (parsed, _) = nodes(&mut crate::markdown::parser(source).into_offset_iter(), control);
@@ -154,6 +172,7 @@ impl DocumentCursor {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn next(
         &mut self,
         source: &str,
@@ -162,7 +181,22 @@ impl DocumentCursor {
         preserve_newlines: bool,
         control: &LayoutControl<'_>,
     ) -> Option<Vec<Line<'static>>> {
-        self.state.next(&self.nodes, Layout { source, width, bg, preserve_newlines, control }, "")
+        let layout = Layout { source, width, bg, preserve_newlines, control };
+        self.state.next(&self.nodes, layout, "", None).map(|rows| rows.lines)
+    }
+
+    /// Like `next`, but code lines reuse and extend `cache`, and come back already wrapped.
+    pub(crate) fn next_rows(
+        &mut self,
+        source: &str,
+        width: u16,
+        bg: Option<Color>,
+        preserve_newlines: bool,
+        control: &LayoutControl<'_>,
+        cache: &mut CodeRowsCache,
+    ) -> Option<DocumentRows> {
+        let layout = Layout { source, width, bg, preserve_newlines, control };
+        self.state.next(&self.nodes, layout, "", Some(cache))
     }
 }
 
@@ -172,17 +206,25 @@ impl DocumentState {
         nodes: &[Node<'_>],
         layout: Layout<'_>,
         prefix: &str,
-    ) -> Option<Vec<Line<'static>>> {
+        mut cache: Option<&mut CodeRowsCache>,
+    ) -> Option<DocumentRows> {
         if layout.control.cancelled() {
             return None;
         }
         let mut out = Vec::new();
         if let Some(code) = &mut self.code {
-            if let Some(lines) = code.next(prefix, layout) {
-                self.remember(&lines);
-                return Some(lines);
+            if let Some(rows) = code.next(prefix, layout) {
+                match rows.replayed_ends_nonblank {
+                    Some(nonblank) => self.previous_nonblank = nonblank,
+                    None => self.remember(&rows.lines),
+                }
+                return Some(rows);
             }
-            self.code = None;
+            if let Some(code) = self.code.take()
+                && let Some(cache) = cache.as_deref_mut()
+            {
+                code.finish(cache);
+            }
         }
         let node = nodes.get(self.next_node)?;
         if node.needs_layout() {
@@ -200,7 +242,10 @@ impl DocumentState {
             );
             match node {
                 Node::Block(Tag::CodeBlock(kind), _, content) => {
-                    let (label, code) = CodeRows::new(kind, content);
+                    let (label, mut code) = CodeRows::new(kind, content);
+                    if let Some(cache) = cache {
+                        code.resume_from(cache, layout);
+                    }
                     out.extend(prefix_block_lines(vec![label], prefix, layout.width, layout.bg));
                     self.code = Some(code);
                     self.separate_next = true;
@@ -219,7 +264,7 @@ impl DocumentState {
             self.plain(nodes, layout, prefix, &mut out);
         }
         self.remember(&out);
-        Some(out)
+        Some(DocumentRows::logical(out, None))
     }
 
     fn plain(
@@ -257,10 +302,14 @@ impl DocumentState {
     }
 
     fn remember(&mut self, rows: &[Line<'static>]) {
-        if let Some(last) = rows.last() {
-            self.previous_nonblank = last.spans.iter().any(|span| !span.content.trim().is_empty());
+        if let Some(nonblank) = ends_nonblank(rows) {
+            self.previous_nonblank = nonblank;
         }
     }
+}
+
+fn ends_nonblank(rows: &[Line<'static>]) -> Option<bool> {
+    rows.last().map(|last| last.spans.iter().any(|span| !span.content.trim().is_empty()))
 }
 
 fn render_document(
@@ -275,8 +324,8 @@ fn render_document(
             .is_some_and(|line| line.spans.iter().any(|span| !span.content.trim().is_empty())),
         ..Default::default()
     };
-    while let Some(rows) = state.next(nodes, layout, prefix) {
-        out.extend(rows);
+    while let Some(rows) = state.next(nodes, layout, prefix, None) {
+        out.extend(rows.lines);
     }
 }
 
@@ -286,6 +335,68 @@ struct CodeRows {
     highlighter: Option<highlight::SourceHighlighter>,
     next_byte: usize,
     empty_pending: bool,
+    /// Rows of this block's complete lines, shared with later layouts through the cache.
+    cached: Option<CodeRowsEntry>,
+    /// Lines of `cached` that this layout replays instead of highlighting.
+    replay_lines: usize,
+    /// `cached` gained lines since its highlighter state was recorded.
+    resume_stale: bool,
+}
+
+/// Most recently laid out code blocks. A streaming fence is laid out again on every frame while
+/// it grows; its complete lines never change, so only new lines are highlighted and wrapped.
+#[derive(Default)]
+pub(crate) struct CodeRowsCache {
+    entries: Vec<CodeRowsEntry>,
+}
+
+const CODE_ROWS_CACHE_ENTRIES: usize = 4;
+const CODE_ROWS_CACHE_MAX_SOURCE_BYTES: usize = 512 * 1024;
+
+struct CodeRowsEntry {
+    language: String,
+    width: u16,
+    bg: Option<Color>,
+    /// The complete lines laid out so far, each ending with a newline.
+    source: String,
+    lines: Vec<CachedCodeLine>,
+    /// Highlighter state after `source`.
+    resume: Option<highlight::SourceHighlightSnapshot>,
+    /// False once a cancelled layout left the entry incomplete.
+    valid: bool,
+}
+
+struct CachedCodeLine {
+    wrapped: Vec<Line<'static>>,
+    ends_nonblank: Option<bool>,
+}
+
+impl CodeRowsCache {
+    fn take(&mut self, code: &str, language: &str, layout: Layout<'_>) -> Option<CodeRowsEntry> {
+        let index = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.width == layout.width
+                    && entry.bg == layout.bg
+                    && entry.language == language
+                    && code.starts_with(entry.source.as_str())
+            })
+            .max_by_key(|(_, entry)| entry.source.len())
+            .map(|(index, _)| index)?;
+        Some(self.entries.remove(index))
+    }
+
+    fn store(&mut self, entry: CodeRowsEntry) {
+        if !entry.valid || entry.source.len() > CODE_ROWS_CACHE_MAX_SOURCE_BYTES {
+            return;
+        }
+        if self.entries.len() >= CODE_ROWS_CACHE_ENTRIES {
+            self.entries.remove(0);
+        }
+        self.entries.push(entry);
+    }
 }
 
 impl CodeRows {
@@ -308,31 +419,110 @@ impl CodeRows {
         let label = if language.is_empty() { "code" } else { &language };
         let line = Line::from(Span::styled(label.to_owned(), MarkdownStyle::code_label()));
         let empty_pending = code.is_empty() || code.ends_with('\n');
-        (line, Self { code, language, highlighter: None, next_byte: 0, empty_pending })
+        (
+            line,
+            Self {
+                code,
+                language,
+                highlighter: None,
+                next_byte: 0,
+                empty_pending,
+                cached: None,
+                replay_lines: 0,
+                resume_stale: false,
+            },
+        )
     }
 
-    fn next(&mut self, prefix: &str, layout: Layout<'_>) -> Option<Vec<Line<'static>>> {
-        let line = if self.next_byte < self.code.len() {
+    /// Continue from the longest cached layout of this block's leading lines.
+    fn resume_from(&mut self, cache: &mut CodeRowsCache, layout: Layout<'_>) {
+        let entry =
+            cache.take(&self.code, &self.language, layout).unwrap_or_else(|| CodeRowsEntry {
+                language: self.language.clone(),
+                width: layout.width,
+                bg: layout.bg,
+                source: String::new(),
+                lines: Vec::new(),
+                resume: None,
+                valid: true,
+            });
+        self.replay_lines = entry.lines.len();
+        self.cached = Some(entry);
+    }
+
+    fn highlighter(&mut self) -> &mut highlight::SourceHighlighter {
+        let resume = self.cached.as_ref().and_then(|entry| entry.resume.as_ref());
+        let language = (!self.language.is_empty()).then_some(self.language.as_str());
+        self.highlighter.get_or_insert_with(|| {
+            resume.map_or_else(
+                || highlight::SourceHighlighter::for_code(language),
+                highlight::SourceHighlighter::resume,
+            )
+        })
+    }
+
+    fn next(&mut self, prefix: &str, layout: Layout<'_>) -> Option<DocumentRows> {
+        if self.next_byte < self.code.len() {
             let rest = &self.code[self.next_byte..];
             let bytes = rest.find('\n').map_or(rest.len(), |at| at + 1);
+            if let Some(entry) = &self.cached
+                && let Some(cached) = entry.lines.get(entry.lines.len() - self.replay_lines)
+            {
+                self.next_byte += bytes;
+                self.replay_lines -= 1;
+                return Some(DocumentRows {
+                    lines: Vec::new(),
+                    wrapped: Some(cached.wrapped.clone()),
+                    replayed_ends_nonblank: cached.ends_nonblank,
+                });
+            }
+            let source_line = rest[..bytes].to_owned();
             self.next_byte += bytes;
-            let highlighter = self.highlighter.get_or_insert_with(|| {
-                highlight::SourceHighlighter::for_code(
-                    (!self.language.is_empty()).then_some(self.language.as_str()),
-                )
-            });
-            highlighter.line(&rest[..bytes], true).unwrap_or_default()
-        } else if std::mem::take(&mut self.empty_pending) {
-            self.highlighter.get_or_insert_with(|| {
-                highlight::SourceHighlighter::for_code(
-                    (!self.language.is_empty()).then_some(self.language.as_str()),
-                )
-            });
-            Line::default()
-        } else {
-            return None;
-        };
-        Some(prefix_block_lines(vec![line], prefix, layout.width, layout.bg))
+            let complete = source_line.ends_with('\n');
+            if !complete {
+                // Only complete lines are cached; record the state this partial line starts from.
+                self.record_resume_state();
+            }
+            let line = self.highlighter().line(&source_line, true).unwrap_or_default();
+            let lines = prefix_block_lines(vec![line], prefix, layout.width, layout.bg);
+            let Some(entry) = self.cached.as_mut() else {
+                return Some(DocumentRows::logical(lines, None));
+            };
+            let wrapped = wrap_lines_with_control(&lines, layout.width, layout.control);
+            if layout.control.cancelled() {
+                entry.valid = false;
+            } else if complete {
+                entry.source.push_str(&source_line);
+                entry.lines.push(CachedCodeLine {
+                    wrapped: wrapped.clone(),
+                    ends_nonblank: ends_nonblank(&lines),
+                });
+                self.resume_stale = true;
+            }
+            return Some(DocumentRows::logical(lines, Some(wrapped)));
+        }
+        if std::mem::take(&mut self.empty_pending) {
+            // Resolve the syntax even for an empty block so unknown languages are still reported.
+            self.highlighter();
+            let lines = prefix_block_lines(vec![Line::default()], prefix, layout.width, layout.bg);
+            return Some(DocumentRows::logical(lines, None));
+        }
+        None
+    }
+
+    fn record_resume_state(&mut self) {
+        if std::mem::take(&mut self.resume_stale)
+            && let (Some(entry), Some(highlighter)) = (&mut self.cached, &self.highlighter)
+        {
+            entry.resume = Some(highlighter.snapshot());
+        }
+    }
+
+    fn finish(mut self, cache: &mut CodeRowsCache) {
+        self.record_resume_state();
+        if let Some(entry) = self.cached {
+            cache.store(entry);
+        }
     }
 }
 

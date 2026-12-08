@@ -17,7 +17,9 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::collections::{BTreeSet, VecDeque};
 use std::error::Error;
 use std::fmt;
-use std::io::{Stdout, Write};
+use std::io::Write;
+
+use super::frame_writer::{FrameWriter, StdoutFrame};
 
 type InlineTerminal<I> =
     Terminal<super::tracked_cursor_backend::TrackedCursorBackend<<I as TerminalIo>::Backend>>;
@@ -38,20 +40,20 @@ pub(super) trait TerminalIo: Clone {
 pub(crate) struct NativeTerminalIo;
 
 impl TerminalIo for NativeTerminalIo {
-    type Backend = CrosstermBackend<Stdout>;
+    type Backend = CrosstermBackend<FrameWriter>;
     fn backend(&self) -> Self::Backend {
-        CrosstermBackend::new(std::io::stdout())
+        CrosstermBackend::new(FrameWriter)
     }
     fn snapshot(&self) -> anyhow::Result<TerminalSnapshot> {
         TerminalSnapshot::current("failed to read terminal size")
     }
     fn move_cursor(&self, position: Position) -> anyhow::Result<()> {
-        let mut stdout = std::io::stdout();
+        let mut stdout = FrameWriter;
         queue!(stdout, MoveTo(position.x, position.y)).context("failed to queue cursor move")?;
         stdout.flush().context("failed to flush cursor move")
     }
     fn clear_lines(&self, rows: std::ops::Range<u16>) -> anyhow::Result<()> {
-        let mut stdout = std::io::stdout();
+        let mut stdout = FrameWriter;
         for row in rows {
             queue!(stdout, MoveTo(0, row), Clear(ClearType::CurrentLine))
                 .context("failed to queue bounded inline clear")?;
@@ -59,7 +61,7 @@ impl TerminalIo for NativeTerminalIo {
         stdout.flush().context("failed to flush bounded inline clear")
     }
     fn append_blank_lines(&self, bottom: u16, rows: u16) -> anyhow::Result<()> {
-        let mut stdout = std::io::stdout();
+        let mut stdout = FrameWriter;
         queue!(stdout, MoveTo(0, bottom)).context("failed to move cursor before owned growth")?;
         for _ in 0..rows {
             queue!(stdout, Print("\r\n")).context("failed to queue owned growth newline")?;
@@ -67,16 +69,22 @@ impl TerminalIo for NativeTerminalIo {
         stdout.flush().context("failed to flush owned growth newlines")
     }
     fn purge(&self) -> anyhow::Result<()> {
-        let mut stdout = std::io::stdout();
+        let mut stdout = FrameWriter;
         stdout
             .write_all(PURGE_REPLAY_CLEAR_ANSI.as_bytes())
             .context("failed to queue purge replay clear")?;
         stdout.flush().context("failed to flush purge replay clear")
     }
     fn synchronized<T>(&self, draw: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
-        std::io::stdout()
+        // One frame write per draw: the backend and the operations above share the buffer.
+        let frame = StdoutFrame::begin();
+        let drawn = FrameWriter
             .sync_update(|_| draw())
-            .context("failed synchronized inline chat terminal update")?
+            .context("failed synchronized inline chat terminal update");
+        let written = frame.finish().context("failed to write inline chat terminal frame");
+        let drawn = drawn?;
+        written?;
+        drawn
     }
 }
 pub(super) const PURGE_REPLAY_CLEAR_ANSI: &str = "\x1b[r\x1b[0m\x1b[H\x1b[2J\x1b[3J\x1b[H";
@@ -93,7 +101,7 @@ impl TerminalSnapshot {
     }
 
     fn current(context: &'static str) -> anyhow::Result<Self> {
-        let (width, height) = crossterm::terminal::size().with_context(|| context)?;
+        let (width, height) = super::console_size::terminal_size().with_context(|| context)?;
         Ok(Self::new(width, height))
     }
 }
@@ -454,8 +462,9 @@ impl<I: TerminalIo> ChatTerminal<I> {
         F: FnOnce(&mut ratatui::Frame<'_>, Rect),
     {
         self.io.clone().synchronized(|| -> anyhow::Result<ChatDrawOutcome> {
+            // Every step checks the terminal size before it writes, so the draw reads the size
+            // only where output follows.
             let snapshot = chat_frame.terminal;
-            ensure_terminal_snapshot(&self.io, snapshot, "draw_start")?;
             // Insert history before allocating the live viewport. A full-height
             // live window must not consume the capacity needed to restore scrollback.
             if self.has_pending_history_rows() {
@@ -512,7 +521,6 @@ impl<I: TerminalIo> ChatTerminal<I> {
         anchor_area: Option<Rect>,
         snapshot: TerminalSnapshot,
     ) -> anyhow::Result<()> {
-        ensure_terminal_snapshot(&self.io, snapshot, "ensure_inline_terminal_height")?;
         let screen_height = snapshot.height;
         let next_height = desired_height.max(1).min(screen_height);
         let current_anchor = self.state.area;
@@ -522,6 +530,7 @@ impl<I: TerminalIo> ChatTerminal<I> {
         if self.terminal.is_some() && self.state.height() == next_height && !anchor_changed {
             return Ok(());
         }
+        ensure_terminal_snapshot(&self.io, snapshot, "ensure_inline_terminal_height")?;
 
         let anchor = anchor_area.or(self.state.area);
         let cursor_y =
@@ -1496,6 +1505,29 @@ mod tests {
             previous = Some(positions[0]);
         }
     }
+    #[test]
+    fn a_frame_reads_the_terminal_size_only_before_it_writes() {
+        let io = super::test_io::TestIo::new(32, 10);
+        let mut owner = ChatTerminal::with_io(0, io.clone());
+        let live = text_rows(&["draft", "status"]);
+        owner_draw(&mut owner, &io, &live);
+
+        // One read builds the request; the viewport draw checks before and after it writes.
+        io.take_size_reads();
+        owner_draw(&mut owner, &io, &live);
+        assert_eq!(io.take_size_reads(), 3);
+
+        // Inserting history and growing the viewport still check before they write.
+        owner.queue_static_history(history_batch(
+            HistoryBatchKind::Normal,
+            &text_rows(&["history"]),
+            output_id(),
+        ));
+        owner_draw(&mut owner, &io, &text_rows(&["draft", "status", "grown"]));
+        assert!(io.take_size_reads() > 3);
+        assert_once_in_order(&io, &text_rows(&["history", "draft", "status", "grown"]));
+    }
+
     #[test]
     fn queued_history_preserves_live_cells_and_clears_shrunken_rows() {
         for (screen_height, height, seed, expected_top) in

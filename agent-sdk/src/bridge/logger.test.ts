@@ -172,7 +172,7 @@ test("a turn error from an interrupted turn is not a warning in the default log"
         for (const row of ${JSON.stringify(cases)}) {
           logBridgeEventSent({ event: "turn_error", session_id: row.sessionId,
             message: "supplied turn failure", ...(row.errorKind ? { error_kind: row.errorKind } : {}),
-            ...(row.reason ? { terminal_reason: row.reason } : {}) }, row.requestId, 100);
+            ...(row.reason ? { terminal_reason: row.reason } : {}) }, row.requestId, "{}");
         }
       `,
       );

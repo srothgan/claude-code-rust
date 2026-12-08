@@ -63,6 +63,10 @@ pub struct App {
     pub(crate) session_picker: SessionPickerState,
     /// Deterministic measurement state for the future mutable chat region.
     pub(crate) chat_render: ChatRenderState,
+    /// Layout of recently drawn code blocks, reused while a streaming fence grows.
+    pub(crate) code_rows_cache: crate::ui::CodeRowsCache,
+    /// Markdown handoff checks between text blocks, reused until a block's source changes.
+    pub(crate) assistant_handoff_memo: crate::ui::AssistantHandoffMemo,
     /// Active `@` file mention autocomplete state.
     pub(crate) mention: Option<mention::MentionState>,
     /// Visual-only literal `@` mentions committed by the user.
@@ -277,6 +281,8 @@ impl App {
             recent_sessions: Vec::new(),
             session_picker: SessionPickerState::default(),
             chat_render: ChatRenderState::default(),
+            code_rows_cache: crate::ui::CodeRowsCache::default(),
+            assistant_handoff_memo: crate::ui::AssistantHandoffMemo::default(),
             copy_picker: None,
             history_export: None,
             diff_view: None,

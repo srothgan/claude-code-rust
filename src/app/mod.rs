@@ -363,7 +363,7 @@ fn update_pending_surface(
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
 ) -> anyhow::Result<()> {
     let (width, height) =
-        crossterm::terminal::size().context("failed to read terminal size before draw")?;
+        terminal_runtime::terminal_size().context("failed to read terminal size before draw")?;
     events::reconcile_terminal_size(app, width, height);
     terminal_runtime.apply_surface_rebuilds(app)?;
     if terminal_runtime.has_pending_surface_work(app) {

@@ -196,6 +196,8 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         recent_sessions: Vec::new(),
         session_picker: SessionPickerState::default(),
         chat_render: super::ChatRenderState::default(),
+        code_rows_cache: crate::ui::CodeRowsCache::default(),
+        assistant_handoff_memo: crate::ui::AssistantHandoffMemo::default(),
         copy_picker: None,
         history_export: None,
         diff_view: None,
@@ -368,6 +370,19 @@ mod tests;
 #[cfg(test)]
 #[path = "connection_audit_tests.rs"]
 mod audit_tests;
+
+/// Decodes one bridge stdout line the way the reader task does for session
+/// updates: JSON parse into the wire types, then mapping into model types.
+#[cfg(test)]
+pub(crate) fn decode_session_update_line(line: &str) -> Option<ClientEvent> {
+    let envelope: crate::agent::wire::EventEnvelope = serde_json::from_str(line).ok()?;
+    let crate::agent::wire::BridgeEvent::SessionUpdate { session_id, update } = envelope.event
+    else {
+        return None;
+    };
+    type_converters::map_session_update(update)
+        .map(|update| ClientEvent::SessionUpdate { session_id, update })
+}
 
 #[cfg(test)]
 pub(crate) async fn dispatch_test_event(payload: serde_json::Value) -> ClientEvent {
