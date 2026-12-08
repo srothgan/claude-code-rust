@@ -54,3 +54,6 @@ node_modules/
 /recordings/inspection/
 
 .codegraph/
+
+# Benchmark results
+/perf-results/
