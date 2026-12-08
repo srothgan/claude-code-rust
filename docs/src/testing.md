@@ -8,6 +8,7 @@ Run commands from the repository root unless a section says otherwise. Complete 
 | --- | --- | --- |
 | Rust | Format, Clippy, all-feature tests and locked dependency fetch | Rustfmt, Clippy, Test Ubuntu, Lockfile in `pr.yml` |
 | Terminal input, layout or lifecycle | Rust checks plus relevant real-terminal regressions | Terminal tests in `pr.yml` |
+| Streaming, layout or drawing hot paths | Rust checks plus a render benchmark comparison against `main` | None; run it locally |
 | TypeScript bridge | Build, tests, lint, Knip and direct-dependency audit | `_agent-sdk.yml` |
 | Rust/bridge protocol | Both language suites and the affected end-to-end behavior | Rust and Agent SDK jobs |
 | Cargo dependency graph | Dependency policy and advisory checks | Cargo Deny jobs in `pr.yml` |
@@ -68,6 +69,32 @@ cargo test --locked --all-features --test terminal_resize -- --ignored system_cl
 ```
 
 Linux CI supplies a display through Xvfb for that test. Keep tests synchronized on emitted events or persisted results; a cosmetic status message or an arbitrary delay does not prove that an operation finished.
+
+## Rendering performance
+
+The render benchmark in [chat_session_render_bench.rs](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session_render_bench.rs) feeds real bridge JSON lines through the same stages as the app: decode (wire parse and model mapping), ingest (`handle_client_event`) and one frame per event (`schedule_animation_frame`, `apply_rebuild` and `ChatTerminalSession::update`) against the in-memory `TestIo` terminal at 120x40, with 24-byte text deltas. Drawing after every event is the worst case of the real loop, which draws once per drain of ready events.
+
+It is ignored by default. Record a baseline on `main`, then compare your branch against it on the same machine:
+
+```bash
+RENDER_BENCH_JSON=target/render-bench/baseline.json cargo test --release --lib render_bench -- --ignored --nocapture --test-threads=1
+RENDER_BENCH_BASELINE=target/render-bench/baseline.json cargo test --release --lib render_bench -- --ignored --nocapture --test-threads=1
+```
+
+`RENDER_BENCH_BYTES` sets the streamed size of the prose and code fence scenarios (default 50000). A smaller value such as 15000 gives a quick check, but a comparison only matches a baseline of the same size.
+
+| Scenario | What it streams |
+| --- | --- |
+| `prose` | One long markdown answer of paragraphs |
+| `code_fence` | One long fenced code block, which cannot split into smaller blocks while it streams |
+| `tools` | 40 tool calls in an empty transcript |
+| `tools_history` | The same 40 tool calls after 150 committed turns |
+
+Times are mean microseconds per event. `growth` divides the frame mean of the last 10% of events by that of the first 10%: near 1x, a frame costs the same at the end of a long reply as at the start. `tools_history` close to `tools` means frame cost does not depend on the transcript length. Check growth as well as the means, since a change can keep the mean while making long replies slower.
+
+Absolute times depend on the machine and its load. Compare runs made back to back on the same machine, and rerun a scenario that moves without a related change. The benchmark does not cover the bridge or the real stdout path: frame times include the `TestIo` backend recording cells, not console writes. Check changes to terminal output manually in Windows Terminal, conhost and a Unix terminal.
+
+Caches that make frames cheaper must not change what is drawn. Pair each one with a test that compares cached and uncached output, as `cached_code_rows_match_uncached_layout_while_a_fence_streams` in [markdown.rs](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown.rs) does for streaming code fences.
 
 ## TypeScript bridge
 

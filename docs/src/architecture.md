@@ -31,6 +31,18 @@ Support commands such as `doctor`, CLI help, completions and manual generation t
 5. Rendering projects the canonical transcript into terminal rows. Finished output enters terminal scrollback; the live reply, composer and footer remain in the active area.
 6. A permission answer or other interaction travels back through the command path. Completion, cancellation and failure are handled by their lifecycle owners, rather than inferred from displayed text.
 
+## Streaming and drawing
+
+A streamed reply reaches the screen in small text deltas, so this path runs many times per second and its cost decides how the app keeps up.
+
+1. The bridge writes each SDK event as one NDJSON line. Diagnostic records, including their sizes and failure classifications, are built only when their log level is enabled.
+2. A Rust reader task parses each line, converts it into model types and sends it to the main loop over a channel.
+3. The main loop applies ready events in rounds, up to 64 rounds between frames, so a burst of deltas leads to one frame, not one frame per delta.
+4. A frame lays out only the live part of the transcript. Committed history is already in the terminal's scrollback and is skipped, and a streaming code block reuses the rows of its completed lines, so the cost of a frame does not grow with the transcript or with the block being streamed.
+5. The frame is drawn inside a synchronized update and written to stdout in one write when the update ends. The terminal size is read only where a draw needs it.
+
+The [render benchmark](testing.md#rendering-performance) measures steps 2 to 4. The rules each cache must follow are in [Streaming render cost](subsystems.md#streaming-render-cost).
+
 ## Where a change belongs
 
 | Change | Start here | Relevant coverage |
