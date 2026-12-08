@@ -118,6 +118,22 @@ impl LiveRowsCursor {
             let role = app.transcript.messages[msg_idx].role.clone();
             let block_kind = message_block_kind(&role);
             let rendered_message = match role {
+                MessageRole::Assistant
+                    if self.assistant.is_none()
+                        && assistant_message_is_committed(app, msg_idx, excluded_ids) =>
+                {
+                    #[cfg(all(test, debug_assertions))]
+                    assert_committed_assistant_renders_nothing(
+                        app,
+                        msg_idx,
+                        width,
+                        excluded_ids,
+                        self.previous_block_kind,
+                        control,
+                    );
+                    self.next_message += 1;
+                    RenderedMessageRows::skipped_transcript_content()
+                }
                 MessageRole::Assistant => {
                     let assistant = self.assistant.get_or_insert_with(|| {
                         Box::new(AssistantRowsCursor::new(
@@ -271,6 +287,62 @@ fn render_user_system_live_rows(
             commit_ready,
         },
     )
+}
+
+/// Whether every row an assistant message can render is already in scrollback: its bottom padding
+/// and each block that renders an item. A block added after the message was committed, such as
+/// the result of a detached tool, keeps the message on the full path. Skipping committed messages
+/// avoids building and discarding the render items of all finished messages on each frame.
+fn assistant_message_is_committed(
+    app: &App,
+    msg_idx: usize,
+    excluded_ids: &BTreeSet<HistoryOutputId>,
+) -> bool {
+    let message = &app.transcript.messages[msg_idx];
+    excluded_ids.contains(&HistoryOutputId::AssistantPadding(message.id))
+        && message.blocks.iter().all(|block| match block {
+            MessageBlock::Text(text) => {
+                text.text.is_empty() || excluded_ids.contains(&HistoryOutputId::Block(text.id))
+            }
+            MessageBlock::Notice(notice) => {
+                excluded_ids.contains(&HistoryOutputId::Block(notice.id))
+            }
+            MessageBlock::BtwExchange(exchange) => {
+                excluded_ids.contains(&HistoryOutputId::Block(exchange.id))
+            }
+            MessageBlock::ToolCall(tool) => {
+                tool.display().hidden_unless_focused_interaction()
+                    || excluded_ids.contains(&HistoryOutputId::ToolCall(tool.id.clone()))
+            }
+            MessageBlock::ToolResult { id, tool } => {
+                tool.display().hidden_unless_focused_interaction()
+                    || excluded_ids.contains(&HistoryOutputId::Block(*id))
+            }
+            MessageBlock::Welcome(_)
+            | MessageBlock::ImageAttachment(_)
+            | MessageBlock::UserDialog(_) => true,
+        })
+}
+
+#[cfg(all(test, debug_assertions))]
+fn assert_committed_assistant_renders_nothing(
+    app: &mut App,
+    msg_idx: usize,
+    width: u16,
+    excluded_ids: &BTreeSet<HistoryOutputId>,
+    previous: Option<TopLevelInlineBlockKind>,
+    control: &LayoutControl<'_>,
+) {
+    let current_mode_id =
+        app.session_runtime.mode.as_ref().map(|mode| mode.current_mode_id.clone());
+    let mut cursor = AssistantRowsCursor::new(app, msg_idx, excluded_ids, previous, control);
+    let mut had_transcript_content = false;
+    while !cursor.finished {
+        let rendered = cursor.next(app, width, current_mode_id.as_deref(), control);
+        assert!(rendered.rows.is_empty(), "committed assistant message {msg_idx} rendered rows");
+        had_transcript_content |= rendered.had_transcript_content;
+    }
+    assert!(had_transcript_content || control.cancelled());
 }
 
 fn message_has_pending_user_dialog(message: &ChatMessage) -> bool {

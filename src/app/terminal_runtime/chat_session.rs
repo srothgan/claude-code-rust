@@ -271,10 +271,11 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             app.chat_render.viewport.pause();
         }
         let base_excluded_ids = self.base_history_excluded_ids();
+        let reading_excluded_ids = BTreeSet::new();
         let serialization_excluded_ids = if app.chat_render.viewport.is_reading() {
-            BTreeSet::new()
+            &reading_excluded_ids
         } else {
-            base_excluded_ids.clone()
+            &base_excluded_ids
         };
         let snapshot = TerminalSnapshot::new(width, terminal_height);
         let observed_resize = Cell::new(None);
@@ -299,7 +300,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             |budget| LayoutControl::with_budget(&check_size, budget),
         );
         let Some(serialized_rows) =
-            self.prepare_rows(app, width, &serialization_excluded_ids, &control)
+            self.prepare_rows(app, width, serialization_excluded_ids, &control)
         else {
             return Ok(());
         };
