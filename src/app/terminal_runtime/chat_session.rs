@@ -21,6 +21,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -436,15 +437,17 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             !preparation.finished || preparation.reading != app.chat_render.viewport.is_reading()
         });
         if !layout_pending && app.chat_render.viewport.is_reading() {
-            history_plan.live_rows = self.preparation.as_ref().map_or_else(
-                || serialized_rows.rows().to_vec(),
-                |preparation| preparation.reading_rows.rows().to_vec(),
-            );
+            history_plan.live_rows = self
+                .preparation
+                .as_ref()
+                .map_or(Cow::Borrowed(serialized_rows.rows()), |preparation| {
+                    Cow::Owned(preparation.reading_rows.rows().to_vec())
+                });
             history_plan.excluded_rows = 0;
         }
         // Owned separately so the plan can hand over its history action while rows are drawn.
         let live_rows = std::mem::take(&mut history_plan.live_rows);
-        let live_rows = live_rows.as_slice();
+        let live_rows = live_rows.as_ref();
         let reading_rows = self
             .preparation
             .as_ref()
@@ -554,12 +557,12 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
     }
 
-    fn prepare_history_flush(
+    fn prepare_history_flush<'rows>(
         &mut self,
-        serialized_rows: &SerializedLiveRows,
+        serialized_rows: &'rows SerializedLiveRows,
         width: u16,
         base_excluded_ids: BTreeSet<HistoryOutputId>,
-    ) -> HistoryFlushPlan {
+    ) -> HistoryFlushPlan<'rows> {
         let width = width.max(1);
         if !self.history.is_synced() {
             return self.prepare_replay_history_flush(serialized_rows, width, base_excluded_ids);
@@ -574,12 +577,12 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         excluded_ids
     }
 
-    fn prepare_replay_history_flush(
+    fn prepare_replay_history_flush<'rows>(
         &mut self,
-        serialized_rows: &SerializedLiveRows,
+        serialized_rows: &'rows SerializedLiveRows,
         width: u16,
         base_excluded_ids: BTreeSet<HistoryOutputId>,
-    ) -> HistoryFlushPlan {
+    ) -> HistoryFlushPlan<'rows> {
         if self.terminal.is_replay_active() {
             if !self.terminal.active_replay_matches_width(width) {
                 self.terminal.cancel_replay();
@@ -622,7 +625,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         serialized_rows: &SerializedLiveRows,
         width: u16,
         base_excluded_ids: BTreeSet<HistoryOutputId>,
-    ) -> HistoryFlushPlan {
+    ) -> HistoryFlushPlan<'_> {
         let candidate_batches =
             build_static_history_batches(serialized_rows, width, &base_excluded_ids);
         if candidate_batches.is_empty() {
@@ -837,7 +840,7 @@ struct PreparedDrawLog<'a> {
     layout_plan: MutableLayoutPlan,
     composer: &'a ComposerSurface,
     visible_composer_row_count: usize,
-    history_plan: &'a HistoryFlushPlan,
+    history_plan: &'a HistoryFlushPlan<'a>,
 }
 
 fn complete_draw(app: &mut App, completion: DrawCompletion) {
@@ -938,8 +941,8 @@ impl HistoryCommitState {
     }
 }
 
-struct HistoryFlushPlan {
-    live_rows: Vec<Line<'static>>,
+struct HistoryFlushPlan<'rows> {
+    live_rows: Cow<'rows, [Line<'static>]>,
     excluded_rows: usize,
     excluded_ids: BTreeSet<HistoryOutputId>,
     action: HistoryFlushAction,
@@ -947,9 +950,9 @@ struct HistoryFlushPlan {
     full_rebuild: bool,
 }
 
-impl HistoryFlushPlan {
+impl<'rows> HistoryFlushPlan<'rows> {
     fn new(
-        live_rows: Vec<Line<'static>>,
+        live_rows: Cow<'rows, [Line<'static>]>,
         excluded_rows: usize,
         excluded_ids: BTreeSet<HistoryOutputId>,
         action: HistoryFlushAction,
@@ -984,7 +987,7 @@ fn history_flush_without_action(
     serialized_rows: &SerializedLiveRows,
     excluded_ids: BTreeSet<HistoryOutputId>,
     full_rebuild: bool,
-) -> HistoryFlushPlan {
+) -> HistoryFlushPlan<'_> {
     let live_rows = serialized_rows.rows_excluding_ids(&excluded_ids);
     HistoryFlushPlan::new(
         live_rows,

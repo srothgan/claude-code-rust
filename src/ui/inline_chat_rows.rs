@@ -1381,7 +1381,7 @@ fn render_assistant_item(
                 app.chat_render.terminal_size().height,
             );
             loop {
-                let Some(super::markdown::DocumentRows { mut lines, mut wrapped }) = cursor
+                let Some(super::markdown::DocumentRows { mut lines, mut wrapped, .. }) = cursor
                     .next_rows(text, content_width, None, true, control, &mut app.code_rows_cache)
                 else {
                     break;

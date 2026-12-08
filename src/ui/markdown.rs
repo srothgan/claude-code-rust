@@ -426,6 +426,8 @@ mod tests {
     #[test]
     fn cached_code_rows_match_uncached_layout_while_a_fence_streams() {
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
+        // Replayed code rows come back wrapped only, so compare the wrapped rows of each step.
+        let replayed = std::cell::Cell::new(0);
         let layout = |source: &str, width: u16, cache: Option<&mut CodeRowsCache>| {
             let mut cursor = DocumentCursor::new(source, &control);
             let mut rows = Vec::new();
@@ -434,6 +436,9 @@ mod tests {
                     while let Some(chunk) =
                         cursor.next_rows(source, width, None, true, &control, cache)
                     {
+                        if chunk.lines.is_empty() && chunk.wrapped.is_some() {
+                            replayed.set(replayed.get() + 1);
+                        }
                         let wrapped = chunk.wrapped.unwrap_or_else(|| {
                             super::super::wrap::wrap_lines_with_control(
                                 &chunk.lines,
@@ -441,14 +446,14 @@ mod tests {
                                 &control,
                             )
                         });
-                        rows.push((chunk.lines, wrapped));
+                        rows.push(wrapped);
                     }
                 }
                 None => {
                     while let Some(lines) = cursor.next(source, width, None, true, &control) {
                         let wrapped =
                             super::super::wrap::wrap_lines_with_control(&lines, width, &control);
-                        rows.push((lines, wrapped));
+                        rows.push(wrapped);
                     }
                 }
             }
@@ -474,5 +479,6 @@ mod tests {
                 );
             }
         }
+        assert!(replayed.get() > 0, "the cache replays code rows");
     }
 }

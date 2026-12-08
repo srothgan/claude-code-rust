@@ -148,8 +148,19 @@ pub(crate) struct DocumentCursor {
 
 /// One layout step: logical rows, plus their rows wrapped at the layout width when known.
 pub(crate) struct DocumentRows {
+    /// Empty when cached code rows are replayed: those come only wrapped, so a long fence is
+    /// not copied twice per frame. Code rows follow their label row, so no caller needs them to
+    /// trim leading blank rows.
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) wrapped: Option<Vec<Line<'static>>>,
+    /// Whether the last logical row of replayed code rows has visible text.
+    replayed_ends_nonblank: Option<bool>,
+}
+
+impl DocumentRows {
+    fn logical(lines: Vec<Line<'static>>, wrapped: Option<Vec<Line<'static>>>) -> Self {
+        Self { lines, wrapped, replayed_ends_nonblank: None }
+    }
 }
 
 impl DocumentCursor {
@@ -203,7 +214,10 @@ impl DocumentState {
         let mut out = Vec::new();
         if let Some(code) = &mut self.code {
             if let Some(rows) = code.next(prefix, layout) {
-                self.remember(&rows.lines);
+                match rows.replayed_ends_nonblank {
+                    Some(nonblank) => self.previous_nonblank = nonblank,
+                    None => self.remember(&rows.lines),
+                }
                 return Some(rows);
             }
             if let Some(code) = self.code.take()
@@ -250,7 +264,7 @@ impl DocumentState {
             self.plain(nodes, layout, prefix, &mut out);
         }
         self.remember(&out);
-        Some(DocumentRows { lines: out, wrapped: None })
+        Some(DocumentRows::logical(out, None))
     }
 
     fn plain(
@@ -288,10 +302,14 @@ impl DocumentState {
     }
 
     fn remember(&mut self, rows: &[Line<'static>]) {
-        if let Some(last) = rows.last() {
-            self.previous_nonblank = last.spans.iter().any(|span| !span.content.trim().is_empty());
+        if let Some(nonblank) = ends_nonblank(rows) {
+            self.previous_nonblank = nonblank;
         }
     }
+}
+
+fn ends_nonblank(rows: &[Line<'static>]) -> Option<bool> {
+    rows.last().map(|last| last.spans.iter().any(|span| !span.content.trim().is_empty()))
 }
 
 fn render_document(
@@ -349,8 +367,8 @@ struct CodeRowsEntry {
 }
 
 struct CachedCodeLine {
-    lines: Vec<Line<'static>>,
     wrapped: Vec<Line<'static>>,
+    ends_nonblank: Option<bool>,
 }
 
 impl CodeRowsCache {
@@ -453,8 +471,9 @@ impl CodeRows {
                 self.next_byte += bytes;
                 self.replay_lines -= 1;
                 return Some(DocumentRows {
-                    lines: cached.lines.clone(),
+                    lines: Vec::new(),
                     wrapped: Some(cached.wrapped.clone()),
+                    replayed_ends_nonblank: cached.ends_nonblank,
                 });
             }
             let source_line = rest[..bytes].to_owned();
@@ -467,23 +486,26 @@ impl CodeRows {
             let line = self.highlighter().line(&source_line, true).unwrap_or_default();
             let lines = prefix_block_lines(vec![line], prefix, layout.width, layout.bg);
             let Some(entry) = self.cached.as_mut() else {
-                return Some(DocumentRows { lines, wrapped: None });
+                return Some(DocumentRows::logical(lines, None));
             };
             let wrapped = wrap_lines_with_control(&lines, layout.width, layout.control);
             if layout.control.cancelled() {
                 entry.valid = false;
             } else if complete {
                 entry.source.push_str(&source_line);
-                entry.lines.push(CachedCodeLine { lines: lines.clone(), wrapped: wrapped.clone() });
+                entry.lines.push(CachedCodeLine {
+                    wrapped: wrapped.clone(),
+                    ends_nonblank: ends_nonblank(&lines),
+                });
                 self.resume_stale = true;
             }
-            return Some(DocumentRows { lines, wrapped: Some(wrapped) });
+            return Some(DocumentRows::logical(lines, Some(wrapped)));
         }
         if std::mem::take(&mut self.empty_pending) {
             // Resolve the syntax even for an empty block so unknown languages are still reported.
             self.highlighter();
             let lines = prefix_block_lines(vec![Line::default()], prefix, layout.width, layout.bg);
-            return Some(DocumentRows { lines, wrapped: None });
+            return Some(DocumentRows::logical(lines, None));
         }
         None
     }

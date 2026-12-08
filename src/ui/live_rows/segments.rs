@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use ratatui::text::Line;
@@ -67,21 +68,36 @@ impl SerializedLiveRows {
         Some(&self.rows[segment.start_row..segment.end_row])
     }
 
+    /// The rows of segments not fully excluded. Kept segments usually form one contiguous run
+    /// (history leaves from the front), which is borrowed instead of copied on every frame.
     pub(crate) fn rows_excluding_ids(
         &self,
         excluded_ids: &BTreeSet<HistoryOutputId>,
-    ) -> Vec<Line<'static>> {
-        let mut rows = Vec::new();
-        for segment in &self.segments {
-            if segment.ids.iter().all(|id| excluded_ids.contains(id)) {
-                continue;
+    ) -> Cow<'_, [Line<'static>]> {
+        let mut kept = self
+            .segments
+            .iter()
+            .filter(|segment| !segment.ids.iter().all(|id| excluded_ids.contains(id)))
+            .filter_map(|segment| {
+                self.segment_rows(segment).map(|_| segment.start_row..segment.end_row)
+            });
+        let Some(first) = kept.next() else {
+            return Cow::Borrowed(&[]);
+        };
+        let mut run = first;
+        let mut rows: Option<Vec<Line<'static>>> = None;
+        for range in kept {
+            if let Some(rows) = &mut rows {
+                rows.extend_from_slice(&self.rows[range]);
+            } else if range.start == run.end {
+                run.end = range.end;
+            } else {
+                let mut owned = self.rows[run.clone()].to_vec();
+                owned.extend_from_slice(&self.rows[range]);
+                rows = Some(owned);
             }
-            let Some(segment_rows) = self.segment_rows(segment) else {
-                continue;
-            };
-            rows.extend(segment_rows.iter().cloned());
         }
-        rows
+        rows.map_or(Cow::Borrowed(&self.rows[run]), Cow::Owned)
     }
 
     pub(crate) fn stable_row_count(&self) -> usize {
