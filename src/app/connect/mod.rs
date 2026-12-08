@@ -61,7 +61,10 @@ impl PrestartedBridge {
     #[must_use]
     pub fn start(launcher: BridgeLauncher) -> Self {
         let client = match BridgeClient::spawn(&launcher) {
-            Ok(client) => Some(client),
+            Ok(client) => {
+                crate::perf_trace::mark("bridge_spawned");
+                Some(client)
+            }
             Err(err) => {
                 tracing::warn!(
                     target: crate::logging::targets::BRIDGE_LIFECYCLE,

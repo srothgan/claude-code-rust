@@ -1,0 +1,23 @@
+[package]
+name = "claude-rs-perf"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "End-to-end performance benchmark for the claude-rs binary"
+
+# Standalone on purpose: its own lockfile and dependencies never touch the shipped crate.
+[workspace]
+
+[dependencies]
+anyhow = "1.0.105"
+portable-pty = "0.9"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+sysinfo = "0.38.4"
+tempfile = "3.27.0"
+vt100 = "0.18"
+which = "8.0.7"
+
+[profile.release]
+debug = false

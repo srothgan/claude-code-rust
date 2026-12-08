@@ -63,9 +63,24 @@ impl<W: Write> Write for FrameBuffer<W> {
     }
 }
 
+/// Process stdout that reports each write to the opt-in perf trace.
+struct CountingStdout(io::Stdout);
+
+impl Write for CountingStdout {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.0.write(buf)?;
+        crate::perf_trace::count_stdout_write(written);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
 thread_local! {
-    static STDOUT_FRAME: RefCell<FrameBuffer<io::Stdout>> =
-        RefCell::new(FrameBuffer::new(io::stdout()));
+    static STDOUT_FRAME: RefCell<FrameBuffer<CountingStdout>> =
+        RefCell::new(FrameBuffer::new(CountingStdout(io::stdout())));
 }
 
 /// Stdout through the thread's frame buffer. Writes outside an open frame go straight to stdout.

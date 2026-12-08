@@ -16,6 +16,7 @@ pub mod install_method;
 mod json_file;
 pub mod logging;
 mod markdown;
+pub mod perf_trace;
 pub mod permission_mode;
 pub mod session_config;
 pub mod ui;

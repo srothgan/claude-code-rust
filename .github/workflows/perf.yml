@@ -1,0 +1,106 @@
+name: Perf
+
+# Optional end-to-end benchmark (perf/). Never required: runs on demand or on PRs labeled
+# `perf`, compares the PR head with its base, and posts the table to the job summary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Base ref to compare against"
+        default: main
+        required: true
+      suite:
+        description: "Suite to run (startup, render, resize, input; empty for all)"
+        default: ""
+        required: false
+  pull_request:
+    branches: [main]
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ab:
+    name: A/B
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'perf')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: head
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: base
+          ref: ${{ github.event.pull_request.base.sha || inputs.base }}
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            head -> target
+            base -> target
+            head/perf -> target
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - name: Build base and head
+        shell: bash
+        run: |
+          cargo build --release --locked --manifest-path base/Cargo.toml
+          cargo build --release --locked --manifest-path head/Cargo.toml
+          cargo build --release --manifest-path head/perf/Cargo.toml
+      - name: Run A/B
+        shell: bash
+        env:
+          CLAUDE_RS_PERF_RUNTIME: node
+        run: |
+          suite=()
+          [ -n "${{ inputs.suite }}" ] && suite=(--suite "${{ inputs.suite }}")
+          mkdir -p perf-results
+          if [ ! -f base/src/perf_trace.rs ]; then
+            # Base predates the CLAUDE_RS_PERF_TRACE instrumentation and cannot be measured,
+            # so measure head alone as a baseline instead of comparing.
+            head/perf/target/release/claude-rs-perf run \
+              --bin head/target/release/claude-rs \
+              --runs 5 "${suite[@]}" \
+              --out perf-results/head.json | tee perf-results/head.txt
+            exit 0
+          fi
+          head/perf/target/release/claude-rs-perf ab \
+            --base base/target/release/claude-rs \
+            --head head/target/release/claude-rs \
+            --runs 5 "${suite[@]}" \
+            --out-dir perf-results
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Perf"
+            if [ -f perf-results/compare.md ]; then
+              cat perf-results/compare.md
+            elif [ -f perf-results/head.txt ]; then
+              echo "Base has no perf instrumentation, so head was measured alone (no comparison)."
+              echo '```'
+              cat perf-results/head.txt
+              echo '```'
+            else
+              echo "No results produced."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: perf-results
+          path: perf-results/
+          if-no-files-found: ignore

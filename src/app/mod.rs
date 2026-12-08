@@ -169,6 +169,7 @@ fn event_loop_interval() -> tokio::time::Interval {
 #[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
 pub async fn run_tui(app: &mut App) -> anyhow::Result<()> {
     let mut terminal_runtime = terminal_runtime::TerminalRuntime::bootstrap(app)?;
+    crate::perf_trace::mark("terminal_ready");
     let result = run_tui_loop(app, &mut terminal_runtime).await;
 
     if result.is_err() {
@@ -364,10 +365,14 @@ fn update_pending_surface(
 ) -> anyhow::Result<()> {
     let (width, height) =
         terminal_runtime::terminal_size().context("failed to read terminal size before draw")?;
+    let frame = crate::perf_trace::FrameTimer::start();
     events::reconcile_terminal_size(app, width, height);
     terminal_runtime.apply_surface_rebuilds(app)?;
     if terminal_runtime.has_pending_surface_work(app) {
         terminal_runtime.update_active_surface(app)?;
+    }
+    if let Some(frame) = frame {
+        frame.finish();
     }
     Ok(())
 }
@@ -497,7 +502,15 @@ fn handle_runtime_client_event(
         }
         _ => {}
     }
+    let perf_mark = match &event {
+        ClientEvent::Connected { .. } => Some("connected"),
+        ClientEvent::TurnComplete { .. } => Some("turn_complete"),
+        _ => None,
+    };
     events::handle_client_event(app, event);
+    if let Some(name) = perf_mark {
+        crate::perf_trace::mark(name);
+    }
     if invalidates_cached_chat_seed {
         terminal_runtime.invalidate_cached_chat_seed("external_terminal_owner");
     }
@@ -699,6 +712,10 @@ fn handle_terminal_input(
     captured: terminal_runtime::CapturedTerminalEvent,
 ) -> events::TerminalEventOutcome {
     let _time = input_clock::EventTime::enter(captured.received_at, input_event_now());
+    if matches!(&captured.event, crossterm::event::Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press)
+    {
+        crate::perf_trace::key_input(captured.received_at);
+    }
     events::handle_terminal_event(app, captured.event)
 }
 
