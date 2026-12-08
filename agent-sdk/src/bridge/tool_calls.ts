@@ -1,7 +1,7 @@
 import { proactiveNotification } from "./notifications.js";
 import type { TaskMetadata, ToolCall, ToolCallUpdateFields } from "../types.js";
 import { emitSessionUpdate } from "./events.js";
-import { bridgeLogger, LOG_TARGETS } from "./logger.js";
+import { bridgeLogger, diagnosticEnabled, LOG_TARGETS, type LogLevel } from "./logger.js";
 import type { SessionState } from "./session_lifecycle.js";
 import { asRecordOrNull } from "./shared.js";
 import { applyTaskLifecycleState, applyTaskToolResult } from "./tasks.js";
@@ -238,6 +238,9 @@ function logToolCallSubmitted(
   toolCall: ToolCall,
   updateKind: "initial" | "refresh",
 ): void {
+  if (!diagnosticEnabled("info")) {
+    return;
+  }
   bridgeLogger.info({
     target: LOG_TARGETS.APP_TOOL,
     eventName: "tool_call_submitted",
@@ -267,6 +270,15 @@ function logToolCallUpdateEmitted(
   updateKind: ToolUpdateKind,
 ): void {
   const nextStatus = fields.status ?? base?.status;
+  const level: LogLevel =
+    nextStatus === "failed" || nextStatus === "killed"
+      ? "warn"
+      : nextStatus === "completed"
+        ? "info"
+        : "debug";
+  if (!diagnosticEnabled(level)) {
+    return;
+  }
   const rawOutput = typeof fields.raw_output === "string" ? fields.raw_output : base?.raw_output;
   const failureKind = nextStatus === "failed" ? classifyFailureKind(rawOutput) : undefined;
   const commonEvent = {
@@ -292,20 +304,7 @@ function logToolCallUpdateEmitted(
       failure_kind: failureKind,
     },
   } as const;
-
-  if (nextStatus === "failed" || nextStatus === "killed") {
-    bridgeLogger.warn(commonEvent);
-    return;
-  }
-  if (nextStatus === "completed") {
-    bridgeLogger.info(commonEvent);
-    return;
-  }
-  if (nextStatus === "in_progress" || nextStatus === "pending") {
-    bridgeLogger.debug(commonEvent);
-    return;
-  }
-  bridgeLogger.debug(commonEvent);
+  bridgeLogger[level](commonEvent);
 }
 
 function emitInitialToolCall(
