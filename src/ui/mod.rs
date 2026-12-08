@@ -19,6 +19,7 @@ pub(crate) mod live_rows;
 mod markdown;
 pub(crate) use inline_chat_rows::AssistantHandoffMemo;
 pub(crate) use markdown::CodeRowsCache;
+pub(crate) use wrap::WrapMemo;
 mod message;
 pub(crate) mod message_layout;
 mod message_rows;

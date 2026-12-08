@@ -11,9 +11,7 @@ use crate::ui::inline_chat_rows::LiveRowBoundaryKind;
 use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
 use crate::ui::inline_chat_rows::{LiveRowsCursor, SerializedLiveRows};
 use crate::ui::input;
-use crate::ui::input_rows::{
-    blocked_input_lines, build_btw_status_rows, wrapped_composer_hint_rows,
-};
+use crate::ui::input_rows::{blocked_input_lines, build_btw_status_rows};
 use crate::ui::layout_control::LayoutControl;
 use crate::ui::theme;
 use anyhow::Context;
@@ -31,6 +29,15 @@ pub(super) struct ChatTerminalSession<I: TerminalIo = NativeTerminalIo> {
     terminal: ChatTerminal<I>,
     history: HistoryCommitState,
     preparation: Option<Box<ReplayPreparation>>,
+    composer_cache: Box<ComposerCache>,
+}
+
+/// Wrapped composer sections kept between frames, so a keystroke or spinner tick does not wrap
+/// sections whose text did not change.
+#[derive(Default)]
+pub(super) struct ComposerCache {
+    activity: crate::ui::activity_rows::ActivityRowsCache,
+    hints: crate::ui::WrapMemo,
 }
 
 struct ReplayPreparation {
@@ -151,6 +158,7 @@ impl ChatTerminalSession {
             terminal: ChatTerminal::new(owned_top),
             history: HistoryCommitState::default(),
             preparation: None,
+            composer_cache: Box::default(),
         }
     }
 }
@@ -429,7 +437,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         base_excluded_ids: Rc<BTreeSet<HistoryOutputId>>,
     ) -> anyhow::Result<()> {
         app.surface_dirty.chat.take_repaint();
-        let composer = Self::build_composer_surface(app, width);
+        let composer = Self::build_composer_surface(app, &mut self.composer_cache, width);
         let mut history_plan =
             self.prepare_history_flush(serialized_rows, width, base_excluded_ids);
         // Reading chooses the visible source window independently of restoring
@@ -707,14 +715,18 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         app.chat_render.invalidate_live_anchor();
     }
 
-    fn build_composer_surface(app: &mut App, width: u16) -> ComposerSurface {
-        let activity_rows =
-            crate::ui::activity_rows::build_activity_rows(app, width, crate::app::activity::now());
+    fn build_composer_surface(
+        app: &mut App,
+        cache: &mut ComposerCache,
+        width: u16,
+    ) -> ComposerSurface {
+        let activity_rows = cache.activity.rows(app, width, crate::app::activity::now());
         let activity_row_count = u16::try_from(activity_rows.len()).unwrap_or(u16::MAX);
-        let mut hint_rows = wrapped_composer_hint_rows(app, width);
+        let mut hint_lines = crate::ui::input_rows::build_composer_hint_rows(app);
         if app.chat_render.viewport.is_reading() {
-            hint_rows.extend(crate::ui::input_rows::reading_hint_rows(app, width));
+            hint_lines.push(crate::ui::input_rows::reading_hint_line(app));
         }
+        let hint_rows = cache.hints.wrap(hint_lines, width);
         let hint_row_count = u16::try_from(hint_rows.len()).unwrap_or(u16::MAX);
         let btw_rows = build_btw_status_rows(app, width);
         let btw_row_count = u16::try_from(btw_rows.len()).unwrap_or(u16::MAX);
@@ -1588,7 +1600,7 @@ fn preview_rows(rows: &[Line<'static>], limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     type ChatTerminalSession = super::ChatTerminalSession;
-    use super::{HistoryCommitState, MutableLayoutPlan};
+    use super::{ComposerCache, HistoryCommitState, MutableLayoutPlan};
     use crate::app::terminal_runtime::chat_terminal::ChatTerminal;
     use crate::app::{
         App, AppStatus, ChatMessage, ChatMessageId, FocusTarget, HistoryOutputId, MessageBlock,
@@ -1631,7 +1643,12 @@ mod tests {
     }
 
     fn session_with_history(history: HistoryCommitState) -> ChatTerminalSession {
-        ChatTerminalSession { terminal: ChatTerminal::new(0), history, preparation: None }
+        ChatTerminalSession {
+            terminal: ChatTerminal::new(0),
+            history,
+            preparation: None,
+            composer_cache: Box::default(),
+        }
     }
 
     #[test]
@@ -1831,7 +1848,11 @@ mod tests {
         terminal: &mut Terminal<TestBackend>,
         area: Rect,
     ) -> ComposerFrame {
-        let surface = ChatTerminalSession::build_composer_surface(app, area.width);
+        let surface = ChatTerminalSession::build_composer_surface(
+            app,
+            &mut ComposerCache::default(),
+            area.width,
+        );
         let layout = MutableLayoutPlan::new(&[], &surface, area.height);
         let (_, _, hints, _, editor, footer) = layout.areas(area);
         terminal

@@ -11,7 +11,7 @@ use unicode_width::UnicodeWidthStr;
 
 const MAX_PENDING_MESSAGE_PREVIEW_ROWS: usize = 3;
 
-pub(crate) fn reading_hint_rows(app: &App, width: u16) -> Vec<Line<'static>> {
+pub(crate) fn reading_hint_line(app: &App) -> Line<'static> {
     use crate::app::keymap::{AppAction, KeyAction, KeyContext};
     let bindings = app.keymap.help_bindings_for_context(KeyContext::ChatInput);
     let mut parts = vec!["Reading output".to_owned()];
@@ -30,10 +30,7 @@ pub(crate) fn reading_hint_rows(app: &App, width: u16) -> Vec<Line<'static>> {
             parts.push(format!("{keys} {label}"));
         }
     }
-    crate::ui::wrap::wrap_lines_to_physical_rows(
-        &[Line::from(Span::styled(parts.join(" · "), Style::default().fg(theme::DIM)))],
-        width,
-    )
+    Line::from(Span::styled(parts.join(" · "), Style::default().fg(theme::DIM)))
 }
 
 pub(crate) fn build_composer_hint_rows(app: &App) -> Vec<Line<'static>> {
@@ -89,10 +86,6 @@ pub(crate) fn build_composer_hint_rows(app: &App) -> Vec<Line<'static>> {
     }
 
     rows
-}
-
-pub(crate) fn wrapped_composer_hint_rows(app: &App, width: u16) -> Vec<Line<'static>> {
-    crate::ui::wrap::wrap_lines_to_physical_rows(&build_composer_hint_rows(app), width)
 }
 
 pub(crate) fn build_btw_status_rows(app: &App, width: u16) -> Vec<Line<'static>> {

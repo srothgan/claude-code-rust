@@ -42,7 +42,7 @@ fn admit(f: &mut SessionFixture, rx: &mut crate::agent::client::CommandReceiver)
     verb
 }
 fn activity(f: &mut SessionFixture) -> Vec<String> {
-    let count = ChatTerminalSession::build_composer_surface(&mut f.app, 120).activity_rows.len();
+    let count = ChatTerminalSession::build_composer_surface(&mut f.app, &mut ComposerCache::default(), 120).activity_rows.len();
     let start = usize::from(
         f.session.terminal.rendered_area().y + f.app.chat_render.live_region.last_rendered_rows,
     );
@@ -237,7 +237,7 @@ fn activity_content_recovers_across_widths_and_tip_preferences_without_duplicate
     let verb = admit(&mut f, &mut commands);
     event(&mut f, model::SessionUpdate::AgentActivityUpdate(model::AgentActivityPhase::Thinking));
     for width in [0, 1, 2, 12, 120, 12, 120] {
-        let rows = crate::ui::activity_rows::build_activity_rows(
+        let rows = crate::ui::activity_rows::ActivityRowsCache::default().rows(
             &f.app,
             width,
             crate::app::activity::now(),

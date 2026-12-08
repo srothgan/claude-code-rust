@@ -465,8 +465,11 @@ fn terminal_tool_results_do_not_infer_a_new_activity_phase() {
             );
             assert_eq!(app.status, AppStatus::Running);
         }
-        let activity =
-            crate::ui::activity_rows::build_activity_rows(&app, 100, std::time::Instant::now());
+        let activity = crate::ui::activity_rows::ActivityRowsCache::default().rows(
+            &app,
+            100,
+            std::time::Instant::now(),
+        );
         assert!(!activity.is_empty());
         deliver_update(
             &mut app,

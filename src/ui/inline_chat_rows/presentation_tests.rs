@@ -301,7 +301,11 @@ fn thinking_follows_real_work_wait_compaction_completion_and_cancel_events() {
         phase(&mut app, model::AgentActivityPhase::Thinking);
         assert_thinking(&mut app, owner, false);
         assert_eq!(visible(render(&mut app, 80, &BTreeSet::new()).rows()), settled);
-        assert!(crate::ui::activity_rows::build_activity_rows(&app, 80, Instant::now()).is_empty());
+        assert!(
+            crate::ui::activity_rows::ActivityRowsCache::default()
+                .rows(&app, 80, Instant::now())
+                .is_empty()
+        );
         let next = start_turn(&mut app, &mut commands, "CANCEL_QUESTION");
         phase(&mut app, model::AgentActivityPhase::Thinking);
         assert_thinking(&mut app, next, true);

@@ -184,7 +184,8 @@ fn refresh_motion_policy(
 
 fn motion_rows(app: &mut App, id: &HistoryOutputId, now: Instant) -> Vec<String> {
     match app.status {
-        AppStatus::Running => crate::ui::activity_rows::build_activity_rows(app, 120, now)
+        AppStatus::Running => crate::ui::activity_rows::ActivityRowsCache::default()
+            .rows(app, 120, now)
             .iter()
             .map(ToString::to_string)
             .collect(),

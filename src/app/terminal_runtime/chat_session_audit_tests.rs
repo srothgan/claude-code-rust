@@ -81,7 +81,7 @@ fn submitted_and_assistant_regions_align_with_the_actual_composer_without_backgr
                 None,
             );
             let live = serialized.rows();
-            let surface = ChatTerminalSession::build_composer_surface(&mut app, width);
+            let surface = ChatTerminalSession::build_composer_surface(&mut app, &mut ComposerCache::default(), width);
             let plan = MutableLayoutPlan::new(live, &surface, 64);
             let area = Rect::new(0, 0, width, 64);
             let (la, _, _, _, ea, _) = plan.areas(area);
@@ -167,6 +167,7 @@ impl SessionFixture {
                 terminal: ChatTerminal::with_io(0, io.clone()),
                 history: HistoryCommitState::default(),
                 preparation: None,
+                composer_cache: Box::default(),
             },
             io,
             app,
@@ -600,7 +601,7 @@ fn composed_regions_keep_queue_btw_draft_and_selected_live_tail_visible() {
     let live = vec![Line::from("LIVE_FIRST"), Line::from("LIVE_MIDDLE"), Line::from("LIVE_LAST")];
     let mut observed = (false, false, false);
     for height in [4, 5, 6, 7, 8, 9, 12, 13, 14, 20] {
-        let surface = ChatTerminalSession::build_composer_surface(&mut app, 80);
+        let surface = ChatTerminalSession::build_composer_surface(&mut app, &mut ComposerCache::default(), 80);
         let plan = MutableLayoutPlan::new(&live, &surface, height);
         let area = Rect::new(0, 0, 80, height);
         let (la, aa, ha, ba, ea, fa) = plan.areas(area);
