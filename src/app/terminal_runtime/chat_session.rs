@@ -1367,12 +1367,19 @@ fn render_mutable_frame(
         (btw, layout.btw_visible_rows(&composer.btw_rows)),
         (footer, layout.footer_visible_rows(&composer.footer_rows)),
     ] {
-        if !area.is_empty() {
-            frame.render_widget(Paragraph::new(rows.to_vec()), area);
-        }
+        render_prewrapped_rows(frame.buffer_mut(), rows, area);
     }
     if !editor.is_empty() {
         render_composer_editor(frame, app, &composer.editor, editor);
+    }
+}
+
+/// Draws rows that are already wrapped to the area width, one per line, without the
+/// copy a `Paragraph` needs to own its text.
+fn render_prewrapped_rows(buf: &mut ratatui::buffer::Buffer, rows: &[Line<'static>], area: Rect) {
+    use ratatui::widgets::Widget as _;
+    for (row, y) in rows.iter().zip(area.top()..area.bottom()) {
+        row.render(Rect::new(area.x, y, area.width, 1), buf);
     }
 }
 
@@ -1409,16 +1416,12 @@ fn render_composer_field(frame: &mut ratatui::Frame<'_>, area: Rect) -> input::I
 
 fn render_status_editor(frame: &mut ratatui::Frame<'_>, rows: &[Line<'static>], area: Rect) {
     let geometry = render_composer_field(frame, area);
-    let mut visible_rows = RowWindow::tail(rows.len(), geometry.text.height).slice(rows).to_vec();
+    let visible_rows = RowWindow::tail(rows.len(), geometry.text.height).slice(rows);
+    let buf = frame.buffer_mut();
+    render_prewrapped_rows(buf, visible_rows, geometry.text);
     // Prewrapped rows carry explicit backgrounds, including padded cells.
     // The composer owns the field background; retain only their foreground styling.
-    for span in visible_rows.iter_mut().flat_map(|row| &mut row.spans) {
-        span.style = span.style.bg(theme::USER_MSG_BG);
-    }
-    frame.render_widget(
-        Paragraph::new(visible_rows).style(Style::default().bg(theme::USER_MSG_BG)),
-        geometry.text,
-    );
+    buf.set_style(geometry.text, Style::default().bg(theme::USER_MSG_BG));
 }
 
 fn render_textarea_editor(frame: &mut ratatui::Frame<'_>, app: &mut App, area: Rect) {
