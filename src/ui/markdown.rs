@@ -2,7 +2,8 @@
 
 mod document;
 
-pub(super) use document::DocumentCursor;
+pub(crate) use document::CodeRowsCache;
+pub(super) use document::{DocumentCursor, DocumentRows};
 
 use crate::failure;
 use crate::ui::theme;
@@ -418,6 +419,58 @@ mod tests {
                     assert!(alpha < literal && literal < beta);
                     assert_eq!(rows[literal - 1], "text");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn cached_code_rows_match_uncached_layout_while_a_fence_streams() {
+        let control = crate::ui::layout_control::LayoutControl::uninterrupted();
+        let layout = |source: &str, width: u16, cache: Option<&mut CodeRowsCache>| {
+            let mut cursor = DocumentCursor::new(source, &control);
+            let mut rows = Vec::new();
+            match cache {
+                Some(cache) => {
+                    while let Some(chunk) =
+                        cursor.next_rows(source, width, None, true, &control, cache)
+                    {
+                        let wrapped = chunk.wrapped.unwrap_or_else(|| {
+                            super::super::wrap::wrap_lines_with_control(
+                                &chunk.lines,
+                                width,
+                                &control,
+                            )
+                        });
+                        rows.push((chunk.lines, wrapped));
+                    }
+                }
+                None => {
+                    while let Some(lines) = cursor.next(source, width, None, true, &control) {
+                        let wrapped =
+                            super::super::wrap::wrap_lines_with_control(&lines, width, &control);
+                        rows.push((lines, wrapped));
+                    }
+                }
+            }
+            rows
+        };
+        // A block comment and a raw string span lines, so resumed highlighter state matters.
+        let body = "fn main() {\n    /* open comment\n       still comment */\n    let s = r#\"raw\n    string\"#;\n    let long_line_that_wraps = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";\n\n    println!(\"{s}\");\n}\n";
+        let full = format!("Intro text.\n\n```rust\n{body}```\n\nAfter the fence.\n\n```\nsecond\n```\n");
+        let mut cache = CodeRowsCache::default();
+        let mut end = 0;
+        while end < full.len() {
+            end = (end + 5).min(full.len());
+            while !full.is_char_boundary(end) {
+                end += 1;
+            }
+            let source = &full[..end];
+            for width in [100, 100, 24] {
+                assert_eq!(
+                    layout(source, width, Some(&mut cache)),
+                    layout(source, width, None),
+                    "prefix of {end} bytes at width {width}"
+                );
             }
         }
     }

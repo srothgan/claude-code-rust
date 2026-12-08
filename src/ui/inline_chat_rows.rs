@@ -1193,19 +1193,22 @@ fn render_assistant_item(
                 app.chat_render.terminal_size().height,
             );
             loop {
-                let Some(mut lines) = cursor.next(text, content_width, None, true, control) else {
+                let Some(super::markdown::DocumentRows { mut lines, mut wrapped }) = cursor
+                    .next_rows(text, content_width, None, true, control, &mut app.code_rows_cache)
+                else {
                     break;
                 };
                 if !state.has_visible_content && physical.is_empty() {
                     let first =
                         lines.iter().position(|line| !line_is_blank(line)).unwrap_or(lines.len());
-                    lines.drain(..first);
+                    if first > 0 {
+                        lines.drain(..first);
+                        wrapped = None;
+                    }
                 }
-                physical.extend(super::wrap::wrap_lines_with_control(
-                    &lines,
-                    content_width,
-                    control,
-                ));
+                physical.extend(wrapped.unwrap_or_else(|| {
+                    super::wrap::wrap_lines_with_control(&lines, content_width, control)
+                }));
                 if control.can_yield() && (control.yield_due() || physical.len() >= row_budget) {
                     finished = false;
                     break;

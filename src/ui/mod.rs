@@ -17,6 +17,7 @@ pub(crate) mod input_rows;
 pub(crate) mod layout_control;
 pub(crate) mod live_rows;
 mod markdown;
+pub(crate) use markdown::CodeRowsCache;
 mod message;
 pub(crate) mod message_layout;
 mod message_rows;
