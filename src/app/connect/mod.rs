@@ -197,6 +197,7 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         session_picker: SessionPickerState::default(),
         chat_render: super::ChatRenderState::default(),
         code_rows_cache: crate::ui::CodeRowsCache::default(),
+        assistant_handoff_memo: crate::ui::AssistantHandoffMemo::default(),
         copy_picker: None,
         history_export: None,
         diff_view: None,

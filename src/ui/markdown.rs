@@ -456,7 +456,8 @@ mod tests {
         };
         // A block comment and a raw string span lines, so resumed highlighter state matters.
         let body = "fn main() {\n    /* open comment\n       still comment */\n    let s = r#\"raw\n    string\"#;\n    let long_line_that_wraps = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";\n\n    println!(\"{s}\");\n}\n";
-        let full = format!("Intro text.\n\n```rust\n{body}```\n\nAfter the fence.\n\n```\nsecond\n```\n");
+        let full =
+            format!("Intro text.\n\n```rust\n{body}```\n\nAfter the fence.\n\n```\nsecond\n```\n");
         let mut cache = CodeRowsCache::default();
         let mut end = 0;
         while end < full.len() {

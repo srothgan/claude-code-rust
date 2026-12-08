@@ -418,8 +418,8 @@ impl CodeRows {
 
     /// Continue from the longest cached layout of this block's leading lines.
     fn resume_from(&mut self, cache: &mut CodeRowsCache, layout: Layout<'_>) {
-        let entry = cache.take(&self.code, &self.language, layout).unwrap_or_else(|| {
-            CodeRowsEntry {
+        let entry =
+            cache.take(&self.code, &self.language, layout).unwrap_or_else(|| CodeRowsEntry {
                 language: self.language.clone(),
                 width: layout.width,
                 bg: layout.bg,
@@ -427,8 +427,7 @@ impl CodeRows {
                 lines: Vec::new(),
                 resume: None,
                 valid: true,
-            }
-        });
+            });
         self.replay_lines = entry.lines.len();
         self.cached = Some(entry);
     }

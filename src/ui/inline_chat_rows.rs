@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::app::{
     App, AppStatus, BtwExchangeBlock, ChatMessage, ChatMessageId, HistoryOutputId, MessageBlock,
-    MessageRole, NoticeBlock, SystemSeverity, TextBlock, TextBlockSpacing, ToolCallInfo,
-    WelcomeBlock,
+    MessageBlockId, MessageRole, NoticeBlock, SystemSeverity, TextBlock, TextBlockSpacing,
+    ToolCallInfo, WelcomeBlock,
 };
 use crate::ui::layout_control::LayoutControl;
 #[cfg(test)]
@@ -22,7 +22,8 @@ use crate::ui::welcome;
 use crate::ui::wrap::wrap_lines_to_physical_rows;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,7 +308,13 @@ impl AssistantRowsCursor {
         let active_mutable = active_assistant_message_is_mutable(app, msg_idx);
         let message = &app.transcript.messages[msg_idx];
         let selection = select_unexcluded_assistant_items(
-            assistant_render_items_from_message(message, msg_idx, active_mutable, control),
+            assistant_render_items_from_message(
+                message,
+                msg_idx,
+                active_mutable,
+                &app.assistant_handoff_memo,
+                control,
+            ),
             excluded_ids,
         );
         let prior = selection.skipped_body_before_rendered_content;
@@ -688,15 +695,25 @@ impl PendingAssistantTextRun {
         }
     }
 
-    fn can_merge(&self, next: &TextBlock, commit_ready: bool, control: &LayoutControl<'_>) -> bool {
+    fn can_merge(
+        &self,
+        message: &ChatMessage,
+        end_block_idx: usize,
+        next: &TextBlock,
+        commit_ready: bool,
+        memo: &AssistantHandoffMemo,
+        control: &LayoutControl<'_>,
+    ) -> bool {
         (!self.commit_ready && !commit_ready)
             || self.trailing_spacing == TextBlockSpacing::Continuation
-            || assistant_markdown_block_crosses_handoff(
-                &self.text,
-                self.trailing_spacing,
-                next,
-                control,
-            )
+            || memo.crosses(message, self.block_idx, end_block_idx, next, control, || {
+                assistant_markdown_block_crosses_handoff(
+                    &self.text,
+                    self.trailing_spacing,
+                    next,
+                    control,
+                )
+            })
     }
 
     fn append(
@@ -759,10 +776,13 @@ fn assistant_render_items_from_message(
     message: &ChatMessage,
     msg_idx: usize,
     active_mutable: bool,
+    memo: &AssistantHandoffMemo,
     control: &LayoutControl<'_>,
 ) -> Vec<AssistantRenderItemSpec> {
     let mut items = Vec::with_capacity(message.blocks.len());
     let mut pending_text: Option<PendingAssistantTextRun> = None;
+    // Last text block of the pending run; hidden tools may sit between it and the next text.
+    let mut pending_end_block_idx = 0;
     let mut previous_kind = None;
     let active_tail_block_idx =
         active_mutable.then(|| last_visible_assistant_block_idx(message)).flatten();
@@ -780,16 +800,25 @@ fn assistant_render_items_from_message(
                     message,
                     block_idx,
                     active_tail_block_idx,
+                    memo,
                     control,
                 );
                 if let Some(pending) = pending_text.as_mut()
-                    && pending.can_merge(text, commit_ready, control)
+                    && pending.can_merge(
+                        message,
+                        pending_end_block_idx,
+                        text,
+                        commit_ready,
+                        memo,
+                        control,
+                    )
                 {
                     let merged_commit_ready = assistant_text_run_commit_ready(
                         message,
                         pending.block_idx,
                         block_idx,
                         active_tail_block_idx,
+                        memo,
                         control,
                     );
                     pending.append(
@@ -814,6 +843,7 @@ fn assistant_render_items_from_message(
                     ));
                     previous_kind = Some(current_kind);
                 }
+                pending_end_block_idx = block_idx;
             }
             MessageBlock::Notice(notice) => {
                 flush_pending_text_run(&mut pending_text, &mut items);
@@ -992,9 +1022,17 @@ fn assistant_text_block_commit_ready(
     message: &ChatMessage,
     block_idx: usize,
     active_tail_block_idx: Option<usize>,
+    memo: &AssistantHandoffMemo,
     control: &LayoutControl<'_>,
 ) -> bool {
-    assistant_text_run_commit_ready(message, block_idx, block_idx, active_tail_block_idx, control)
+    assistant_text_run_commit_ready(
+        message,
+        block_idx,
+        block_idx,
+        active_tail_block_idx,
+        memo,
+        control,
+    )
 }
 
 fn assistant_text_run_commit_ready(
@@ -1002,6 +1040,7 @@ fn assistant_text_run_commit_ready(
     start_block_idx: usize,
     end_block_idx: usize,
     active_tail_block_idx: Option<usize>,
+    memo: &AssistantHandoffMemo,
     control: &LayoutControl<'_>,
 ) -> bool {
     let Some(active_tail_block_idx) = active_tail_block_idx else {
@@ -1018,6 +1057,7 @@ fn assistant_text_run_commit_ready(
         message,
         start_block_idx,
         end_block_idx,
+        memo,
         control,
     )
 }
@@ -1026,19 +1066,95 @@ fn assistant_text_run_handoff_requires_markdown_context(
     message: &ChatMessage,
     start_block_idx: usize,
     end_block_idx: usize,
+    memo: &AssistantHandoffMemo,
     control: &LayoutControl<'_>,
 ) -> bool {
-    let Some((text, trailing_spacing)) =
-        assistant_text_run_source(message, start_block_idx, end_block_idx)
-    else {
-        return false;
-    };
     let Some(next) = next_visible_assistant_text(message, end_block_idx) else {
         return false;
     };
+    memo.crosses(message, start_block_idx, end_block_idx, next, control, || {
+        let Some((text, trailing_spacing)) =
+            assistant_text_run_source(message, start_block_idx, end_block_idx)
+        else {
+            return false;
+        };
+        trailing_spacing == TextBlockSpacing::Continuation
+            || assistant_markdown_block_crosses_handoff(&text, trailing_spacing, next, control)
+    })
+}
 
-    trailing_spacing == TextBlockSpacing::Continuation
-        || assistant_markdown_block_crosses_handoff(&text, trailing_spacing, next, control)
+/// Whether Markdown context crosses from a run of text blocks into the next text block.
+///
+/// Every frame asks this for each completed block of the active message, and the answer needs a
+/// Markdown parse of the run and the next block. A block's source revision advances whenever its
+/// text changes, so the answer is reused until a block in the run or the next block changes.
+#[derive(Default)]
+pub(crate) struct AssistantHandoffMemo {
+    entries: RefCell<HashMap<HandoffKey, bool>>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct HandoffKey {
+    run: Vec<HandoffBlockKey>,
+    next: HandoffBlockKey,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct HandoffBlockKey {
+    id: MessageBlockId,
+    revision: u64,
+    spacing: TextBlockSpacing,
+}
+
+impl HandoffBlockKey {
+    fn new(block: &TextBlock) -> Self {
+        Self {
+            id: block.id,
+            revision: block.cache.source_revision(),
+            spacing: block.trailing_spacing,
+        }
+    }
+}
+
+const ASSISTANT_HANDOFF_MEMO_ENTRIES: usize = 4096;
+
+impl AssistantHandoffMemo {
+    fn crosses(
+        &self,
+        message: &ChatMessage,
+        start_block_idx: usize,
+        end_block_idx: usize,
+        next: &TextBlock,
+        control: &LayoutControl<'_>,
+        compute: impl FnOnce() -> bool,
+    ) -> bool {
+        let run = message
+            .blocks
+            .get(start_block_idx..=end_block_idx)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|block| match block {
+                MessageBlock::Text(text) if !text.text.is_empty() => {
+                    Some(HandoffBlockKey::new(text))
+                }
+                _ => None,
+            })
+            .collect();
+        let key = HandoffKey { run, next: HandoffBlockKey::new(next) };
+        if let Some(&crosses) = self.entries.borrow().get(&key) {
+            return crosses;
+        }
+        let crosses = compute();
+        // A cancelled parse stops early, so its answer is not final.
+        if !control.cancelled() {
+            let mut entries = self.entries.borrow_mut();
+            if entries.len() >= ASSISTANT_HANDOFF_MEMO_ENTRIES {
+                entries.clear();
+            }
+            entries.insert(key, crosses);
+        }
+        crosses
+    }
 }
 
 fn assistant_text_run_source(
@@ -2284,3 +2400,6 @@ mod layout_tests;
 
 #[cfg(test)]
 mod presentation_tests;
+
+#[cfg(test)]
+mod render_cache_tests;
