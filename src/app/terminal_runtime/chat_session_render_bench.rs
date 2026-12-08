@@ -280,6 +280,150 @@ fn bench_run(f: &mut SessionFixture, lines: &[String]) -> ScenarioResult {
     result
 }
 
+// Live area scenarios: frames driven by the composer rather than the transcript.
+// "ingest" is the key handler; "frame" is the same frame stage as above.
+
+const LIVE_KEYS: usize = 200;
+const LIVE_FRAMES: usize = 200;
+
+/// Types `LIVE_KEYS` characters at a human cadence (100 ms apart on the input clock,
+/// above the paste burst threshold) and draws one frame after each key.
+fn bench_keys(f: &mut SessionFixture) -> ScenarioResult {
+    let mut result = ScenarioResult::default();
+    f.io.take_operations();
+    let wall = Instant::now();
+    let mut clock = Instant::now();
+    for index in 0..LIVE_KEYS {
+        clock += Duration::from_millis(100);
+        crate::app::input_clock::EventTime::set(clock);
+        let ch = if index % 7 == 6 { ' ' } else { char::from(b'a' + (index % 26) as u8) };
+        let start = Instant::now();
+        press_composer_key(
+            &mut f.app,
+            crossterm::event::KeyCode::Char(ch),
+            crossterm::event::KeyModifiers::NONE,
+        );
+        result.ingest.push(start.elapsed());
+        bench_frame(f, &mut result);
+    }
+    result.wall = wall.elapsed();
+    assert!(f.app.input.text().len() >= LIVE_KEYS, "bench keys were not typed");
+    result
+}
+
+/// Draws `LIVE_FRAMES` frames that change only the spinner.
+fn bench_spinner_frames(f: &mut SessionFixture) -> ScenarioResult {
+    let mut result = ScenarioResult::default();
+    f.io.take_operations();
+    let wall = Instant::now();
+    for _ in 0..LIVE_FRAMES {
+        f.app.spinner_last_advance_at = None;
+        bench_frame(f, &mut result);
+    }
+    result.wall = wall.elapsed();
+    result
+}
+
+/// Draws `LIVE_FRAMES` repaint requests with nothing changed, as the 16 ms loop does
+/// while a mention dropdown keeps it awake.
+fn bench_repaint_frames(f: &mut SessionFixture) -> ScenarioResult {
+    let mut result = ScenarioResult::default();
+    f.io.take_operations();
+    let wall = Instant::now();
+    for _ in 0..LIVE_FRAMES {
+        f.app.request_chat_repaint();
+        bench_frame(f, &mut result);
+    }
+    result.wall = wall.elapsed();
+    result
+}
+
+/// Starts a turn with a mutable assistant reply, queued messages and BTW questions,
+/// so every composer section above the editor has rows.
+fn bench_start_busy_turn(f: &mut SessionFixture) {
+    crate::app::events::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::SessionUpdate {
+            session_id: "test-session".into(),
+            update: crate::agent::model::SessionUpdate::AgentResponseStarted,
+        },
+    );
+    for line in bench_deltas(&bench_prose(2_000)) {
+        let event = crate::app::connect::decode_session_update_line(&line).expect("bench line");
+        crate::app::events::handle_client_event(&mut f.app, event);
+    }
+    for index in 0..3 {
+        let _ = f.app.pending_user_messages.try_push_sending(
+            crate::app::PendingUserMessage::sending(
+                format!("bench-queued-{index}"),
+                format!("Queued follow up {index}: also check the release notes"),
+                Vec::new(),
+            ),
+        );
+        let _ = f.app.btw.try_push(
+            format!("bench-btw-{index}"),
+            format!("Side question {index} about the renderer"),
+        );
+    }
+    assert!(f.app.btw.take_next().is_some(), "bench BTW question did not start");
+    f.settle();
+}
+
+fn transcript_scenarios(results: &mut Vec<serde_json::Value>, stream_bytes: usize) {
+    let prose = bench_prose(stream_bytes);
+    let lines = bench_deltas(&prose);
+    let result = bench_run(&mut bench_fixture(), &lines);
+    results.push(result.json("prose", lines.len(), prose.len()));
+
+    let code = bench_code_fence(stream_bytes);
+    let lines = bench_deltas(&code);
+    let result = bench_run(&mut bench_fixture(), &lines);
+    results.push(result.json("code_fence", lines.len(), code.len()));
+
+    let lines = bench_tool_turn_lines(40, 600);
+    let result = bench_run(&mut bench_fixture(), &lines);
+    results.push(result.json("tools", lines.len(), 40 * 600));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    let lines = bench_tool_turn_lines(40, 600);
+    let result = bench_run(&mut f, &lines);
+    results.push(result.json("tools_history", lines.len(), 40 * 600));
+}
+
+fn live_area_scenarios(results: &mut Vec<serde_json::Value>) {
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    let result = bench_keys(&mut f);
+    results.push(result.json("type_idle", LIVE_KEYS, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS * 6);
+    let result = bench_keys(&mut f);
+    results.push(result.json("type_idle_900", LIVE_KEYS, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    bench_start_busy_turn(&mut f);
+    let result = bench_keys(&mut f);
+    results.push(result.json("type_busy", LIVE_KEYS, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    bench_start_busy_turn(&mut f);
+    let result = bench_spinner_frames(&mut f);
+    results.push(result.json("spinner_busy", LIVE_FRAMES, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    f.app.input.set_text("look at @src");
+    crate::app::mention::activate(&mut f.app);
+    assert!(f.app.mention.is_some(), "bench mention did not open");
+    f.settle();
+    let result = bench_repaint_frames(&mut f);
+    results.push(result.json("mention_idle", LIVE_FRAMES, 0));
+}
+
 fn bench_fixture() -> SessionFixture {
     let mut f = SessionFixture::new(BENCH_WIDTH, BENCH_HEIGHT);
     f.settle();
@@ -378,25 +522,13 @@ fn render_bench() {
         .unwrap_or(50_000);
     let mut results = Vec::new();
 
-    let prose = bench_prose(stream_bytes);
-    let lines = bench_deltas(&prose);
-    let result = bench_run(&mut bench_fixture(), &lines);
-    results.push(result.json("prose", lines.len(), prose.len()));
-
-    let code = bench_code_fence(stream_bytes);
-    let lines = bench_deltas(&code);
-    let result = bench_run(&mut bench_fixture(), &lines);
-    results.push(result.json("code_fence", lines.len(), code.len()));
-
-    let lines = bench_tool_turn_lines(40, 600);
-    let result = bench_run(&mut bench_fixture(), &lines);
-    results.push(result.json("tools", lines.len(), 40 * 600));
-
-    let mut f = bench_fixture();
-    bench_seed_history(&mut f, HISTORY_TURNS);
-    let lines = bench_tool_turn_lines(40, 600);
-    let result = bench_run(&mut f, &lines);
-    results.push(result.json("tools_history", lines.len(), 40 * 600));
+    // RENDER_BENCH_ONLY=live runs only the live area scenarios.
+    if std::env::var("RENDER_BENCH_ONLY").is_ok_and(|value| value == "live") {
+        live_area_scenarios(&mut results);
+    } else {
+        transcript_scenarios(&mut results, stream_bytes);
+        live_area_scenarios(&mut results);
+    }
 
     bench_print(&results);
     if let Ok(path) = std::env::var("RENDER_BENCH_BASELINE") {
