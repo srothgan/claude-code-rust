@@ -30,15 +30,11 @@ concurrency:
 
 jobs:
   ab:
-    name: A/B ${{ matrix.os }}
+    name: A/B
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'perf')
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -68,23 +64,43 @@ jobs:
         env:
           CLAUDE_RS_PERF_RUNTIME: node
         run: |
-          exe=""; [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
           suite=()
           [ -n "${{ inputs.suite }}" ] && suite=(--suite "${{ inputs.suite }}")
-          head/perf/target/release/claude-rs-perf$exe ab \
-            --base "base/target/release/claude-rs$exe" \
-            --head "head/target/release/claude-rs$exe" \
+          mkdir -p perf-results
+          if [ ! -f base/src/perf_trace.rs ]; then
+            # Base predates the CLAUDE_RS_PERF_TRACE instrumentation and cannot be measured,
+            # so measure head alone as a baseline instead of comparing.
+            head/perf/target/release/claude-rs-perf run \
+              --bin head/target/release/claude-rs \
+              --runs 5 "${suite[@]}" \
+              --out perf-results/head.json | tee perf-results/head.txt
+            exit 0
+          fi
+          head/perf/target/release/claude-rs-perf ab \
+            --base base/target/release/claude-rs \
+            --head head/target/release/claude-rs \
             --runs 5 "${suite[@]}" \
             --out-dir perf-results
       - name: Summary
         if: always()
         shell: bash
         run: |
-          echo "## Perf (${{ matrix.os }})" >> "$GITHUB_STEP_SUMMARY"
-          cat perf-results/compare.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "No comparison produced." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Perf"
+            if [ -f perf-results/compare.md ]; then
+              cat perf-results/compare.md
+            elif [ -f perf-results/head.txt ]; then
+              echo "Base has no perf instrumentation, so head was measured alone (no comparison)."
+              echo '```'
+              cat perf-results/head.txt
+              echo '```'
+            else
+              echo "No results produced."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: perf-${{ matrix.os }}
+          name: perf-results
           path: perf-results/
           if-no-files-found: ignore

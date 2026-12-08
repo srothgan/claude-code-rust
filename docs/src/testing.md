@@ -113,7 +113,7 @@ cargo run --manifest-path perf/Cargo.toml --release -- ab --base path/to/main/cl
 
 Most metrics come from opt-in timing records the app writes when `CLAUDE_RS_PERF_TRACE` names a file: startup marks, the duration, bytes and console write calls of every frame, resizes and key presses. When the variable is unset, the cost is one check. Both binaries of a comparison need this instrumentation.
 
-The optional [perf.yml](https://github.com/srothgan/claude-code-rust/blob/main/.github/workflows/perf.yml) workflow runs `ab` against the PR base on Ubuntu and Windows when a pull request has the `perf` label, or on demand. It writes the comparison to the job summary and never fails the PR. Scenarios, metrics and the record format are described in [perf/README.md](https://github.com/srothgan/claude-code-rust/blob/main/perf/README.md).
+The optional [perf.yml](https://github.com/srothgan/claude-code-rust/blob/main/.github/workflows/perf.yml) workflow runs `ab` against the PR base on Ubuntu when a pull request has the `perf` label, or on demand. It writes the comparison to the job summary and never fails the PR. Scenarios, metrics and the record format are described in [perf/README.md](https://github.com/srothgan/claude-code-rust/blob/main/perf/README.md).
 
 ## TypeScript bridge
 

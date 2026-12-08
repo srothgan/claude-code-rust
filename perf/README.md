@@ -144,7 +144,7 @@ Raw samples are kept so later analysis is not limited to what was summarised at 
 
 ## Pull request check
 
-`.github/workflows/perf.yml` is optional and never required. It runs on `workflow_dispatch` or on pull requests labeled `perf`, on Ubuntu and Windows. Each job builds base and head in release mode, runs `ab`, appends `compare.md` to the job summary and uploads the JSON as an artifact. It needs only `contents: read` and uses `continue-on-error`, so a regression is shown, not enforced.
+`.github/workflows/perf.yml` is optional and never required. It runs on `workflow_dispatch` or on pull requests labeled `perf`, on Ubuntu. It builds base and head in release mode, runs `ab`, appends `compare.md` to the job summary and uploads the JSON as an artifact. If the base predates the `CLAUDE_RS_PERF_TRACE` instrumentation, it measures head alone and posts those results instead of a comparison. It needs only `contents: read` and uses `continue-on-error`, so a regression is shown, not enforced.
 
 ## Layout
 
