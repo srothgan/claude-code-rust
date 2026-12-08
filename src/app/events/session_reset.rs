@@ -183,7 +183,7 @@ fn append_resume_user_message_chunk(app: &mut App, chunk: &model::ContentChunk) 
         return;
     }
 
-    if let Some(last) = app.transcript.messages.last_mut()
+    if let Some(last) = app.transcript.messages_mut().last_mut()
         && matches!(last.role, MessageRole::User)
         && chunk.source_message_uuid.as_deref().is_none_or(|uuid| {
             last.blocks.iter().all(|block| match block {
@@ -204,7 +204,7 @@ fn append_resume_user_message_chunk(app: &mut App, chunk: &model::ContentChunk) 
                     .with_source_message_uuid(chunk.source_message_uuid.as_deref()),
             ));
         }
-        let last_idx = app.transcript.messages.len().saturating_sub(1);
+        let last_idx = app.transcript.messages().len().saturating_sub(1);
         app.sync_after_message_blocks_changed(last_idx);
         return;
     }
@@ -262,7 +262,7 @@ pub(super) fn load_resume_history(app: &mut App, history_updates: &[model::Sessi
             ),
         }
     }
-    for message in &mut app.transcript.messages {
+    for message in app.transcript.messages_mut() {
         message.timing.discard_replay_observations();
     }
     app.finalize_turn_runtime_artifacts(model::ToolCallStatus::Failed);

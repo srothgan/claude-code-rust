@@ -32,7 +32,7 @@ impl super::App {
 
     fn sync_after_message_topology_change(&mut self, start_idx: usize) {
         self.rebuild_tool_indices();
-        if self.transcript.messages.is_empty() {
+        if self.transcript.messages().is_empty() {
             return;
         }
         self.invalidate_layout(InvalidationLevel::MessagesFrom(start_idx));
@@ -241,52 +241,47 @@ impl super::App {
     /// Measure the total in-memory byte footprint of all retained messages.
     #[must_use]
     pub fn measure_history_bytes(&self) -> usize {
-        self.transcript.messages.iter().map(Self::measure_message_bytes).sum()
+        self.transcript.messages().iter().map(Self::measure_message_bytes).sum()
     }
 
     pub(crate) fn rebuild_history_retention_accounting(&mut self) {
-        self.transcript.message_retained_bytes.clear();
-        self.transcript.message_retained_bytes.reserve(self.transcript.messages.len());
-        self.transcript.retained_history_bytes = 0;
-
-        for msg in &self.transcript.messages {
-            let bytes = Self::measure_message_bytes(msg);
-            self.transcript.message_retained_bytes.push(bytes);
-            self.transcript.retained_history_bytes =
-                self.transcript.retained_history_bytes.saturating_add(bytes);
-        }
+        let bytes: Vec<usize> =
+            self.transcript.messages().iter().map(Self::measure_message_bytes).collect();
+        self.transcript.retained_history_bytes =
+            bytes.iter().fold(0, |total, bytes| total.saturating_add(*bytes));
+        self.transcript.message_retained_bytes = bytes;
     }
 
     pub(crate) fn ensure_history_retention_accounting(&mut self) {
-        if self.transcript.message_retained_bytes.len() != self.transcript.messages.len() {
+        if self.transcript.message_retained_bytes.len() != self.transcript.messages().len() {
             self.rebuild_history_retention_accounting();
         }
     }
 
     pub(crate) fn push_message_tracked(&mut self, msg: ChatMessage) {
-        let previous_tail = self.transcript.messages.len().checked_sub(1);
+        let previous_tail = self.transcript.messages().len().checked_sub(1);
         let bytes = Self::measure_message_bytes(&msg);
-        self.transcript.messages.push(msg);
+        self.transcript.message_list_mut().push(msg);
         self.transcript.message_retained_bytes.push(bytes);
         self.transcript.retained_history_bytes =
             self.transcript.retained_history_bytes.saturating_add(bytes);
         self.invalidate_tail_transition(
             previous_tail,
-            self.transcript.messages.len().checked_sub(1),
+            self.transcript.messages().len().checked_sub(1),
         );
         self.request_chat_repaint();
     }
 
     pub(crate) fn insert_message_tracked(&mut self, idx: usize, msg: ChatMessage) {
         self.ensure_history_retention_accounting();
-        let insert_idx = idx.min(self.transcript.messages.len());
-        let appended_at_tail = insert_idx == self.transcript.messages.len();
+        let insert_idx = idx.min(self.transcript.messages().len());
+        let appended_at_tail = insert_idx == self.transcript.messages().len();
         if !appended_at_tail {
             self.shift_active_turn_assistant_for_insert(insert_idx);
             self.shift_turn_notice_refs_for_insert(insert_idx);
         }
         let bytes = Self::measure_message_bytes(&msg);
-        self.transcript.messages.insert(insert_idx, msg);
+        self.transcript.message_list_mut().insert(insert_idx, msg);
         if !appended_at_tail {
             self.transcript.mark_topology_changed();
         }
@@ -294,7 +289,7 @@ impl super::App {
         self.transcript.retained_history_bytes =
             self.transcript.retained_history_bytes.saturating_add(bytes);
         if appended_at_tail {
-            let new_tail = self.transcript.messages.len().checked_sub(1);
+            let new_tail = self.transcript.messages().len().checked_sub(1);
             self.invalidate_tail_transition(
                 new_tail.and_then(|tail| tail.checked_sub(1)),
                 new_tail,
@@ -307,22 +302,22 @@ impl super::App {
 
     pub(crate) fn remove_message_tracked(&mut self, idx: usize) -> Option<ChatMessage> {
         self.ensure_history_retention_accounting();
-        let old_len = self.transcript.messages.len();
+        let old_len = self.transcript.messages().len();
         if idx >= old_len {
             return None;
         }
         let removed_tail = idx + 1 == old_len;
         self.shift_active_turn_assistant_for_remove(idx);
         self.shift_turn_notice_refs_for_remove(idx);
-        let removed = self.transcript.messages.remove(idx);
+        let removed = self.transcript.message_list_mut().remove(idx);
         self.transcript.mark_topology_changed();
         let removed_bytes = self.transcript.message_retained_bytes.remove(idx);
         self.transcript.retained_history_bytes =
             self.transcript.retained_history_bytes.saturating_sub(removed_bytes);
         self.rebuild_tool_indices();
         if removed_tail {
-            self.invalidate_tail_transition(None, self.transcript.messages.len().checked_sub(1));
-        } else if !self.transcript.messages.is_empty() {
+            self.invalidate_tail_transition(None, self.transcript.messages().len().checked_sub(1));
+        } else if !self.transcript.messages().is_empty() {
             self.invalidate_layout(InvalidationLevel::MessagesFrom(idx));
         }
         self.request_chat_repaint();
@@ -330,7 +325,7 @@ impl super::App {
     }
 
     pub(crate) fn clear_messages_tracked(&mut self) {
-        self.transcript.messages.clear();
+        self.transcript.message_list_mut().clear();
         self.transcript.mark_topology_changed();
         self.transcript.message_retained_bytes.clear();
         self.transcript.retained_history_bytes = 0;
@@ -342,7 +337,7 @@ impl super::App {
 
     pub(crate) fn recompute_message_retained_bytes(&mut self, idx: usize) {
         self.ensure_history_retention_accounting();
-        let Some(msg) = self.transcript.messages.get(idx) else {
+        let Some(msg) = self.transcript.messages().get(idx) else {
             return;
         };
         let new_bytes = Self::measure_message_bytes(msg);
@@ -359,15 +354,16 @@ impl super::App {
     }
 
     pub(crate) fn rebuild_tool_indices(&mut self) {
-        self.transcript.tool_call_index.clear();
+        let mut tool_call_index = std::mem::take(&mut self.transcript.tool_call_index);
+        tool_call_index.clear();
 
         let mut pending_interaction_ids = Vec::new();
-        for (msg_idx, msg) in self.transcript.messages.iter_mut().enumerate() {
+        for (msg_idx, msg) in self.transcript.messages_mut().iter_mut().enumerate() {
             for (block_idx, block) in msg.blocks.iter_mut().enumerate() {
                 match block {
                     MessageBlock::ToolCall(tc) => {
                         let tc = tc.as_mut();
-                        self.transcript.tool_call_index.insert(tc.id.clone(), (msg_idx, block_idx));
+                        tool_call_index.insert(tc.id.clone(), (msg_idx, block_idx));
                         if let Some(permission) = tc.pending_permission.as_mut() {
                             permission.focused = false;
                             pending_interaction_ids.push(tc.id.clone());
@@ -378,9 +374,7 @@ impl super::App {
                         }
                     }
                     MessageBlock::UserDialog(dialog) => {
-                        self.transcript
-                            .tool_call_index
-                            .insert(dialog.request_id.clone(), (msg_idx, block_idx));
+                        tool_call_index.insert(dialog.request_id.clone(), (msg_idx, block_idx));
                         if dialog.outcome.is_none() {
                             dialog.focused = false;
                             pending_interaction_ids.push(dialog.request_id.clone());
@@ -390,6 +384,7 @@ impl super::App {
                 }
             }
         }
+        self.transcript.tool_call_index = tool_call_index;
         self.sync_pending_interaction_focus(pending_interaction_ids);
     }
 
@@ -408,7 +403,7 @@ impl super::App {
             if let Some((msg_idx, block_idx)) = self.lookup_tool_call(&first_id)
                 && let Some(block) = self
                     .transcript
-                    .messages
+                    .messages_mut()
                     .get_mut(msg_idx)
                     .and_then(|m| m.blocks.get_mut(block_idx))
             {
@@ -454,7 +449,7 @@ impl super::App {
     fn upsert_history_hidden_marker(&mut self) {
         self.ensure_history_retention_accounting();
         let marker_idx =
-            self.transcript.messages.iter().position(Self::is_history_hidden_marker_message);
+            self.transcript.messages().iter().position(Self::is_history_hidden_marker_message);
         if self.history_retention_stats.total_dropped_messages == 0 {
             if let Some(idx) = marker_idx {
                 self.remove_message_tracked(idx);
@@ -469,7 +464,7 @@ impl super::App {
 
         if let Some(idx) = marker_idx {
             if let Some(MessageBlock::Text(block)) =
-                self.transcript.messages.get_mut(idx).and_then(|m| m.blocks.get_mut(0))
+                self.transcript.messages_mut().get_mut(idx).and_then(|m| m.blocks.get_mut(0))
                 && block.text != marker_text
             {
                 block.text.clone_from(&marker_text);
@@ -482,7 +477,7 @@ impl super::App {
 
         let insert_idx = usize::from(
             self.transcript
-                .messages
+                .messages()
                 .first()
                 .is_some_and(|msg| matches!(msg.role, MessageRole::Welcome)),
         );
@@ -506,7 +501,7 @@ impl super::App {
 
         if stats.total_before_bytes > max_bytes {
             let mut candidates = Vec::new();
-            for (msg_idx, msg) in self.transcript.messages.iter().enumerate() {
+            for (msg_idx, msg) in self.transcript.messages().iter().enumerate() {
                 if Self::is_history_hidden_marker_message(msg)
                     || Self::is_history_protected_message(msg)
                     || active_turn_owner == Some(msg_idx)
@@ -569,9 +564,9 @@ impl super::App {
             drop_candidates.iter().map(|candidate| candidate.msg_idx).collect();
 
         let mut retained =
-            Vec::with_capacity(self.transcript.messages.len().saturating_sub(drop_set.len()));
+            Vec::with_capacity(self.transcript.messages().len().saturating_sub(drop_set.len()));
         let mut retained_bytes = Vec::with_capacity(retained.capacity());
-        let old_messages = std::mem::take(&mut self.transcript.messages);
+        let old_messages = std::mem::take(self.transcript.message_list_mut());
         let old_bytes = std::mem::take(&mut self.transcript.message_retained_bytes);
         let mut old_to_new = vec![None; old_messages.len()];
         let mut remapped_active_turn_owner = None;
@@ -588,7 +583,7 @@ impl super::App {
                 retained_bytes.push(bytes);
             }
         }
-        self.transcript.messages = retained;
+        *self.transcript.message_list_mut() = retained;
         self.transcript.mark_topology_changed();
         self.transcript.message_retained_bytes = retained_bytes;
         self.turn.assistant_message_idx = remapped_active_turn_owner;

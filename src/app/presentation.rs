@@ -119,7 +119,7 @@ pub(crate) fn apply_message_metadata(
 ) {
     let target = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .enumerate()
         .rev()
@@ -141,7 +141,7 @@ pub(crate) fn apply_message_metadata(
         })
         .or_else(|| (role == "assistant").then(|| app.active_turn_assistant_idx()).flatten());
     if let Some(index) = target {
-        app.transcript.messages[index].timing.set_sdk_timestamp(timestamp);
+        app.transcript.messages_mut()[index].timing.set_sdk_timestamp(timestamp);
         app.invalidate_layout(crate::app::InvalidationLevel::MessageChanged(index));
     } else if role == "user"
         && let Some(uuid) = uuid
@@ -313,7 +313,7 @@ fn localized(
 }
 
 pub(crate) fn invalidate_tool_clocks(app: &mut App) {
-    for message in &mut app.transcript.messages {
+    for message in app.transcript.messages_mut() {
         for block in &mut message.blocks {
             if let MessageBlock::ToolCall(tool) = block
                 && tool
@@ -463,7 +463,7 @@ mod tests {
 
     fn source_owner(app: &App, uuid: &str) -> usize {
         app.transcript
-            .messages
+            .messages()
             .iter()
             .position(|m| {
                 m.blocks
@@ -486,7 +486,7 @@ mod tests {
             send(&mut app, &mut rx, "Clock question");
             event_update(&mut app, chunk("Owned clock answer", "answer-1", false));
             let owner = source_owner(&app, "answer-1");
-            let id = app.transcript.messages[owner].id;
+            let id = app.transcript.messages()[owner].id;
             event_update(&mut app, metadata("assistant", "answer-1", "2026-10-03T15:02:01Z"));
             event_update(
                 &mut app,
@@ -497,7 +497,7 @@ mod tests {
             );
             clock.advance(Duration::from_secs(900));
             finish(&mut app);
-            let timing = &app.transcript.messages[owner].timing;
+            let timing = &app.transcript.messages()[owner].timing;
             assert!(!timing.timestamp.unwrap().observed);
             let duration = timing.duration.unwrap();
             assert_eq!(duration.elapsed, Duration::from_millis(2700));
@@ -513,7 +513,7 @@ mod tests {
             assert_eq!(elapsed.contains("Elapsed 2.7s"), durations);
             assert_eq!(elapsed.contains("15:05Z"), timestamps && durations);
             assert!(!body.contains("Elapsed"));
-            let mut excluded: BTreeSet<_> = app.transcript.messages[owner]
+            let mut excluded: BTreeSet<_> = app.transcript.messages()[owner]
                 .blocks
                 .iter()
                 .map(|b| match b {
@@ -545,8 +545,8 @@ mod tests {
             send(&mut app, &mut rx, "Independent next question");
             event_update(&mut app, chunk("Second clock answer", "answer-2", false));
             let next = source_owner(&app, "answer-2");
-            assert!(app.transcript.messages[next].timing.timestamp.unwrap().observed);
-            assert!(app.transcript.messages[next].timing.duration.is_none());
+            assert!(app.transcript.messages()[next].timing.timestamp.unwrap().observed);
+            assert!(app.transcript.messages()[next].timing.duration.is_none());
             let next_rows = region(&render(&mut app, &BTreeSet::new()), next, None);
             assert!(next_rows.contains("Second clock answer"));
             assert!(!next_rows.contains("15:02Z"));
@@ -574,7 +574,7 @@ mod tests {
             },
         );
         let owner = source_owner(&app, &first);
-        let timestamp = app.transcript.messages[owner].timing.timestamp.unwrap();
+        let timestamp = app.transcript.messages()[owner].timing.timestamp.unwrap();
         assert!(!timestamp.observed);
         assert_eq!(timestamp.time.to_string(), "2025-01-01T10:11:00Z");
         let shown = region(&render(&mut app, &std::collections::BTreeSet::new()), owner, None);
@@ -587,7 +587,7 @@ mod tests {
         assert_eq!(pending.timestamp.unwrap().time.to_string(), "2025-01-01T12:22:00Z");
         assert!(
             !app.transcript
-                .messages
+                .messages()
                 .iter()
                 .flat_map(|m| &m.blocks)
                 .any(|b| matches!(b,MessageBlock::Text(t) if t.has_source_message_uuid(&second)))
@@ -672,7 +672,7 @@ mod tests {
                 terminal_reason: None,
             },
         );
-        let duration = app.transcript.messages[owner].timing.duration.unwrap();
+        let duration = app.transcript.messages()[owner].timing.duration.unwrap();
         assert!(duration.observed);
         assert_eq!(duration.elapsed, Duration::from_millis(2700));
         assert_eq!(duration.api, None);
@@ -692,7 +692,7 @@ mod tests {
         );
         clock.advance(Duration::from_secs(7200));
         finish(&mut app);
-        assert_eq!(app.transcript.messages[owner].timing.duration, Some(duration));
+        assert_eq!(app.transcript.messages()[owner].timing.duration, Some(duration));
         assert!(
             region(
                 &render(&mut app, &std::collections::BTreeSet::new()),
@@ -713,10 +713,10 @@ mod tests {
         finish(&mut app);
         let user_two = send(&mut app, &mut rx, "Later user source");
         let active = app.active_turn_assistant_idx().unwrap();
-        let observed = app.transcript.messages[active].timing.timestamp;
+        let observed = app.transcript.messages()[active].timing.timestamp;
         // Producers can announce the active response's metadata before its first source-bearing chunk.
         event_update(&mut app, metadata("assistant", "assistant-two", "malformed"));
-        assert_eq!(app.transcript.messages[active].timing.timestamp, observed);
+        assert_eq!(app.transcript.messages()[active].timing.timestamp, observed);
         event_update(&mut app, metadata("assistant", "assistant-two", "2026-10-03T16:16:00Z"));
         event_update(&mut app, chunk("Later assistant source", "assistant-two", false));
         for (role, uuid, time) in [
@@ -725,9 +725,9 @@ mod tests {
             ("user", user_two.as_str(), "2026-10-03T14:14:00Z"),
         ] {
             let owner = source_owner(&app, uuid);
-            let before = app.transcript.messages[owner].timing.timestamp;
+            let before = app.transcript.messages()[owner].timing.timestamp;
             event_update(&mut app, metadata(role, uuid, "not a date"));
-            assert_eq!(app.transcript.messages[owner].timing.timestamp, before);
+            assert_eq!(app.transcript.messages()[owner].timing.timestamp, before);
             event_update(&mut app, metadata(role, uuid, time));
             event_update(&mut app, metadata(role, uuid, "2026-10-03T23:59:00Z"));
         }
@@ -741,7 +741,7 @@ mod tests {
         ];
         for (uuid, content, time) in expected {
             let owner = source_owner(&app, uuid);
-            assert!(!app.transcript.messages[owner].timing.timestamp.unwrap().observed);
+            assert!(!app.transcript.messages()[owner].timing.timestamp.unwrap().observed);
             let rendered = region(&rows, owner, None);
             assert!(rendered.contains(content));
             assert!(rendered.contains(time));
@@ -780,7 +780,7 @@ mod tests {
         finish(&mut app);
         let owner = source_owner(&app, "long-answer");
         assert_eq!(
-            app.transcript.messages[owner].timing.duration.unwrap().elapsed,
+            app.transcript.messages()[owner].timing.duration.unwrap().elapsed,
             Duration::from_secs(7384)
         );
         let shown = region(
@@ -830,7 +830,7 @@ mod tests {
             ("untimed-answer", "Untimed answer", None),
         ] {
             let owner = source_owner(&app, uuid);
-            let message = &app.transcript.messages[owner];
+            let message = &app.transcript.messages()[owner];
             assert!(message.timing.is_finished());
             assert!(message.timing.duration.is_none());
             let shown = region(&rows, owner, None);
@@ -859,9 +859,9 @@ mod tests {
         clock.advance(Duration::from_secs(2));
         finish(&mut app);
         let owner = source_owner(&app, "live-answer");
-        assert!(app.transcript.messages[owner].timing.timestamp.unwrap().observed);
+        assert!(app.transcript.messages()[owner].timing.timestamp.unwrap().observed);
         assert_eq!(
-            app.transcript.messages[owner].timing.duration.unwrap().elapsed,
+            app.transcript.messages()[owner].timing.duration.unwrap().elapsed,
             Duration::from_secs(2)
         );
         let live = region(&render(&mut app, &std::collections::BTreeSet::new()), owner, None);

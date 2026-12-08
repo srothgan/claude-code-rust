@@ -75,7 +75,7 @@ fn is_sdk_background_task(task: &model::TaskItem) -> bool {
 pub(super) fn refresh_task_tool_display_at(app: &mut App, mi: usize, bi: usize) -> bool {
     let current_tasks = &app.sdk_inventory.tasks;
     let Some(MessageBlock::ToolCall(tool_call)) =
-        app.transcript.messages.get_mut(mi).and_then(|message| message.blocks.get_mut(bi))
+        app.transcript.messages_mut().get_mut(mi).and_then(|message| message.blocks.get_mut(bi))
     else {
         return false;
     };
@@ -93,7 +93,7 @@ fn refresh_task_tool_displays_with_previous(
     let current_tasks = &app.sdk_inventory.tasks;
     let mut dirty_messages = BTreeSet::new();
 
-    for (message_idx, message) in app.transcript.messages.iter_mut().enumerate() {
+    for (message_idx, message) in app.transcript.messages_mut().iter_mut().enumerate() {
         for block in &mut message.blocks {
             let MessageBlock::ToolCall(tool_call) = block else {
                 continue;

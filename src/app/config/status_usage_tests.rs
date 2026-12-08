@@ -150,7 +150,7 @@ async fn rename_trims_named_or_empty_drafts_and_waits_for_acknowledgement() {
         assert_eq!(app.session_runtime.session_title.as_deref(), expected);
         assert_eq!(app.recent_sessions[0].custom_title.as_deref(), expected);
         assert_eq!(name(&mut app), expected.unwrap_or("(unnamed session)"));
-        assert!(app.transcript.messages.is_empty());
+        assert!(app.transcript.messages().is_empty());
     }
 }
 

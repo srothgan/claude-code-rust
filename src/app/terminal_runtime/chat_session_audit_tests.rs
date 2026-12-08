@@ -888,7 +888,7 @@ fn reading_retention_preserves_survivors_and_falls_back_to_available_history() {
         f.pin(marker);
         f.app.history_retention.max_bytes = if remove_anchor { 8_192 } else { 100_000 };
         f.app.enforce_history_retention_tracked();
-        assert!(!f.app.transcript.messages.iter().any(|m| {
+        assert!(!f.app.transcript.messages().iter().any(|m| {
             m.blocks
                 .iter()
                 .any(|b| matches!(b,MessageBlock::Text(t) if t.text.contains("OLD_ALLOCATION")))

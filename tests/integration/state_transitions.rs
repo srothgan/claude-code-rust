@@ -23,7 +23,7 @@ async fn observed_activity_owns_phase_without_writing_transcript() {
         )),
     );
     assert_eq!(app.status, AppStatus::Thinking);
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
     send_client_event(
         &mut app,
         session_update(model::SessionUpdate::RuntimeSessionStateUpdate(

@@ -728,7 +728,7 @@ mod tests {
         assert_eq!(&app.input.snapshot(), draft);
         assert!(app.pending_session_resume.is_none());
         assert!(app.turn.pending_command_label.is_none());
-        assert!(app.transcript.messages.iter().any(|m| {
+        assert!(app.transcript.messages().iter().any(|m| {
             m.blocks
                 .iter()
                 .any(|b| matches!(b,crate::app::MessageBlock::Text(t) if t.text=="Saved answer"))
@@ -736,7 +736,7 @@ mod tests {
         assert_error(app, operation);
     }
     fn assert_error(app: &App, operation: &str) {
-        let last = app.transcript.messages.last().unwrap();
+        let last = app.transcript.messages().last().unwrap();
         assert!(matches!(
             last.role,
             crate::app::MessageRole::System(Some(crate::app::SystemSeverity::Error))
@@ -850,7 +850,7 @@ mod tests {
                     .iter()
                     .any(|r| r.contains("Inspected body") || r.contains("STALE"))
             );
-            assert!(!(0..app.transcript.messages.len()).any(|i| {
+            assert!(!(0..app.transcript.messages().len()).any(|i| {
                 crate::app::test_support::transcript_region(&mut app, i).contains("STALE")
             }));
             key(&mut app, KeyCode::Enter);

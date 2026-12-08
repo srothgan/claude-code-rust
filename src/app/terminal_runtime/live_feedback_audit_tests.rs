@@ -276,7 +276,7 @@ fn compaction_guidance_and_admitted_cancellation_preserve_draft_and_history() {
     let _clock = Clock::at(Instant::now());
     let (mut f, mut commands) = fixture();
     f.app.input.set_text("UNSENT_DRAFT");
-    let ids: Vec<_> = f.app.transcript.messages.iter().map(|m| m.id).collect();
+    let ids: Vec<_> = f.app.transcript.messages().iter().map(|m| m.id).collect();
     event(&mut f, model::SessionUpdate::CompactionUpdate(model::CompactionUpdate::Started));
     f.settle();
     let heading = crate::ui::inline_chat_rows::assistant_role_label_line().to_string();
@@ -284,7 +284,7 @@ fn compaction_guidance_and_admitted_cancellation_preserve_draft_and_history() {
     assert_eq!(compacting[0].trim_end(), heading.trim_end());
     let rows = compacting.join(" ");
     assert!(rows.contains("Compacting") && rows.contains("drafting") && rows.contains("sending"));
-    assert_eq!(f.app.transcript.messages.iter().map(|m| m.id).collect::<Vec<_>>(), ids);
+    assert_eq!(f.app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>(), ids);
     event(
         &mut f,
         model::SessionUpdate::CompactionUpdate(model::CompactionUpdate::Finished {

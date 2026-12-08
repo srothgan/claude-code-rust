@@ -284,13 +284,13 @@ mod tests {
         options: Vec<model::PermissionOption>,
         focused: bool,
     ) -> oneshot::Receiver<model::RequestPermissionResponse> {
-        let msg_idx = app.transcript.messages.len();
-        app.transcript.messages.push(assistant_tool_msg(test_tool_call(tool_id)));
+        let msg_idx = app.transcript.messages().len();
+        app.push_message_tracked(assistant_tool_msg(test_tool_call(tool_id)));
         app.index_tool_call(tool_id.to_owned(), msg_idx, 0);
 
         let (tx, rx) = oneshot::channel();
         if let Some(MessageBlock::ToolCall(tc)) =
-            app.transcript.messages.get_mut(msg_idx).and_then(|m| m.blocks.get_mut(0))
+            app.transcript.messages_mut().get_mut(msg_idx).and_then(|m| m.blocks.get_mut(0))
         {
             tc.pending_permission = Some(InlinePermission {
                 options,
@@ -451,7 +451,7 @@ mod tests {
         assert_permission_response(&mut second, "second-once");
         assert_eq!(app.input.text(), "preserved draft");
         assert!(commands.try_recv().is_err(), "answering must not submit or cancel the turn");
-        let MessageBlock::Text(text) = &app.transcript.messages[0].blocks[0] else {
+        let MessageBlock::Text(text) = &app.transcript.messages()[0].blocks[0] else {
             panic!("user transcript");
         };
         assert_eq!(text.text, "preserved transcript");

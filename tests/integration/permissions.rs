@@ -125,7 +125,7 @@ async fn duplicate_permission_preserves_original_and_neighbor_response_ownership
     assert!(matches!(original.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
     assert!(matches!(neighbor.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
     let (mi, bi) = app.lookup_tool_call("original").expect("original");
-    let MessageBlock::ToolCall(tool) = &app.transcript.messages[mi].blocks[bi] else {
+    let MessageBlock::ToolCall(tool) = &app.transcript.messages()[mi].blocks[bi] else {
         panic!("tool");
     };
     let pending = tool.pending_permission.as_ref().expect("original permission");

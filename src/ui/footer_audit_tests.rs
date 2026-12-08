@@ -181,7 +181,7 @@ fn auth_hint_is_startup_only_and_disappears_when_authentication_finishes() {
             server("already-connected", McpServerConnectionStatus::Connected),
         ];
         if let Some(role) = role.clone() {
-            app.transcript.messages.push(ChatMessage::new(
+            app.push_message_tracked(ChatMessage::new(
                 role,
                 vec![MessageBlock::Text(crate::app::TextBlock::new(
                     "conversation sentinel".into(),
@@ -350,7 +350,7 @@ fn permission_notices_outrank_working_status_until_actual_interactions_resolve()
     app.session_runtime.mode = None;
     app.session_runtime.session_id = Some("footer-session".into());
     let (response_tx, _response_rx) = oneshot::channel();
-    app.transcript.messages.push(ChatMessage::new(
+    app.push_message_tracked(ChatMessage::new(
         MessageRole::Assistant,
         vec![MessageBlock::ToolCall(Box::new(ToolCallInfo {
             title: "Read".into(),

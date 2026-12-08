@@ -44,14 +44,14 @@ fn tracked_enforcement_reports_pruning_and_later_pressure_on_its_actual_cadence(
     assert!(first[0]["history_util_pct"].as_str().unwrap().parse::<f64>().unwrap() > 100.0);
     assert!(
         !app.transcript
-            .messages
+            .messages()
             .iter()
             .flat_map(|message| &message.blocks)
             .any(|block| matches!(block,MessageBlock::Text(text) if text.text.starts_with("OLD_")))
     );
     assert!(
         app.transcript
-            .messages
+            .messages()
             .iter()
             .flat_map(|message| &message.blocks)
             .any(|block| matches!(block,MessageBlock::ToolCall(tool) if tool.id=="PROTECTED_TOOL"))

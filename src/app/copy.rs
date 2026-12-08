@@ -18,7 +18,7 @@ pub(crate) struct CopyPicker {
 }
 
 pub(crate) fn choices(app: &App) -> Vec<CopyChoice> {
-    let Some(message) = app.transcript.messages.iter().rev().find(|message| {
+    let Some(message) = app.transcript.messages().iter().rev().find(|message| {
         matches!(message.role, MessageRole::Assistant)
             && message.timing.is_finished()
             && message.blocks.iter().any(
@@ -144,7 +144,7 @@ mod tests {
             None,
         );
         message.timing.finish();
-        app.transcript.messages.push(message);
+        app.push_message_tracked(message);
     }
 
     fn picker_rows(
@@ -281,7 +281,7 @@ mod tests {
         open_with(&mut app, |_| panic!("no completed response may reach the clipboard"));
         assert!(app.copy_picker.is_none());
         assert_eq!(app.surface_mode, crate::app::SurfaceMode::Chat);
-        assert!(app.transcript.messages.iter().flat_map(|message| &message.blocks).any(|block| matches!(block, MessageBlock::Notice(notice) if notice.text.text.contains("No completed response"))));
+        assert!(app.transcript.messages().iter().flat_map(|message| &message.blocks).any(|block| matches!(block, MessageBlock::Notice(notice) if notice.text.text.contains("No completed response"))));
         assert_eq!(app.input.text(), "unsent 雪 draft");
         crate::app::handle_client_event(
             &mut app,
@@ -297,7 +297,7 @@ mod tests {
             assert_eq!(text, expected);
             Err("DIRECT_COPY_DENIED_725".into())
         });
-        let failure = app.transcript.messages.last().unwrap();
+        let failure = app.transcript.messages().last().unwrap();
         assert!(matches!(failure.role, MessageRole::System(Some(SystemSeverity::Error))));
         assert!(
             matches!(&failure.blocks[..], [MessageBlock::Text(text)] if text.text.contains("DIRECT_COPY_DENIED_725") && !text.text.contains("Copied to clipboard"))
@@ -311,7 +311,7 @@ mod tests {
             Ok(())
         });
         assert_eq!(attempts, [expected, expected]);
-        let success = app.transcript.messages.last().unwrap();
+        let success = app.transcript.messages().last().unwrap();
         assert!(matches!(success.role, MessageRole::System(Some(SystemSeverity::Info))));
         assert!(
             matches!(&success.blocks[..], [MessageBlock::Text(text)] if text.text.contains("Copied") && !text.text.contains("DIRECT_COPY_DENIED_725"))
@@ -325,14 +325,14 @@ mod tests {
     fn direct_copy_joins_split_markdown_and_ignores_an_unfinished_new_response() {
         let mut app = App::test_default();
         response(&mut app, "First paragraph");
-        app.transcript.messages[0].blocks = vec![
+        app.transcript.messages_mut()[0].blocks = vec![
             MessageBlock::Text(
                 TextBlock::from_complete("First paragraph")
                     .with_trailing_spacing(TextBlockSpacing::ParagraphBreak),
             ),
             MessageBlock::Text(TextBlock::from_complete("```text\nfull response\n```")),
         ];
-        app.transcript.messages.push(ChatMessage::new(
+        app.push_message_tracked(ChatMessage::new(
             MessageRole::Assistant,
             vec![MessageBlock::Text(TextBlock::from_complete("unfinished"))],
             None,
@@ -349,8 +349,8 @@ mod tests {
         assert_eq!(copied, "First paragraph\n\n```text\nfull response\n```");
         assert!(app.copy_picker.is_none());
         // Resumed responses can be copied even when the SDK history omits duration.
-        app.transcript.messages[0].timing.duration = None;
-        app.transcript.messages[0].timing.discard_replay_observations();
+        app.transcript.messages_mut()[0].timing.duration = None;
+        app.transcript.messages_mut()[0].timing.discard_replay_observations();
         assert_eq!(choices(&app)[0].text, copied);
     }
 }

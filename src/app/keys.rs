@@ -1169,11 +1169,11 @@ mod tests {
             let (mut app, mut commands) = app_with_connection();
             app.status = AppStatus::Ready;
             if let Some(text) = history {
-                app.transcript.messages.push(user_message("older prompt"));
-                app.transcript.messages.push(user_message(text));
+                app.push_message_tracked(user_message("older prompt"));
+                app.push_message_tracked(user_message(text));
             }
             for role in [MessageRole::Assistant, MessageRole::System(None)] {
-                app.transcript.messages.push(ChatMessage::new(
+                app.push_message_tracked(ChatMessage::new(
                     role,
                     vec![MessageBlock::Text(TextBlock::from_complete("newer non-user text"))],
                     None,

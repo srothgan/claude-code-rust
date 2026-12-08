@@ -47,7 +47,7 @@ fn apply_tool_call_update_to_indexed_block(
     tcu: &model::ToolCallUpdate,
 ) -> bool {
     let Some(MessageBlock::ToolCall(tc)) =
-        app.transcript.messages.get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
+        app.transcript.messages_mut().get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
     else {
         return false;
     };
@@ -628,7 +628,7 @@ mod tests {
         let (mut app, _commands) = crate::app::test_support::app_with_connection();
         event_text(&mut app, "Earlier reply sentinel");
         event_complete(&mut app);
-        let history_id = app.transcript.messages[0].id;
+        let history_id = app.transcript.messages()[0].id;
         for (id, title, terminal, output) in [
             ("alpha", "echo alpha", "term-alpha", "Alpha original"),
             ("beta", "echo beta", "term-beta", "Beta unchanged"),
@@ -680,8 +680,8 @@ mod tests {
             assert_eq!(rendered_card(&mut app, "alpha"), completed);
             assert_eq!(rendered_card(&mut app, "beta"), neighbor);
         }
-        assert_eq!(app.transcript.messages[0].id, history_id);
-        let MessageBlock::Text(old) = &app.transcript.messages[0].blocks[0] else {
+        assert_eq!(app.transcript.messages()[0].id, history_id);
+        let MessageBlock::Text(old) = &app.transcript.messages()[0].blocks[0] else {
             panic!("prior reply")
         };
         assert_eq!(old.text, "Earlier reply sentinel");
@@ -762,7 +762,7 @@ mod tests {
             );
             let launch = rendered_card(&mut app, "web");
             let canonical = app.lookup_tool_call("web").unwrap();
-            let launch_id = app.transcript.messages[canonical.0].id;
+            let launch_id = app.transcript.messages()[canonical.0].id;
             event_complete(&mut app);
             assert_eq!(rendered_card(&mut app, "web"), launch);
             let history = transcript(&mut app, &std::collections::BTreeSet::new());
@@ -785,11 +785,11 @@ mod tests {
                 );
             }
             assert_eq!(app.lookup_tool_call("web"), Some(canonical));
-            assert_eq!(app.transcript.messages[canonical.0].id, launch_id);
+            assert_eq!(app.transcript.messages()[canonical.0].id, launch_id);
             assert_eq!(rendered_card(&mut app, "web"), launch);
             let results: Vec<_> = app
                 .transcript
-                .messages
+                .messages()
                 .iter()
                 .enumerate()
                 .flat_map(|(mi, msg)| {
@@ -884,7 +884,7 @@ mod tests {
         );
         let original = tc.task_metadata.clone();
         let mut app = App::test_default();
-        app.transcript.messages.push(ChatMessage::new(
+        app.push_message_tracked(ChatMessage::new(
             MessageRole::Assistant,
             vec![MessageBlock::ToolCall(Box::new(tc))],
             None,
@@ -897,7 +897,7 @@ mod tests {
                 model::ToolCallUpdateFields::new().status(model::ToolCallStatus::Completed),
             ),
         );
-        let MessageBlock::ToolCall(tc) = &app.transcript.messages[0].blocks[0] else {
+        let MessageBlock::ToolCall(tc) = &app.transcript.messages()[0].blocks[0] else {
             panic!("tool call")
         };
         assert_eq!(
@@ -912,7 +912,7 @@ mod tests {
                 model::ToolCallUpdateFields::new().task_metadata(replacement.clone()),
             ),
         );
-        let MessageBlock::ToolCall(tc) = &app.transcript.messages[0].blocks[0] else {
+        let MessageBlock::ToolCall(tc) = &app.transcript.messages()[0].blocks[0] else {
             panic!("tool call")
         };
         assert_eq!(tc.task_metadata, Some(replacement));

@@ -9,7 +9,7 @@ fn delivered(payload: Value, now: u64) -> String {
     let update = serde_json::from_value(payload).expect("warning fixture");
     let mut app = App::test_default();
     handle_rate_limit_update_at(&mut app, &update, UNIX_EPOCH + Duration::from_secs(now));
-    let [message] = app.transcript.messages.as_slice() else { panic!("delivered warning") };
+    let [message] = app.transcript.messages() else { panic!("delivered warning") };
     let [MessageBlock::Notice(notice)] = message.blocks.as_slice() else { panic!("notice lane") };
     assert_eq!(notice.severity, SystemSeverity::Warning);
     notice.text.text.clone()

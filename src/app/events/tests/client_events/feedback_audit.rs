@@ -60,7 +60,7 @@ fn region(app: &mut App, message_index: usize, block_index: Option<usize>) -> St
 fn error_notice(app: &mut App, cause: &str, expected_owner: Option<crate::app::ChatMessageId>) {
     let matching = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .enumerate()
         .flat_map(|(mi, m)| {
@@ -109,7 +109,7 @@ fn service_warning_and_error_preserve_drafts_and_deliver_severity_before_usable_
         assert_eq!(app.status, AppStatus::Ready);
         let index = app
             .transcript
-            .messages
+            .messages()
             .iter()
             .position(|m| {
                 m.role == MessageRole::System(Some(expected))
@@ -202,7 +202,7 @@ fn active_slash_errors_stay_on_the_current_running_or_thinking_response_and_do_n
         app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(
             TextBlock::from_complete("older finished response"),
         )]));
-        let previous = app.transcript.messages[0].id;
+        let previous = app.transcript.messages()[0].id;
         prompt(&mut app, &mut commands, "original request");
         if thinking {
             handle_client_event(
@@ -222,7 +222,7 @@ fn active_slash_errors_stay_on_the_current_running_or_thinking_response_and_do_n
         let expected_status = if thinking { AppStatus::Thinking } else { AppStatus::Running };
         assert_eq!(app.status, expected_status);
         let owner_index = app.active_turn_assistant_idx().expect("admitted response owner");
-        let owner = app.transcript.messages[owner_index].id;
+        let owner = app.transcript.messages()[owner_index].id;
         app.input.set_text("next draft");
         handle_client_event(
             &mut app,
@@ -240,12 +240,12 @@ fn active_slash_errors_stay_on_the_current_running_or_thinking_response_and_do_n
                 model::ContentBlock::Text(model::TextContent::new(" continued response")),
             ))),
         );
-        assert_eq!(app.transcript.messages[app.active_turn_assistant_idx().unwrap()].id, owner);
-        let old = app.transcript.messages.iter().find(|m| m.id == previous).unwrap();
+        assert_eq!(app.transcript.messages()[app.active_turn_assistant_idx().unwrap()].id, owner);
+        let old = app.transcript.messages().iter().find(|m| m.id == previous).unwrap();
         assert!(
             matches!(old.blocks.as_slice(), [MessageBlock::Text(t)] if t.text == "older finished response")
         );
-        let current = app.transcript.messages.iter().find(|m| m.id == owner).unwrap();
+        let current = app.transcript.messages().iter().find(|m| m.id == owner).unwrap();
         let answer = current
             .blocks
             .iter()
@@ -368,7 +368,7 @@ async fn reload_feedback_associates_each_half_count_cause_and_uncertainty_with_i
                 let (mut app, mut commands) = app_with_bridge_connection();
                 begin_pending(&mut app, &mut commands, "reload").await;
                 let before =
-                    app.transcript.messages.iter().map(|message| message.id).collect::<Vec<_>>();
+                    app.transcript.messages().iter().map(|message| message.id).collect::<Vec<_>>();
                 handle_client_event(
                     &mut app,
                     ClientEvent::SkillsAndStylesReloaded {
@@ -380,20 +380,20 @@ async fn reload_feedback_associates_each_half_count_cause_and_uncertainty_with_i
                 assert_eq!(app.status, AppStatus::Ready);
                 let result_notices = app
                     .transcript
-                    .messages
+                    .messages()
                     .iter()
                     .filter(|message| !before.contains(&message.id))
                     .flat_map(|message| &message.blocks)
                     .filter(|block| matches!(block, MessageBlock::Notice(_)))
                     .count();
                 assert_eq!(result_notices, 1, "one result notice per reload request");
-                let message = app.transcript.messages.last().expect("reload result");
+                let message = app.transcript.messages().last().expect("reload result");
                 assert_eq!(message.role, MessageRole::System(Some(severity)));
                 let MessageBlock::Notice(notice) = &message.blocks[0] else {
                     panic!("reload notice")
                 };
                 assert_eq!(notice.severity, severity);
-                let index = app.transcript.messages.len() - 1;
+                let index = app.transcript.messages().len() - 1;
                 let text = region(&mut app, index, None)
                     .split_whitespace()
                     .collect::<Vec<_>>()

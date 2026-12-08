@@ -439,7 +439,7 @@ mod tests {
 
     fn user_sources(app: &App) -> Vec<(String, Vec<String>)> {
         app.transcript
-            .messages
+            .messages()
             .iter()
             .filter(|m| matches!(m.role, MessageRole::User))
             .flat_map(|m| &m.blocks)
@@ -451,7 +451,7 @@ mod tests {
     }
 
     fn assistant_text(app: &App, owner: usize) -> String {
-        app.transcript.messages[owner]
+        app.transcript.messages()[owner]
             .blocks
             .iter()
             .filter_map(|b| match b {
@@ -463,7 +463,7 @@ mod tests {
 
     fn feedback(app: &App) -> Vec<&str> {
         app.transcript
-            .messages
+            .messages()
             .iter()
             .flat_map(|m| &m.blocks)
             .filter_map(|b| match b {
@@ -534,7 +534,7 @@ mod tests {
 
     fn exchanges(app: &App) -> Vec<(String, String)> {
         app.transcript
-            .messages
+            .messages()
             .iter()
             .flat_map(|m| &m.blocks)
             .filter_map(|b| match b {
@@ -698,7 +698,7 @@ mod tests {
             assert_eq!(exchanges(&app), [(question.into(), answer.into())]);
             let (message_idx, block_idx) = app
                 .transcript
-                .messages
+                .messages()
                 .iter()
                 .enumerate()
                 .find_map(|(mi, m)| {
@@ -762,7 +762,7 @@ mod tests {
             if state == "live" {
                 deliver_main_text(&mut app, "Main response after.");
                 assert_eq!(app.active_turn_assistant_idx(), owner);
-                let blocks = &app.transcript.messages[message_idx].blocks;
+                let blocks = &app.transcript.messages()[message_idx].blocks;
                 assert!(
                     matches!(&blocks[block_idx - 1], MessageBlock::Text(t) if t.text == "Main response before.")
                 );
@@ -1128,9 +1128,9 @@ mod tests {
                 assert_eq!(app.input.text(), if consumed { "" } else { command });
                 assert_eq!(app.pending_user_messages.iter().cloned().collect::<Vec<_>>(), pending);
                 let target = if between_turns {
-                    app.transcript.messages.last().unwrap()
+                    app.transcript.messages().last().unwrap()
                 } else {
-                    &app.transcript.messages[owner]
+                    &app.transcript.messages()[owner]
                 };
                 let notice = target
                     .blocks
@@ -1188,7 +1188,7 @@ mod tests {
             let pending: Vec<_> = app.pending_user_messages.iter().cloned().collect();
             let assistant_ids: Vec<_> = app
                 .transcript
-                .messages
+                .messages()
                 .iter()
                 .filter(|m| matches!(m.role, MessageRole::Assistant))
                 .map(|m| m.id)
@@ -1211,7 +1211,7 @@ mod tests {
             assert_eq!(user_sources(&app), users);
             assert_eq!(
                 app.transcript
-                    .messages
+                    .messages()
                     .iter()
                     .filter(|m| matches!(m.role, MessageRole::Assistant))
                     .map(|m| m.id)
@@ -1373,14 +1373,14 @@ mod tests {
         let draft = app.input.snapshot();
         let images = app.input.images();
         let pastes = app.input.inline_pastes();
-        let ids: Vec<_> = app.transcript.messages.iter().map(|m| m.id).collect();
+        let ids: Vec<_> = app.transcript.messages().iter().map(|m| m.id).collect();
         submit_input(&mut app);
         assert_eq!(app.input.snapshot(), draft);
         assert_eq!(app.input.images(), images);
         assert_eq!(app.input.inline_pastes(), pastes);
         assert_eq!(app.session_runtime.prompt_suggestion.as_deref(), Some("previous suggestion"));
         assert_eq!(user_sources(&app), users);
-        assert_eq!(app.transcript.messages.iter().map(|m| m.id).collect::<Vec<_>>(), ids);
+        assert_eq!(app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>(), ids);
         assert!(feedback(&app).contains(&"Earlier conversation"));
         assert!(rx.try_recv().is_err());
     }
@@ -1433,7 +1433,7 @@ mod tests {
             drain_context_only(&mut rx);
             let ids: Vec<_> = app
                 .transcript
-                .messages
+                .messages()
                 .iter()
                 .filter(|m| !matches!(m.role, MessageRole::System(_)))
                 .map(|m| m.id)
@@ -1463,7 +1463,7 @@ mod tests {
             }
             assert_eq!(
                 app.transcript
-                    .messages
+                    .messages()
                     .iter()
                     .filter(|m| !matches!(m.role, MessageRole::System(_)))
                     .map(|m| m.id)

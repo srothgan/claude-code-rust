@@ -6,7 +6,7 @@ use super::messages::{ChatMessage, MessageBlock, MessageRole};
 
 #[derive(Default)]
 pub struct Transcript {
-    pub messages: Vec<ChatMessage>,
+    messages: Vec<ChatMessage>,
     /// Changes to existing message positions invalidate an in-progress traversal.
     topology_revision: u64,
     /// Cached approximate retained bytes for each message, parallel to `messages`.
@@ -24,6 +24,29 @@ impl Transcript {
 
     pub(super) fn mark_topology_changed(&mut self) {
         self.topology_revision = self.topology_revision.wrapping_add(1);
+    }
+
+    #[must_use]
+    pub fn messages(&self) -> &[ChatMessage] {
+        &self.messages
+    }
+
+    /// Mutable access for changes to what the messages say. Adding, removing or
+    /// reordering messages goes through the `*_message_tracked` helpers.
+    pub fn messages_mut(&mut self) -> &mut [ChatMessage] {
+        &mut self.messages
+    }
+
+    /// For the `*_message_tracked` helpers, which keep byte accounting, tool indices
+    /// and the topology revision in step with the message list.
+    pub(super) fn message_list_mut(&mut self) -> &mut Vec<ChatMessage> {
+        &mut self.messages
+    }
+
+    /// Mutable access for renderers that fill the layout caches inside messages.
+    /// Callers must not change what a message says; use `messages_mut` for that.
+    pub(crate) fn layout_caches_mut(&mut self) -> &mut [ChatMessage] {
+        &mut self.messages
     }
 
     #[must_use]

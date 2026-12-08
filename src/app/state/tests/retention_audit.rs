@@ -16,7 +16,7 @@ fn old_history(app: &mut App) {
 }
 
 fn message(app: &App, id: ChatMessageId) -> &ChatMessage {
-    app.transcript.messages.iter().find(|m| m.id == id).expect("retained message identity")
+    app.transcript.messages().iter().find(|m| m.id == id).expect("retained message identity")
 }
 
 fn text(message: &ChatMessage) -> String {
@@ -33,7 +33,7 @@ fn text(message: &ChatMessage) -> String {
 fn assert_selected_control(app: &mut App, id: &str, label: &str) {
     let (mi, _) = app.lookup_tool_call(id).expect("live indexed interaction");
     let is_dialog =
-        matches!(app.transcript.messages[mi].blocks.first(), Some(MessageBlock::UserDialog(_)));
+        matches!(app.transcript.messages()[mi].blocks.first(), Some(MessageBlock::UserDialog(_)));
     let rows = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
         app,
         120,
@@ -84,7 +84,7 @@ fn cache_validity_restoration_and_shorter_replacement_preserve_complete_contents
 fn history_notice(app: &mut App, dropped: &str) -> ChatMessageId {
     let notices: Vec<_> = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .enumerate()
         .filter(|(_, m)| matches!(m.role, MessageRole::System(_)))
@@ -107,10 +107,10 @@ fn tracked_retention_preserves_newer_history_and_updates_one_notice_on_later_pru
     let recent = user_text_message("RECENT first survivor");
     let recent_id = recent.id;
     app.push_message_tracked(recent);
-    let original: Vec<_> = app.transcript.messages.iter().map(|m| (m.id, text(m))).collect();
+    let original: Vec<_> = app.transcript.messages().iter().map(|m| (m.id, text(m))).collect();
     app.enforce_history_retention_tracked();
     assert_eq!(
-        app.transcript.messages.iter().map(|m| (m.id, text(m))).collect::<Vec<_>>(),
+        app.transcript.messages().iter().map(|m| (m.id, text(m))).collect::<Vec<_>>(),
         original
     );
     app.history_retention.max_bytes = RETAINED_BUDGET;
@@ -120,7 +120,7 @@ fn tracked_retention_preserves_newer_history_and_updates_one_notice_on_later_pru
         panic!("welcome remains");
     };
     assert_eq!(welcome.cwd, "/fixture");
-    assert!(app.transcript.messages.iter().all(|m| !text(m).contains("OLD_")));
+    assert!(app.transcript.messages().iter().all(|m| !text(m).contains("OLD_")));
     let notice_id = history_notice(&mut app, "dropped 2 messages");
     app.enforce_history_retention_tracked();
     assert_eq!(history_notice(&mut app, "dropped 2 messages"), notice_id);
@@ -134,7 +134,7 @@ fn tracked_retention_preserves_newer_history_and_updates_one_notice_on_later_pru
     assert_eq!(text(message(&app, newest_id)), "NEWEST second survivor");
     assert!(
         app.transcript
-            .messages
+            .messages()
             .iter()
             .all(|m| m.id != recent_id && !text(m).contains("LATER_LARGE"))
     );
@@ -153,7 +153,7 @@ fn relocated_tools_route_later_output_to_the_retained_target_only() {
         old_history(&mut app);
         let target = assistant_bash_tool_message("target", status, "target-terminal");
         let id = target.id;
-        let before = app.transcript.messages.len();
+        let before = app.transcript.messages().len();
         app.push_message_tracked(target);
         app.index_tool_call("target".into(), before, 0);
         let neighbor = assistant_bash_tool_message(
@@ -161,15 +161,15 @@ fn relocated_tools_route_later_output_to_the_retained_target_only() {
             model::ToolCallStatus::Completed,
             "neighbor-terminal",
         );
-        let neighbor_index = app.transcript.messages.len();
+        let neighbor_index = app.transcript.messages().len();
         app.push_message_tracked(neighbor);
         app.index_tool_call("neighbor".into(), neighbor_index, 0);
         let neighbor_output = app.tool_call("neighbor").unwrap().terminal_output.clone();
         app.history_retention.max_bytes = RETAINED_BUDGET;
         app.enforce_history_retention_tracked();
-        assert!(app.transcript.messages.iter().all(|m| !text(m).contains("OLD_")));
+        assert!(app.transcript.messages().iter().all(|m| !text(m).contains("OLD_")));
         assert_ne!(
-            app.transcript.messages.iter().position(|m| m.id == id),
+            app.transcript.messages().iter().position(|m| m.id == id),
             Some(before),
             "fixture must force relocation"
         );
@@ -289,19 +289,19 @@ fn retained_active_assistant_receives_continuation_after_indices_really_move() {
             deliver_update(&mut app, source_chunk(initial, "active-source", false));
         }
         let before = app.active_turn_assistant_idx().unwrap();
-        let owner = app.transcript.messages[before].id;
+        let owner = app.transcript.messages()[before].id;
         let neighbor = system_text_message("NEIGHBOR physical tail");
         let neighbor_id = neighbor.id;
         app.push_message_tracked(neighbor);
         app.history_retention.max_bytes = RETAINED_BUDGET;
         app.enforce_history_retention_tracked();
-        assert_ne!(app.transcript.messages.iter().position(|m| m.id == owner), Some(before));
+        assert_ne!(app.transcript.messages().iter().position(|m| m.id == owner), Some(before));
         deliver_update(&mut app, source_chunk(" continuation", "active-source", false));
         assert_eq!(text(message(&app, owner)), format!("{initial} continuation"));
         assert_eq!(text(message(&app, neighbor_id)), "NEIGHBOR physical tail");
         assert_eq!(
             app.transcript
-                .messages
+                .messages()
                 .iter()
                 .filter(|m| matches!(m.role, MessageRole::Assistant))
                 .map(|m| m.id)

@@ -5,7 +5,7 @@ use crate::app::{MessageBlock, SystemSeverity};
 
 fn notices(app: &App) -> Vec<(String, SystemSeverity)> {
     app.transcript
-        .messages
+        .messages()
         .iter()
         .flat_map(|message| &message.blocks)
         .filter_map(|block| match block {
@@ -296,7 +296,7 @@ fn completion_delivery_follows_admitted_turn_outcomes_and_recovers_after_suppres
         assert_delivery("Turn complete");
         assert!(
             app.transcript
-                .messages
+                .messages()
                 .iter()
                 .flat_map(|m| &m.blocks)
                 .any(|b| matches!(b,MessageBlock::Text(t) if t.text=="RECEIVED_ORIGINAL"))

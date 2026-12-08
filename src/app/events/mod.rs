@@ -404,7 +404,7 @@ fn handle_session_update(
         }
         model::SessionUpdate::TurnTiming { duration_ms, api_duration_ms } => {
             if let Some(index) = app.active_turn_assistant_idx() {
-                app.transcript.messages[index]
+                app.transcript.messages_mut()[index]
                     .timing
                     .set_sdk_duration(duration_ms, api_duration_ms);
                 app.invalidate_layout(InvalidationLevel::MessageChanged(index));
@@ -684,7 +684,7 @@ pub(crate) fn submission_feedback_owner(app: &App) -> Option<ChatMessageId> {
         return None;
     }
     app.active_turn_assistant_idx()
-        .and_then(|message_idx| app.transcript.messages.get(message_idx))
+        .and_then(|message_idx| app.transcript.messages().get(message_idx))
         .map(|message| message.id)
 }
 

@@ -87,7 +87,7 @@ fn streamed_frames_match_layout_without_render_caches() {
         for &width in widths {
             assert_eq!(rows(&mut app, width), rows_with_empty_caches(&mut app, width));
         }
-        let message = app.transcript.messages.last().unwrap();
+        let message = app.transcript.messages().last().unwrap();
         let text_blocks =
             message.blocks.iter().filter(|block| matches!(block, MessageBlock::Text(_))).count();
         assert!(text_blocks > 4, "the stream must split into blocks, got {text_blocks}");

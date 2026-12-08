@@ -141,7 +141,7 @@ fn lifecycle_shutdown_discards_unsubmitted_work_and_rejects_interactions() {
         assert!(commands.try_recv().is_err(), "shutdown input must not dispatch a Prompt");
         let retained = app
             .transcript
-            .messages
+            .messages()
             .iter()
             .find(|message| message.id == received)
             .expect("received history remains addressable");

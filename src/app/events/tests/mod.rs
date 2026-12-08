@@ -44,11 +44,11 @@ fn autonomous_response_owns_fresh_text_and_preserves_an_existing_live_owner() {
     app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(TextBlock::from_complete(
         "Already completed and inserted.",
     ))]));
-    let finished_id = app.transcript.messages[0].id;
+    let finished_id = app.transcript.messages()[0].id;
     handle_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
     assert_eq!(app.status, AppStatus::Running);
     assert_eq!(app.active_turn_assistant_idx(), Some(1));
-    let active_id = app.transcript.messages[1].id;
+    let active_id = app.transcript.messages()[1].id;
     assert!(app.turn.activity.is_some());
     assistant_lifecycle::assert_owner_has_no_rows(&mut app, 1);
     for text in ["The", " background task finished completely."] {
@@ -60,15 +60,15 @@ fn autonomous_response_owns_fresh_text_and_preserves_an_existing_live_owner() {
         );
         // Further main response starts inside a live turn must keep its owner.
         handle_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
-        assert_eq!(app.transcript.messages.len(), 2);
-        assert_eq!(app.transcript.messages[1].id, active_id);
+        assert_eq!(app.transcript.messages().len(), 2);
+        assert_eq!(app.transcript.messages()[1].id, active_id);
     }
-    assert_eq!(app.transcript.messages[0].id, finished_id);
-    let MessageBlock::Text(finished) = &app.transcript.messages[0].blocks[0] else {
+    assert_eq!(app.transcript.messages()[0].id, finished_id);
+    let MessageBlock::Text(finished) = &app.transcript.messages()[0].blocks[0] else {
         panic!("finished text");
     };
     assert_eq!(finished.text, "Already completed and inserted.");
-    let MessageBlock::Text(reply) = &app.transcript.messages[1].blocks[0] else {
+    let MessageBlock::Text(reply) = &app.transcript.messages()[1].blocks[0] else {
         panic!("completion reply");
     };
     assert_eq!(reply.text, "The background task finished completely.");
@@ -97,7 +97,7 @@ fn autonomous_response_owns_fresh_text_and_preserves_an_existing_live_owner() {
     assert_eq!(app.status, AppStatus::Error);
     handle_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
     assert_eq!(app.status, AppStatus::Running);
-    assert_eq!(app.active_turn_assistant_idx(), Some(app.transcript.messages.len() - 1));
+    assert_eq!(app.active_turn_assistant_idx(), Some(app.transcript.messages().len() - 1));
 }
 
 fn slash_command_error(message: String) -> ClientEvent {
@@ -144,11 +144,11 @@ fn assistant_msg(blocks: Vec<MessageBlock>) -> ChatMessage {
 }
 
 fn append_tool_call_block(app: &mut App, tool_id: &str) -> (usize, usize) {
-    app.transcript.messages.push(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tool_call(
+    app.push_message_tracked(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tool_call(
         tool_id,
         model::ToolCallStatus::InProgress,
     )))]));
-    let msg_idx = app.transcript.messages.len().saturating_sub(1);
+    let msg_idx = app.transcript.messages().len().saturating_sub(1);
     app.index_tool_call(tool_id.into(), msg_idx, 0);
     (msg_idx, 0)
 }
@@ -229,7 +229,7 @@ enum BlockSnapshot {
 
 fn message_snapshots(app: &App) -> Vec<MessageSnapshot> {
     app.transcript
-        .messages
+        .messages()
         .iter()
         .map(|message| MessageSnapshot {
             role: message.role.clone(),
@@ -278,7 +278,7 @@ fn block_snapshot(block: &MessageBlock) -> BlockSnapshot {
 #[test]
 fn transcript_retraction_removes_matching_text_blocks_only() {
     let mut app = make_test_app();
-    app.transcript.messages.push(assistant_msg(vec![
+    app.push_message_tracked(assistant_msg(vec![
         source_text("stale", "old-assistant"),
         source_text("keep", "new-assistant"),
     ]));
@@ -291,9 +291,9 @@ fn transcript_retraction_removes_matching_text_blocks_only() {
         )),
     );
 
-    assert_eq!(app.transcript.messages.len(), 1);
-    assert_eq!(app.transcript.messages[0].blocks.len(), 1);
-    let MessageBlock::Text(block) = &app.transcript.messages[0].blocks[0] else {
+    assert_eq!(app.transcript.messages().len(), 1);
+    assert_eq!(app.transcript.messages()[0].blocks.len(), 1);
+    let MessageBlock::Text(block) = &app.transcript.messages()[0].blocks[0] else {
         panic!("expected text block");
     };
     assert_eq!(block.text, "keep");
@@ -308,7 +308,7 @@ fn transcript_retraction_removes_tool_blocks_and_rebuilds_indices() {
     stale_tool.sdk_tool_name = "Bash".to_owned();
     stale_tool.kind = model::ToolKind::Execute;
     stale_tool.terminal_id = Some("term-old".to_owned());
-    app.transcript.messages.push(assistant_msg(vec![
+    app.push_message_tracked(assistant_msg(vec![
         MessageBlock::ToolCall(Box::new(stale_tool)),
         source_text("replacement", "assistant-new"),
     ]));
@@ -323,9 +323,9 @@ fn transcript_retraction_removes_tool_blocks_and_rebuilds_indices() {
     );
 
     assert!(app.lookup_tool_call("tool-old").is_none());
-    assert_eq!(app.transcript.messages.len(), 1);
-    assert_eq!(app.transcript.messages[0].blocks.len(), 1);
-    let MessageBlock::Text(block) = &app.transcript.messages[0].blocks[0] else {
+    assert_eq!(app.transcript.messages().len(), 1);
+    assert_eq!(app.transcript.messages()[0].blocks.len(), 1);
+    let MessageBlock::Text(block) = &app.transcript.messages()[0].blocks[0] else {
         panic!("expected replacement text");
     };
     assert_eq!(block.text, "replacement");
@@ -334,7 +334,7 @@ fn transcript_retraction_removes_tool_blocks_and_rebuilds_indices() {
 #[test]
 fn transcript_retraction_then_replacement_leaves_canonical_assistant_content() {
     let mut app = make_test_app();
-    app.transcript.messages.push(assistant_msg(vec![source_text("stale", "assistant-old")]));
+    app.push_message_tracked(assistant_msg(vec![source_text("stale", "assistant-old")]));
 
     handle_client_event(
         &mut app,
@@ -353,8 +353,8 @@ fn transcript_retraction_then_replacement_leaves_canonical_assistant_content() {
         )),
     );
 
-    assert_eq!(app.transcript.messages.len(), 1);
-    let MessageBlock::Text(block) = &app.transcript.messages[0].blocks[0] else {
+    assert_eq!(app.transcript.messages().len(), 1);
+    let MessageBlock::Text(block) = &app.transcript.messages()[0].blocks[0] else {
         panic!("expected replacement text");
     };
     assert_eq!(block.text, "replacement");
@@ -435,7 +435,7 @@ fn tool_metadata_updates_share_scope_with_live_and_historical_presentation() {
         assert_eq!(app.tool_call("tool").unwrap().parent_tool_use_id.as_deref(), Some("parent-2"));
         let result = app
             .transcript
-            .messages
+            .messages()
             .iter()
             .flat_map(|message| &message.blocks)
             .find_map(|block| match block {
@@ -597,7 +597,7 @@ fn test_current_model(model_name: &str) -> model::CurrentModel {
 }
 
 fn canonical_messages_contain_text(app: &App, expected: &str) -> bool {
-    app.transcript.messages.iter().any(|message| {
+    app.transcript.messages().iter().any(|message| {
         message.blocks.iter().any(|block| match block {
             MessageBlock::Text(text) => text.text == expected,
             MessageBlock::Notice(notice) => notice.text.text == expected,
@@ -628,7 +628,7 @@ fn live_rows_contain_text(app: &mut App, expected: &str) -> bool {
 fn assert_no_session_overview_rows(app: &mut App) {
     let welcome_ids = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .flat_map(|message| &message.blocks)
         .filter_map(|block| match block {
@@ -718,7 +718,7 @@ fn execute_tool_update_uses_raw_output_fallback() {
         panic!("tool call not indexed");
     };
     let Some(MessageBlock::ToolCall(tc)) =
-        app.transcript.messages.get(mi).and_then(|m| m.blocks.get(bi))
+        app.transcript.messages().get(mi).and_then(|m| m.blocks.get(bi))
     else {
         panic!("tool call block missing");
     };
@@ -743,7 +743,7 @@ fn powershell_raw_input_update_does_not_populate_terminal_command() {
         panic!("tool call not indexed");
     };
     let Some(MessageBlock::ToolCall(tc)) =
-        app.transcript.messages.get(mi).and_then(|m| m.blocks.get(bi))
+        app.transcript.messages().get(mi).and_then(|m| m.blocks.get(bi))
     else {
         panic!("tool call block missing");
     };
@@ -755,7 +755,7 @@ fn powershell_raw_input_update_does_not_populate_terminal_command() {
 #[test]
 fn late_tool_update_for_removed_tool_does_not_restore_scope_or_transcript() {
     let mut app = make_test_app();
-    app.transcript.messages.push(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tool_call(
+    app.push_message_tracked(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tool_call(
         "tool-stale",
         model::ToolCallStatus::Completed,
     )))]));
@@ -778,7 +778,7 @@ fn late_tool_update_for_removed_tool_does_not_restore_scope_or_transcript() {
     handle_client_event(&mut app, session_update(model::SessionUpdate::ToolCallUpdate(update)));
     assert!(app.tool_call_scope("tool-stale").is_none());
     assert!(!app.has_tool_call("tool-stale"));
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
 }
 
 #[test]
@@ -803,7 +803,7 @@ fn repeated_tool_call_updates_existing_execute_snapshot_state() {
     handle_client_event(&mut app, session_update(model::SessionUpdate::ToolCall(second)));
 
     let (mi, bi) = app.lookup_tool_call("tc-dup").expect("tool call not indexed");
-    let MessageBlock::ToolCall(tc) = &app.transcript.messages[mi].blocks[bi] else {
+    let MessageBlock::ToolCall(tc) = &app.transcript.messages()[mi].blocks[bi] else {
         panic!("expected tool call block");
     };
     assert_eq!(tc.terminal_output.as_deref(), Some("second"));
@@ -843,8 +843,8 @@ fn todowrite_tool_call_does_not_mutate_task_state() {
 fn resize_does_not_mutate_messages() {
     let mut app = make_test_app();
     app.terminal_lifecycle = TerminalLifecycleState::Running(SurfaceMode::Chat);
-    app.transcript.messages.push(user_msg("hello"));
-    app.transcript.messages.push(assistant_msg(vec![
+    app.push_message_tracked(user_msg("hello"));
+    app.push_message_tracked(assistant_msg(vec![
         MessageBlock::Text(TextBlock::from_complete("answer")),
         MessageBlock::ToolCall(Box::new(tool_call("tc-resize", model::ToolCallStatus::InProgress))),
     ]));
@@ -859,10 +859,10 @@ fn resize_does_not_mutate_messages() {
 fn resize_does_not_clear_active_assistant_ownership() {
     let mut app = make_test_app();
     app.terminal_lifecycle = TerminalLifecycleState::Running(SurfaceMode::Chat);
-    app.transcript.messages.push(user_msg("hello"));
-    app.transcript.messages.push(assistant_msg(vec![MessageBlock::Text(
-        TextBlock::from_complete("streaming answer"),
-    )]));
+    app.push_message_tracked(user_msg("hello"));
+    app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(TextBlock::from_complete(
+        "streaming answer",
+    ))]));
     app.bind_active_turn_assistant(1);
 
     handle_terminal_event(&mut app, Event::Resize(120, 40));
@@ -875,8 +875,8 @@ fn turn_complete_after_cancel_renders_interrupted_hint() {
     for cancelled in [true, false] {
         let mut app = make_test_app();
         app.status = AppStatus::Running;
-        app.transcript.messages.push(user_msg("build the feature"));
-        app.transcript.messages.push(assistant_msg(vec![MessageBlock::Text(
+        app.push_message_tracked(user_msg("build the feature"));
+        app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(
             TextBlock::from_complete("partial answer"),
         )]));
         app.bind_active_turn_assistant(1);
@@ -890,7 +890,7 @@ fn turn_complete_after_cancel_renders_interrupted_hint() {
 
         assert!(!app.turn.cancel_requested);
         assert_eq!(&message_snapshots(&app)[..history.len()], history);
-        let appended = &app.transcript.messages[history.len()..];
+        let appended = &app.transcript.messages()[history.len()..];
         if cancelled {
             let [notice] = appended else {
                 panic!("cancelled response must append exactly one interruption notice");
@@ -939,7 +939,7 @@ fn startup_resume_history_renders_from_canonical_messages() {
     assert!(live_rows_contain_text(&mut app, "startup assistant reply"));
     let user = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .find(|msg| matches!(msg.role, MessageRole::User))
         .expect("restored user");
@@ -1016,7 +1016,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
         handle_client_event(&mut app, event);
         let users = app
             .transcript
-            .messages
+            .messages()
             .iter()
             .filter(|message| matches!(message.role, MessageRole::User))
             .map(|message| match message.blocks.as_slice() {
@@ -1042,7 +1042,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
         );
         let expected =
             ["/rename review-444", "/color blue", "Explain <example>literal XML</example>"];
-        for (message_idx, message) in app.transcript.messages.iter().enumerate() {
+        for (message_idx, message) in app.transcript.messages().iter().enumerate() {
             if !matches!(message.role, MessageRole::User) {
                 continue;
             }
@@ -1150,7 +1150,7 @@ fn resume_history_preserves_turn_order_between_user_and_assistant_messages() {
 
     let rendered: Vec<(MessageRole, String)> = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .filter_map(|message| {
             let text = message.blocks.iter().find_map(|block| match block {
@@ -1199,7 +1199,7 @@ fn resume_history_forces_open_tool_calls_to_failed() {
         panic!("missing tool call index");
     };
     let Some(MessageBlock::ToolCall(tc)) =
-        app.transcript.messages.get(mi).and_then(|m| m.blocks.get(bi))
+        app.transcript.messages().get(mi).and_then(|m| m.blocks.get(bi))
     else {
         panic!("expected tool call block");
     };
@@ -1259,7 +1259,7 @@ fn resume_history_clears_foreground_tracking_and_retains_tool_relationships() {
 
     assert_eq!(app.tool_call_scope("resume-task"), Some(ToolCallScope::SubagentRoot));
     let (mi, bi) = app.lookup_tool_call("resume-task").expect("resumed foreground tool");
-    let MessageBlock::ToolCall(tool) = &app.transcript.messages[mi].blocks[bi] else {
+    let MessageBlock::ToolCall(tool) = &app.transcript.messages()[mi].blocks[bi] else {
         panic!("resumed tool call");
     };
     assert_eq!(tool.status, model::ToolCallStatus::Failed);
@@ -1269,17 +1269,17 @@ fn resume_history_clears_foreground_tracking_and_retains_tool_relationships() {
 fn turn_complete_without_cancel_does_not_render_interrupted_hint() {
     let mut app = make_test_app();
     handle_client_event(&mut app, turn_complete(None));
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
 }
 
 #[test]
 fn explicit_manual_compaction_success_keeps_history_and_emits_once() {
     let mut app = make_test_app();
     app.turn.compaction.begin_manual();
-    app.transcript.messages.push(user_msg("/compact"));
-    app.transcript
-        .messages
-        .push(assistant_msg(vec![MessageBlock::Text(TextBlock::from_complete("compacted"))]));
+    app.push_message_tracked(user_msg("/compact"));
+    app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(TextBlock::from_complete(
+        "compacted",
+    ))]));
     let history = message_snapshots(&app);
     handle_client_event(
         &mut app,
@@ -1307,7 +1307,7 @@ fn explicit_manual_compaction_success_keeps_history_and_emits_once() {
 
     assert!(!app.turn.compaction.is_active());
     assert_eq!(&message_snapshots(&app)[..history.len()], history);
-    let [notice] = &app.transcript.messages[history.len()..] else {
+    let [notice] = &app.transcript.messages()[history.len()..] else {
         panic!("manual compaction must append exactly one success notice");
     };
     assert!(matches!(notice.role, MessageRole::System(Some(SystemSeverity::Info))));
@@ -1357,7 +1357,7 @@ fn late_boundary_after_explicit_success_does_not_reopen_or_duplicate_manual_noti
 
     let success_notices = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .filter(|message| {
             matches!(message.role, MessageRole::System(Some(SystemSeverity::Info)))
@@ -1385,7 +1385,7 @@ fn first_agent_chunk_clears_unconfirmed_compacting_without_success_message() {
     );
 
     assert!(!app.turn.compaction.is_active());
-    assert!(app.transcript.messages.iter().all(|message| {
+    assert!(app.transcript.messages().iter().all(|message| {
         !matches!(
             message,
             ChatMessage { role: MessageRole::System(Some(SystemSeverity::Info)), .. }
@@ -1404,14 +1404,14 @@ fn generic_session_status_does_not_mutate_compaction() {
     );
 
     assert!(app.turn.compaction.is_active());
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
 }
 
 #[test]
 fn turn_error_clears_manual_compaction_without_success_message() {
     let mut app = make_test_app();
     app.turn.compaction.begin_manual();
-    app.transcript.messages.push(user_msg("/compact"));
+    app.push_message_tracked(user_msg("/compact"));
 
     handle_client_event(
         &mut app,
@@ -1426,10 +1426,10 @@ fn turn_error_clears_manual_compaction_without_success_message() {
 
     assert!(!app.turn.compaction.is_active());
     assert!(matches!(app.status, AppStatus::Error));
-    assert_eq!(app.transcript.messages.len(), 2);
-    assert!(matches!(app.transcript.messages[0].role, MessageRole::User));
+    assert_eq!(app.transcript.messages().len(), 2);
+    assert!(matches!(app.transcript.messages()[0].role, MessageRole::User));
     let Some(ChatMessage { role: MessageRole::System(_), blocks, .. }) =
-        app.transcript.messages.last()
+        app.transcript.messages().last()
     else {
         panic!("expected system error message");
     };
@@ -1442,7 +1442,7 @@ fn turn_error_clears_manual_compaction_without_success_message() {
 
 fn turn_error_log_levels(cancelled: bool) -> Vec<(String, String)> {
     let mut app = make_test_app();
-    app.transcript.messages.push(user_msg("hello"));
+    app.push_message_tracked(user_msg("hello"));
     if cancelled {
         handle_local_cancel_enqueued(&mut app);
     }
@@ -1502,7 +1502,7 @@ fn turn_cancel_keeps_manual_compaction_active_until_exit() {
 #[test]
 fn turn_error_after_cancel_clears_compaction_without_success() {
     let mut app = make_test_app();
-    app.transcript.messages.push(user_msg("/compact"));
+    app.push_message_tracked(user_msg("/compact"));
     app.turn.compaction.begin_manual();
 
     handle_local_cancel_enqueued(&mut app);
@@ -1518,8 +1518,8 @@ fn turn_error_after_cancel_clears_compaction_without_success() {
     );
 
     assert!(!app.turn.compaction.is_active());
-    assert_eq!(app.transcript.messages.len(), 2);
-    let Some(MessageBlock::Text(block)) = app.transcript.messages[1].blocks.first() else {
+    assert_eq!(app.transcript.messages().len(), 2);
+    let Some(MessageBlock::Text(block)) = app.transcript.messages()[1].blocks.first() else {
         panic!("expected text block");
     };
     assert_eq!(block.text, "Conversation interrupted. Tell the model how to proceed.");
@@ -1542,12 +1542,12 @@ fn turn_error_plan_limit_shows_next_steps_guidance() {
 
     assert!(matches!(app.status, AppStatus::Ready));
     let Some(ChatMessage { role: MessageRole::System(_), blocks, .. }) =
-        app.transcript.messages.last()
+        app.transcript.messages().last()
     else {
         panic!("expected system error message");
     };
     assert!(matches!(blocks.first(), Some(MessageBlock::Notice(_))));
-    let text = first_block_text(app.transcript.messages.last().expect("expected message"));
+    let text = first_block_text(app.transcript.messages().last().expect("expected message"));
     assert!(text.contains("Turn blocked by account or plan limits"));
     assert!(text.contains("retry here"));
     assert!(!text.contains("Input disabled"));
@@ -1571,12 +1571,12 @@ fn classified_turn_error_plan_limit_uses_guidance_without_text_matching() {
 
     assert!(matches!(app.status, AppStatus::Ready));
     let Some(ChatMessage { role: MessageRole::System(_), blocks, .. }) =
-        app.transcript.messages.last()
+        app.transcript.messages().last()
     else {
         panic!("expected system error message");
     };
     assert!(matches!(blocks.first(), Some(MessageBlock::Notice(_))));
-    let text = first_block_text(app.transcript.messages.last().expect("expected message"));
+    let text = first_block_text(app.transcript.messages().last().expect("expected message"));
     assert!(text.contains("Turn blocked by account or plan limits"));
     assert!(text.contains("retry here"));
     assert!(!text.contains("Input disabled"));
@@ -1622,7 +1622,7 @@ fn classified_turn_error_model_unavailable_suggests_model_switch() {
     assert!(matches!(app.status, AppStatus::Error));
     assert!(!app.shutdown_requested());
     assert_eq!(app.exit_error, None);
-    let text = first_block_text(app.transcript.messages.last().expect("expected message"));
+    let text = first_block_text(app.transcript.messages().last().expect("expected message"));
     assert!(text.contains("The selected model is unavailable"));
     assert!(text.contains("Use /model"));
 }
@@ -1646,7 +1646,7 @@ fn classified_turn_error_account_access_does_not_quit_for_login() {
     assert!(matches!(app.status, AppStatus::Error));
     assert!(!app.shutdown_requested());
     assert_eq!(app.exit_error, None);
-    let text = first_block_text(app.transcript.messages.last().expect("expected message"));
+    let text = first_block_text(app.transcript.messages().last().expect("expected message"));
     assert!(text.contains("current account or organization"));
     assert!(text.contains("cannot use the requested resource"));
 }
@@ -1669,7 +1669,7 @@ fn classified_turn_error_transient_service_suggests_retry() {
 
     assert!(matches!(app.status, AppStatus::Error));
     assert!(!app.shutdown_requested());
-    let text = first_block_text(app.transcript.messages.last().expect("expected message"));
+    let text = first_block_text(app.transcript.messages().last().expect("expected message"));
     assert!(text.contains("temporarily overloaded or unavailable"));
     assert!(text.contains("retry"));
 }
@@ -1699,7 +1699,7 @@ fn turn_error_clears_foreground_tracking_without_misclassifying_the_next_tool() 
 
     assert_eq!(app.tool_call_scope("task-1"), Some(ToolCallScope::SubagentRoot));
     let (mi, bi) = app.lookup_tool_call("task-1").expect("failed foreground tool");
-    let MessageBlock::ToolCall(tool) = &app.transcript.messages[mi].blocks[bi] else {
+    let MessageBlock::ToolCall(tool) = &app.transcript.messages()[mi].blocks[bi] else {
         panic!("foreground tool call");
     };
     assert_eq!(tool.status, model::ToolCallStatus::Failed);
@@ -1726,7 +1726,7 @@ fn auth_required_clears_active_turn_runtime_tracking() {
         available_modes: vec![crate::app::ModeInfo { id: "plan".into(), name: "Plan".into() }],
     });
     app.session_runtime.fast_mode_state = model::FastModeState::On;
-    app.transcript.messages.push(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tool_call(
+    app.push_message_tracked(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tool_call(
         "task-1",
         model::ToolCallStatus::InProgress,
     )))]));
@@ -1747,7 +1747,7 @@ fn auth_required_clears_active_turn_runtime_tracking() {
     assert_eq!(app.active_turn_assistant_idx(), None);
     assert!(app.pending_interaction_ids.is_empty());
     assert_ne!(app.focus_owner(), FocusOwner::Permission);
-    let Some(MessageBlock::ToolCall(tc)) = app.transcript.messages[0].blocks.first() else {
+    let Some(MessageBlock::ToolCall(tc)) = app.transcript.messages()[0].blocks.first() else {
         panic!("expected tool call block");
     };
     assert_eq!(tc.status, model::ToolCallStatus::Failed);
@@ -1799,9 +1799,10 @@ fn terminal_events_clear_active_turn_runtime_tracking() {
     ] {
         let mut app = make_test_app();
         app.status = AppStatus::Running;
-        app.transcript.messages.push(assistant_msg(vec![MessageBlock::ToolCall(Box::new(
-            tool_call("task-1", model::ToolCallStatus::InProgress),
-        ))]));
+        app.push_message_tracked(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tool_call(
+            "task-1",
+            model::ToolCallStatus::InProgress,
+        )))]));
         app.bind_active_turn_assistant(0);
         app.index_tool_call("task-1".into(), 0, 0);
         crate::app::test_support::set_tool_scope(&mut app, "task-1", ToolCallScope::SubagentRoot);
@@ -1809,7 +1810,7 @@ fn terminal_events_clear_active_turn_runtime_tracking() {
         handle_client_event(&mut app, event);
 
         assert_eq!(app.active_turn_assistant_idx(), None);
-        let Some(MessageBlock::ToolCall(tc)) = app.transcript.messages[0].blocks.first() else {
+        let Some(MessageBlock::ToolCall(tc)) = app.transcript.messages()[0].blocks.first() else {
             panic!("expected tool call block");
         };
         assert_eq!(tc.status, model::ToolCallStatus::Failed);
@@ -1845,7 +1846,7 @@ fn compaction_boundaries_keep_manual_and_auto_compaction_active() {
             app.turn.compaction.is_active(),
             "boundary must not admit a prompt mid-compaction: {trigger:?}"
         );
-        assert!(app.transcript.messages.is_empty(), "boundary is not a completion notice");
+        assert!(app.transcript.messages().is_empty(), "boundary is not a completion notice");
     }
 }
 
@@ -1865,7 +1866,7 @@ fn duplicate_compaction_updates_share_one_idempotent_lifecycle() {
     assert!(app.turn.compaction.is_active());
     assert_eq!(app.status, AppStatus::Ready);
     assert_eq!(app.active_turn_assistant_idx(), None);
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
 
     for _ in 0..2 {
         handle_client_event(
@@ -1881,7 +1882,7 @@ fn duplicate_compaction_updates_share_one_idempotent_lifecycle() {
     }
 
     assert!(!app.turn.compaction.is_active());
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
     assert_eq!(app.status, AppStatus::Ready);
     assert_eq!(app.active_turn_assistant_idx(), None);
     assert!(app.turn.activity.is_none());
@@ -1903,7 +1904,7 @@ fn failed_compaction_clears_state_and_surfaces_sdk_error() {
 
     assert!(!app.turn.compaction.is_active());
     let Some(MessageBlock::Text(block)) =
-        app.transcript.messages.last().and_then(|message| message.blocks.first())
+        app.transcript.messages().last().and_then(|message| message.blocks.first())
     else {
         panic!("expected compaction failure message");
     };
@@ -1925,7 +1926,7 @@ fn too_few_groups_compaction_failure_is_actionable() {
     );
 
     let Some(MessageBlock::Text(block)) =
-        app.transcript.messages.last().and_then(|message| message.blocks.first())
+        app.transcript.messages().last().and_then(|message| message.blocks.first())
     else {
         panic!("expected compaction failure message");
     };
@@ -1949,17 +1950,17 @@ fn fast_mode_disabled_reason_updates_clears_and_notifies_once_when_requested() {
 
     assert_eq!(app.session_runtime.fast_mode_disabled_reason.as_deref(), Some("model_not_allowed"));
     assert_eq!(
-        first_block_text(app.transcript.messages.last().expect("fast mode notice")),
+        first_block_text(app.transcript.messages().last().expect("fast mode notice")),
         "Fast mode is unavailable for the current model."
     );
     assert!(matches!(
-        app.transcript.messages.last().map(|message| &message.role),
+        app.transcript.messages().last().map(|message| &message.role),
         Some(MessageRole::System(Some(SystemSeverity::Warning)))
     ));
 
-    let notice_count = app.transcript.messages.len();
+    let notice_count = app.transcript.messages().len();
     handle_client_event(&mut app, session_update(update));
-    assert_eq!(app.transcript.messages.len(), notice_count);
+    assert_eq!(app.transcript.messages().len(), notice_count);
 
     handle_client_event(
         &mut app,
@@ -1969,7 +1970,7 @@ fn fast_mode_disabled_reason_updates_clears_and_notifies_once_when_requested() {
         }),
     );
     assert!(app.session_runtime.fast_mode_disabled_reason.is_none());
-    assert_eq!(app.transcript.messages.len(), notice_count);
+    assert_eq!(app.transcript.messages().len(), notice_count);
 }
 
 #[test]
@@ -1982,7 +1983,7 @@ fn fast_mode_disabled_reason_does_not_warn_when_unrequested_or_cooling_down() {
             disabled_reason: Some("free".to_owned()),
         }),
     );
-    assert!(unrequested.transcript.messages.is_empty());
+    assert!(unrequested.transcript.messages().is_empty());
 
     let mut cooling_down = make_test_app();
     cooling_down.config.snapshot = Some(crate::agent::settings::SettingsSnapshot::test_value(
@@ -1996,7 +1997,7 @@ fn fast_mode_disabled_reason_does_not_warn_when_unrequested_or_cooling_down() {
             disabled_reason: Some("network_error".to_owned()),
         }),
     );
-    assert!(cooling_down.transcript.messages.is_empty());
+    assert!(cooling_down.transcript.messages().is_empty());
 }
 
 #[test]
@@ -2029,12 +2030,12 @@ fn rate_limit_warnings_do_not_duplicate_or_turn_into_failures() {
         session_update(model::SessionUpdate::RateLimitUpdate(warning_update.clone())),
     );
 
-    assert_eq!(app.transcript.messages.len(), 1);
+    assert_eq!(app.transcript.messages().len(), 1);
     assert!(matches!(
-        app.transcript.messages[0].role,
+        app.transcript.messages()[0].role,
         MessageRole::System(Some(SystemSeverity::Warning))
     ));
-    assert!(matches!(app.transcript.messages[0].blocks.first(), Some(MessageBlock::Notice(_))));
+    assert!(matches!(app.transcript.messages()[0].blocks.first(), Some(MessageBlock::Notice(_))));
 
     let mut allowed = warning_update.clone();
     allowed.status = model::RateLimitStatus::Allowed;
@@ -2054,22 +2055,22 @@ fn rate_limit_warnings_do_not_duplicate_or_turn_into_failures() {
         session_update(model::SessionUpdate::RateLimitUpdate(rejected_update)),
     );
 
-    assert_eq!(app.transcript.messages.len(), 1);
+    assert_eq!(app.transcript.messages().len(), 1);
     assert!(matches!(
-        app.transcript.messages[0].role,
+        app.transcript.messages()[0].role,
         MessageRole::System(Some(SystemSeverity::Warning))
     ));
-    assert!(first_block_text(&app.transcript.messages[0]).contains("Approaching rate limit"));
+    assert!(first_block_text(&app.transcript.messages()[0]).contains("Approaching rate limit"));
 }
 
 #[test]
 fn plan_limit_failure_preserves_the_warning_and_reports_its_own_error() {
     let mut app = make_test_app();
     app.status = AppStatus::Thinking;
-    app.transcript.messages.push(user_msg("hello"));
-    app.transcript.messages.push(assistant_msg(vec![MessageBlock::Text(
-        TextBlock::from_complete("partial response"),
-    )]));
+    app.push_message_tracked(user_msg("hello"));
+    app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(TextBlock::from_complete(
+        "partial response",
+    ))]));
     app.bind_active_turn_assistant(1);
 
     handle_client_event(
@@ -2091,9 +2092,9 @@ fn plan_limit_failure_preserves_the_warning_and_reports_its_own_error() {
             has_chargeable_saved_payment_method: None,
         })),
     );
-    assert_eq!(app.transcript.messages.len(), 2);
-    assert_eq!(app.transcript.messages[1].blocks.len(), 2);
-    assert!(matches!(app.transcript.messages[1].blocks[1], MessageBlock::Notice(_)));
+    assert_eq!(app.transcript.messages().len(), 2);
+    assert_eq!(app.transcript.messages()[1].blocks.len(), 2);
+    assert!(matches!(app.transcript.messages()[1].blocks[1], MessageBlock::Notice(_)));
     assert_eq!(app.turn.notice_refs.len(), 1);
 
     handle_client_event(
@@ -2110,7 +2111,7 @@ fn plan_limit_failure_preserves_the_warning_and_reports_its_own_error() {
 
     assert!(matches!(app.status, AppStatus::Ready));
     let [MessageBlock::Text(partial), MessageBlock::Notice(warning), MessageBlock::Notice(failure)] =
-        app.transcript.messages[1].blocks.as_slice()
+        app.transcript.messages()[1].blocks.as_slice()
     else {
         panic!("partial reply, allowance warning, and terminal failure belong to this response");
     };
@@ -2144,22 +2145,22 @@ fn allowance_warnings_in_later_turns_keep_older_notices() {
         has_chargeable_saved_payment_method: None,
     };
     app.status = AppStatus::Thinking;
-    app.transcript.messages.push(user_msg("first"));
-    app.transcript.messages.push(assistant_msg(vec![]));
+    app.push_message_tracked(user_msg("first"));
+    app.push_message_tracked(assistant_msg(vec![]));
     app.bind_active_turn_assistant(1);
 
     handle_client_event(&mut app, session_update(model::SessionUpdate::RateLimitUpdate(warning)));
     handle_client_event(&mut app, turn_complete(None));
-    assert_eq!(app.transcript.messages.len(), 2);
-    let first_notice_text = match app.transcript.messages[1].blocks.as_slice() {
+    assert_eq!(app.transcript.messages().len(), 2);
+    let first_notice_text = match app.transcript.messages()[1].blocks.as_slice() {
         [MessageBlock::Notice(block)] => block.text.text.clone(),
         _ => panic!("expected first turn notice"),
     };
     assert!(first_notice_text.contains("Approaching rate limit"));
 
     app.status = AppStatus::Thinking;
-    app.transcript.messages.push(user_msg("second"));
-    app.transcript.messages.push(assistant_msg(vec![]));
+    app.push_message_tracked(user_msg("second"));
+    app.push_message_tracked(assistant_msg(vec![]));
     app.bind_active_turn_assistant(3);
     handle_client_event(
         &mut app,
@@ -2181,12 +2182,13 @@ fn allowance_warnings_in_later_turns_keep_older_notices() {
         })),
     );
 
-    assert_eq!(app.transcript.messages.len(), 4);
-    let Some(MessageBlock::Notice(first_notice)) = app.transcript.messages[1].blocks.first() else {
+    assert_eq!(app.transcript.messages().len(), 4);
+    let Some(MessageBlock::Notice(first_notice)) = app.transcript.messages()[1].blocks.first()
+    else {
         panic!("expected first turn notice");
     };
     assert_eq!(first_notice.text.text, first_notice_text);
-    let Some(MessageBlock::Notice(second_notice)) = app.transcript.messages[3].blocks.first()
+    let Some(MessageBlock::Notice(second_notice)) = app.transcript.messages()[3].blocks.first()
     else {
         panic!("expected second turn notice");
     };
@@ -2214,7 +2216,7 @@ fn notices_after_turn_completion_or_session_reset_append_distinct_blocks() {
     ] {
         let mut app = make_test_app();
         app.status = AppStatus::Thinking;
-        app.transcript.messages.push(user_msg("hello"));
+        app.push_message_tracked(user_msg("hello"));
         // Standalone notices can arrive before an assistant response starts.
         handle_client_event(
             &mut app,
@@ -2235,15 +2237,15 @@ fn notices_after_turn_completion_or_session_reset_append_distinct_blocks() {
                 has_chargeable_saved_payment_method: None,
             })),
         );
-        let old_notice_id = app.transcript.messages.last().expect("first notice").id;
-        assert!(first_block_text(app.transcript.messages.last().unwrap()).contains("5-hour"));
+        let old_notice_id = app.transcript.messages().last().expect("first notice").id;
+        assert!(first_block_text(app.transcript.messages().last().unwrap()).contains("5-hour"));
         let old_history = message_snapshots(&app);
         let completing_turn = matches!(lifecycle, ClientEvent::TurnComplete { .. });
         handle_client_event(&mut app, lifecycle);
         if completing_turn {
             assert_eq!(message_snapshots(&app), old_history);
         } else {
-            assert!(app.transcript.messages.iter().all(|message| message.id != old_notice_id));
+            assert!(app.transcript.messages().iter().all(|message| message.id != old_notice_id));
         }
         let prefix = message_snapshots(&app);
         let active_session =
@@ -2275,7 +2277,7 @@ fn notices_after_turn_completion_or_session_reset_append_distinct_blocks() {
             prefix,
             "a later warning must not overwrite an older transcript block"
         );
-        let [notice] = &app.transcript.messages[prefix.len()..] else {
+        let [notice] = &app.transcript.messages()[prefix.len()..] else {
             panic!("the later lifecycle must append exactly one new notice");
         };
         assert_ne!(notice.id, old_notice_id);
@@ -2291,7 +2293,7 @@ fn notices_after_turn_completion_or_session_reset_append_distinct_blocks() {
 #[test]
 fn turn_error_after_cancel_shows_interrupted_hint_instead_of_error_block() {
     let mut app = make_test_app();
-    app.transcript.messages.push(user_msg("build app"));
+    app.push_message_tracked(user_msg("build app"));
 
     handle_local_cancel_enqueued(&mut app);
     assert!(app.turn.cancel_requested);
@@ -2310,7 +2312,7 @@ fn turn_error_after_cancel_shows_interrupted_hint_instead_of_error_block() {
     assert!(!app.turn.cancel_requested);
     assert!(matches!(app.status, AppStatus::Ready));
 
-    let Some(last) = app.transcript.messages.last() else {
+    let Some(last) = app.transcript.messages().last() else {
         panic!("expected interruption hint message");
     };
     assert!(matches!(last.role, MessageRole::System(Some(SystemSeverity::Info))));
@@ -2323,7 +2325,7 @@ fn turn_error_after_cancel_shows_interrupted_hint_instead_of_error_block() {
 #[test]
 fn turn_cancel_marks_active_tools_failed() {
     let mut app = make_test_app();
-    app.transcript.messages.push(assistant_msg(vec![
+    app.push_message_tracked(assistant_msg(vec![
         MessageBlock::ToolCall(Box::new(tool_call("tc1", model::ToolCallStatus::InProgress))),
         MessageBlock::ToolCall(Box::new(tool_call("tc2", model::ToolCallStatus::Pending))),
         MessageBlock::ToolCall(Box::new(tool_call("tc3", model::ToolCallStatus::Completed))),
@@ -2331,7 +2333,7 @@ fn turn_cancel_marks_active_tools_failed() {
 
     handle_local_cancel_enqueued(&mut app);
 
-    let Some(last) = app.transcript.messages.last() else {
+    let Some(last) = app.transcript.messages().last() else {
         panic!("missing assistant message");
     };
     let statuses: Vec<model::ToolCallStatus> = last
@@ -2355,14 +2357,14 @@ fn turn_cancel_marks_active_tools_failed() {
 #[test]
 fn turn_complete_marks_lingering_tools_completed() {
     let mut app = make_test_app();
-    app.transcript.messages.push(assistant_msg(vec![
+    app.push_message_tracked(assistant_msg(vec![
         MessageBlock::ToolCall(Box::new(tool_call("tc1", model::ToolCallStatus::InProgress))),
         MessageBlock::ToolCall(Box::new(tool_call("tc2", model::ToolCallStatus::Pending))),
     ]));
 
     handle_client_event(&mut app, turn_complete(None));
 
-    let Some(last) = app.transcript.messages.last() else {
+    let Some(last) = app.transcript.messages().last() else {
         panic!("missing assistant message");
     };
     let statuses: Vec<model::ToolCallStatus> = last
@@ -2952,7 +2954,7 @@ fn space_toggles_focused_question_without_reclaiming_input() {
     assert_eq!(app.input.text(), "");
     let (mi, bi) = app.lookup_tool_call("question-space").expect("question tool call");
     let MessageBlock::ToolCall(tc) =
-        app.transcript.messages.get(mi).unwrap().blocks.get(bi).unwrap()
+        app.transcript.messages().get(mi).unwrap().blocks.get(bi).unwrap()
     else {
         panic!("expected tool call block");
     };
@@ -3016,10 +3018,10 @@ fn update_result_persists_across_session_resets_without_notice() {
         handle_client_event(&mut app, event);
 
         assert!(matches!(
-            app.transcript.messages.first().map(|msg| &msg.role),
+            app.transcript.messages().first().map(|msg| &msg.role),
             Some(MessageRole::Welcome)
         ));
-        assert_eq!(app.transcript.messages.len(), 1);
+        assert_eq!(app.transcript.messages().len(), 1);
         let last_result = app.global_settings.updates.last_result.as_ref().expect("update result");
         assert_eq!(last_result.current_version, "0.11.1");
         assert_eq!(last_result.latest_version, "0.11.2");
@@ -3044,8 +3046,8 @@ fn attach_pending_permission(
         selected_index: 0,
         focused,
     });
-    app.transcript.messages.push(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tc))]));
-    let msg_idx = app.transcript.messages.len().saturating_sub(1);
+    app.push_message_tracked(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tc))]));
+    let msg_idx = app.transcript.messages().len().saturating_sub(1);
     app.index_tool_call(tool_id.into(), msg_idx, 0);
     app.pending_interaction_ids.push(tool_id.into());
     app.claim_focus_target(FocusTarget::Permission);
@@ -3074,8 +3076,8 @@ fn attach_pending_question(
         question_index: 0,
         total_questions: 1,
     });
-    app.transcript.messages.push(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tc))]));
-    let msg_idx = app.transcript.messages.len().saturating_sub(1);
+    app.push_message_tracked(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tc))]));
+    let msg_idx = app.transcript.messages().len().saturating_sub(1);
     app.index_tool_call(tool_id.into(), msg_idx, 0);
     app.pending_interaction_ids.push(tool_id.into());
     if focused {
@@ -3102,7 +3104,7 @@ fn show_config_slash_menu(app: &mut App) {
 
 fn permission_focus_state(app: &App, tool_id: &str) -> Option<bool> {
     let (mi, bi) = app.lookup_tool_call(tool_id)?;
-    let MessageBlock::ToolCall(tc) = app.transcript.messages.get(mi)?.blocks.get(bi)? else {
+    let MessageBlock::ToolCall(tc) = app.transcript.messages().get(mi)?.blocks.get(bi)? else {
         return None;
     };
     tc.pending_permission.as_ref().map(|permission| permission.focused)
@@ -3110,7 +3112,7 @@ fn permission_focus_state(app: &App, tool_id: &str) -> Option<bool> {
 
 fn question_focus_state(app: &App, tool_id: &str) -> Option<bool> {
     let (mi, bi) = app.lookup_tool_call(tool_id)?;
-    let MessageBlock::ToolCall(tc) = app.transcript.messages.get(mi)?.blocks.get(bi)? else {
+    let MessageBlock::ToolCall(tc) = app.transcript.messages().get(mi)?.blocks.get(bi)? else {
         return None;
     };
     tc.pending_question.as_ref().map(|question| question.focused)
@@ -3192,7 +3194,7 @@ fn control_keys_do_not_answer_pending_permissions() {
             "{key:?} must leave the response channel pending"
         );
         assert_eq!(app.pending_interaction_ids, vec![tool_id]);
-        let MessageBlock::ToolCall(tool) = &app.transcript.messages[mi].blocks[bi] else {
+        let MessageBlock::ToolCall(tool) = &app.transcript.messages()[mi].blocks[bi] else {
             panic!("permission must stay on its original tool");
         };
         assert_eq!(tool.id, tool_id);
@@ -3610,7 +3612,7 @@ fn api_retry_updates_single_warning_notice() {
         vec![MessageBlock::Text(TextBlock::from_complete("unrelated history notice"))],
         None,
     ));
-    app.transcript.messages.push(user_msg("retry this request"));
+    app.push_message_tracked(user_msg("retry this request"));
     let history = message_snapshots(&app);
     handle_client_event(
         &mut app,
@@ -3622,8 +3624,8 @@ fn api_retry_updates_single_warning_notice() {
             error: model::ApiRetryError::Unknown,
         }),
     );
-    let notice_id = app.transcript.messages.last().expect("first retry notice").id;
-    assert!(first_block_text(app.transcript.messages.last().unwrap()).contains("1/4"));
+    let notice_id = app.transcript.messages().last().expect("first retry notice").id;
+    assert!(first_block_text(app.transcript.messages().last().unwrap()).contains("1/4"));
     handle_client_event(
         &mut app,
         session_update(model::SessionUpdate::ApiRetryUpdate {
@@ -3636,7 +3638,7 @@ fn api_retry_updates_single_warning_notice() {
     );
 
     assert_eq!(&message_snapshots(&app)[..history.len()], history);
-    let [message] = &app.transcript.messages[history.len()..] else {
+    let [message] = &app.transcript.messages()[history.len()..] else {
         panic!("retries must share one transcript notice");
     };
     assert_eq!(message.id, notice_id, "retry warning must update in place");
@@ -3666,7 +3668,7 @@ fn api_retry_updates_single_warning_notice() {
             }),
         );
         assert_eq!(&message_snapshots(&app)[..history.len()], history);
-        let [message] = &app.transcript.messages[history.len()..] else {
+        let [message] = &app.transcript.messages()[history.len()..] else {
             panic!("one retry notice")
         };
         assert_eq!(message.id, notice_id);
@@ -3695,8 +3697,8 @@ fn system_notice_update_uses_notice_lane() {
         }),
     );
 
-    assert_eq!(app.transcript.messages.len(), 1);
-    let MessageBlock::Notice(notice) = &app.transcript.messages[0].blocks[0] else {
+    assert_eq!(app.transcript.messages().len(), 1);
+    let MessageBlock::Notice(notice) = &app.transcript.messages()[0].blocks[0] else {
         panic!("expected system notice");
     };
     assert_eq!(notice.severity, SystemSeverity::Warning);
@@ -3724,8 +3726,8 @@ fn external_claude_message_is_rendered_as_non_human_input_with_provenance() {
         })),
     );
 
-    assert_eq!(app.transcript.messages.len(), 1);
-    let MessageBlock::Text(block) = &app.transcript.messages[0].blocks[0] else {
+    assert_eq!(app.transcript.messages().len(), 1);
+    let MessageBlock::Text(block) = &app.transcript.messages()[0].blocks[0] else {
         panic!("expected external message text block");
     };
     assert!(block.text.contains("Message from another Claude session"));
@@ -3766,7 +3768,7 @@ fn available_commands_update_replaces_previous_commands() {
 #[test]
 fn conversation_reset_mounts_a_fresh_transcript_without_dropping_session_inventory() {
     let mut app = make_test_app();
-    app.transcript.messages.push(user_msg("old conversation"));
+    app.push_message_tracked(user_msg("old conversation"));
     app.recent_sessions = vec![
         crate::app::RecentSessionInfo {
             session_id: "test-session".to_owned(),
@@ -3808,8 +3810,8 @@ fn conversation_reset_mounts_a_fresh_transcript_without_dropping_session_invento
         }),
     );
 
-    assert_eq!(app.transcript.messages.len(), 1);
-    assert!(!app.transcript.messages.iter().any(|message| {
+    assert_eq!(app.transcript.messages().len(), 1);
+    assert!(!app.transcript.messages().iter().any(|message| {
         message.blocks.iter().any(|block| {
             matches!(block, MessageBlock::Text(text) if text.text.contains("old conversation"))
         })
@@ -3888,12 +3890,12 @@ fn settings_parse_error_surfaces_system_error_message() {
         }),
     );
 
-    assert_eq!(app.transcript.messages.len(), 1);
+    assert_eq!(app.transcript.messages().len(), 1);
     assert!(matches!(
-        app.transcript.messages[0].role,
+        app.transcript.messages()[0].role,
         MessageRole::System(Some(SystemSeverity::Error))
     ));
-    let MessageBlock::Text(text) = &app.transcript.messages[0].blocks[0] else {
+    let MessageBlock::Text(text) = &app.transcript.messages()[0].blocks[0] else {
         panic!("expected settings parse error text");
     };
     assert_eq!(

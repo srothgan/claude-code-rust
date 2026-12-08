@@ -109,8 +109,8 @@ async fn assert_dispatched_turn_error(
         ));
     }
     app.bind_active_turn_assistant(1);
-    let prior_id = app.transcript.messages[0].id;
-    let active_id = app.transcript.messages[1].id;
+    let prior_id = app.transcript.messages()[0].id;
+    let active_id = app.transcript.messages()[1].id;
     let mut connected = true;
     let envelope = serde_json::from_str(payload).expect("literal turn-error envelope");
     super::event_dispatch::handle_bridge_event(
@@ -143,12 +143,12 @@ async fn assert_dispatched_turn_error(
     assert!(!app.shutdown_requested(), "{session}: must not request authentication shutdown");
     assert_eq!(app.exit_error, None);
     assert_eq!(app.active_turn_assistant_idx(), None);
-    let prior = app.transcript.messages.iter().find(|message| message.id == prior_id).unwrap();
+    let prior = app.transcript.messages().iter().find(|message| message.id == prior_id).unwrap();
     let [MessageBlock::Text(prior_text)] = prior.blocks.as_slice() else {
         panic!("unrelated answer must not acquire this turn's error");
     };
     assert_eq!(prior_text.text, "unrelated completed answer");
-    let active = app.transcript.messages.iter().find(|message| message.id == active_id).unwrap();
+    let active = app.transcript.messages().iter().find(|message| message.id == active_id).unwrap();
     let [MessageBlock::Text(active_text), MessageBlock::Notice(notice)] = active.blocks.as_slice()
     else {
         panic!("error notice must belong to the seeded active answer");

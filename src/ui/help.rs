@@ -131,7 +131,7 @@ fn focused_question_prompt(app: &App) -> bool {
         return false;
     };
     let Some(crate::app::MessageBlock::ToolCall(tc)) =
-        app.transcript.messages.get(mi).and_then(|message| message.blocks.get(bi))
+        app.transcript.messages().get(mi).and_then(|message| message.blocks.get(bi))
     else {
         return false;
     };

@@ -1699,7 +1699,7 @@ mod tests {
     fn entering_reading_during_preparation_includes_the_already_visited_prefix() {
         let mut app = App::test_default();
         for text in ["FIRST", "LAST"] {
-            app.transcript.messages.push(ChatMessage::new(
+            app.push_message_tracked(ChatMessage::new(
                 MessageRole::User,
                 vec![MessageBlock::Text(TextBlock::from_complete(text))],
                 None,
@@ -1902,7 +1902,7 @@ mod tests {
             vec![MessageBlock::ToolCall(Box::new(tc))],
             None,
         ));
-        app.index_tool_call("audit-permission".into(), app.transcript.messages.len() - 1, 0);
+        app.index_tool_call("audit-permission".into(), app.transcript.messages().len() - 1, 0);
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::app::events::handle_client_event(
             app,

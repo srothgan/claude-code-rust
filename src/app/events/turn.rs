@@ -349,7 +349,7 @@ fn resolve_permission_context(app: &App, tool_call_id: &str) -> Option<SubagentP
 
 fn indexed_tool_call<'a>(app: &'a App, tool_call_id: &str) -> Option<&'a ToolCallInfo> {
     let (mi, bi) = app.lookup_tool_call(tool_call_id)?;
-    let MessageBlock::ToolCall(tc) = app.transcript.messages.get(mi)?.blocks.get(bi)? else {
+    let MessageBlock::ToolCall(tc) = app.transcript.messages().get(mi)?.blocks.get(bi)? else {
         return None;
     };
     Some(tc.as_ref())
@@ -493,7 +493,7 @@ pub(super) fn handle_user_dialog_request_event(
     }
 
     let auto_focus = app.pending_interaction_ids.is_empty() && !app.has_draft_input_for_focus();
-    let mi = app.transcript.messages.len();
+    let mi = app.transcript.messages().len();
     let bi = 0;
     let mut block = UserDialogBlock::new(request, response_tx);
     block.focused = auto_focus;
@@ -550,7 +550,7 @@ fn begin_turn_exit(app: &mut App, emit_manual_compaction_success: bool) -> TurnE
     let state = TurnExitState {
         tail_assistant_idx: app
             .transcript
-            .messages
+            .messages()
             .iter()
             .rposition(|m| matches!(m.role, MessageRole::Assistant)),
         turn_was_active: matches!(app.status, AppStatus::Thinking | AppStatus::Running),
@@ -559,7 +559,7 @@ fn begin_turn_exit(app: &mut App, emit_manual_compaction_success: bool) -> TurnE
     if (state.turn_was_active || state.cancel_requested)
         && let Some(index) = app.active_turn_assistant_idx()
     {
-        app.transcript.messages[index].timing.finish();
+        app.transcript.messages_mut()[index].timing.finish();
     }
     compaction::finish_inferred(app, emit_manual_compaction_success);
     app.turn.cancel_requested = false;
@@ -917,7 +917,7 @@ fn remove_empty_tail_assistant(app: &mut App, idx: Option<usize>) -> Option<usiz
     let idx = idx?;
     let should_remove = app
         .transcript
-        .messages
+        .messages()
         .get(idx)
         .is_some_and(|msg| matches!(msg.role, MessageRole::Assistant) && msg.blocks.is_empty());
     if !should_remove {
@@ -933,7 +933,7 @@ fn mark_turn_exit_assistant_layout_dirty(app: &mut App, idx: Option<usize>) {
     };
     if app
         .transcript
-        .messages
+        .messages()
         .get(idx)
         .is_some_and(|msg| matches!(msg.role, MessageRole::Assistant))
     {
@@ -988,7 +988,7 @@ mod tests {
     ) -> Option<crate::app::SubagentPermissionContext> {
         let (mi, bi) = app.lookup_tool_call(tool_id)?;
         let Some(MessageBlock::ToolCall(tool)) =
-            app.transcript.messages.get(mi).and_then(|msg| msg.blocks.get(bi))
+            app.transcript.messages().get(mi).and_then(|msg| msg.blocks.get(bi))
         else {
             return None;
         };
@@ -1073,7 +1073,7 @@ mod tests {
 
     fn source_pairs(app: &App) -> Vec<(String, Vec<String>)> {
         app.transcript
-            .messages
+            .messages()
             .iter()
             .filter(|m| matches!(m.role, MessageRole::User))
             .flat_map(|m| &m.blocks)
@@ -1085,7 +1085,7 @@ mod tests {
     }
 
     fn response_source(app: &App, owner: usize) -> String {
-        app.transcript.messages[owner]
+        app.transcript.messages()[owner]
             .blocks
             .iter()
             .filter_map(|b| match b {
@@ -1264,7 +1264,7 @@ mod tests {
             } else {
                 deliver(&mut app, reset());
                 if cause == "connection" {
-                    assert!(app.transcript.messages.iter().any(|message| {
+                    assert!(app.transcript.messages().iter().any(|message| {
                         matches!(message.role, MessageRole::System(_))
                             && message.blocks.iter().any(|block| matches!(block,
                                 MessageBlock::Text(text) if text.text.contains("fixture bridge exit")))
@@ -1291,7 +1291,7 @@ mod tests {
                 );
                 reject(&mut app, "unknown");
                 reject(&mut app, &one);
-                assert!(app.transcript.messages[original].blocks.iter().any(|b|matches!(b,MessageBlock::Notice(n) if n.text.text.contains("fixture admission refused"))));
+                assert!(app.transcript.messages()[original].blocks.iter().any(|b|matches!(b,MessageBlock::Notice(n) if n.text.text.contains("fixture admission refused"))));
                 started(&mut app, &two);
                 live_text(&mut app, "Neighbor still answers");
                 assert_eq!(
@@ -1495,7 +1495,7 @@ mod tests {
             indexed_tool_call(&app, "nested-command").expect("child").status,
             model::ToolCallStatus::InProgress
         );
-        assert!(app.transcript.messages.iter().flat_map(|message| &message.blocks).any(
+        assert!(app.transcript.messages().iter().flat_map(|message| &message.blocks).any(
             |block| matches!(block, MessageBlock::Text(text) if text.text == "foreground answer")
         ));
         while let Ok(envelope) = commands.try_recv() {

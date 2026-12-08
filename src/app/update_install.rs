@@ -614,7 +614,7 @@ mod tests {
         app.update_install_failure = Some("npm update install for v9.9.9 failed.".to_owned());
         let warnings = |app: &App| {
             app.transcript
-                .messages
+                .messages()
                 .iter()
                 .filter(|message| {
                     matches!(message.role, MessageRole::System(Some(SystemSeverity::Warning)))

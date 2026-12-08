@@ -28,7 +28,7 @@ fn assert_directory(app: &App, raw: &Path, display: &str) {
     assert_eq!(app.cwd, display);
     let welcome = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .flat_map(|m| &m.blocks)
         .find_map(|b| if let MessageBlock::Welcome(w) = b { Some(w) } else { None })

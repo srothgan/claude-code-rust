@@ -295,7 +295,7 @@ fn pending_permission_request_count(app: &App) -> usize {
                 return false;
             };
             matches!(
-                app.transcript.messages.get(mi).and_then(|msg| msg.blocks.get(bi)),
+                app.transcript.messages().get(mi).and_then(|msg| msg.blocks.get(bi)),
                 Some(MessageBlock::ToolCall(tc)) if tc.pending_permission.is_some()
             )
         })
@@ -314,7 +314,7 @@ fn mcp_needs_auth_count(app: &App) -> usize {
 
 fn should_show_startup_mcp_hint(app: &App) -> bool {
     !app.transcript
-        .messages
+        .messages()
         .iter()
         .any(|message| matches!(message.role, MessageRole::User | MessageRole::Assistant))
 }

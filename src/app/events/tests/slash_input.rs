@@ -315,7 +315,7 @@ fn btw_name_waits_for_free_text_and_one_enter_sends_the_complete_question() {
             },
         );
         assert!(app.btw.get(btw_id).is_none());
-        assert!(app.transcript.messages.iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::BtwExchange(e) if e.question==expected && e.answer=="audit side answer"))));
+        assert!(app.transcript.messages().iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::BtwExchange(e) if e.question==expected && e.answer=="audit side answer"))));
         assert!(canonical_messages_contain_text(&app, "main question"));
         assert!(canonical_messages_contain_text(&app, "main received answer"));
         assert_eq!(app.status, AppStatus::Running);
@@ -338,7 +338,7 @@ async fn invalid_arguments_reach_usage_feedback_without_dispatch_or_input_captur
                 if dismissed || input=="/effort " {key(&mut app,KeyCode::Esc);}
                 enter(&mut app);assert!(commands(&mut rx).is_empty(),"{input}");
                 assert!(app.pending_submit.is_none());assert!(app.input.is_empty());
-                assert!(app.transcript.messages.iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::Text(t) if t.text.contains(guidance) && t.text.contains("Usage")))) ,"{input}");
+                assert!(app.transcript.messages().iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::Text(t) if t.text.contains(guidance) && t.text.contains("Usage")))) ,"{input}");
                 let allowed = match guidance { "/effort" => "high", "/docs" => "commands", "/btw" => "question", other => other };
                 assert!(feedback_contains(&app, allowed), "{input}: expected useful argument guidance");
                 assert!(!app.slash.is_visible());
@@ -419,7 +419,7 @@ fn delayed_paste_still_cancels_the_deferred_slash_submit() {
     handle_terminal_event(&mut app, Event::Paste(" pasted text".into()));
     finish_input_cycle(&mut app);
     assert!(commands(&mut rx).is_empty());
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
     assert_eq!(app.input.text(), "/new-session  pasted text");
     assert_eq!(app.input.cursor(), (0, 25));
     draft(&mut app, "/new-session");
@@ -513,7 +513,7 @@ fn editing_a_reopened_command_menu_cancels_the_previous_submission_in_the_same_d
         assert_eq!(app.input.text(), expected);
         assert_eq!(app.input.cursor(), (0, cursor));
         assert!(commands(&mut rx).is_empty());
-        assert!(app.transcript.messages.is_empty());
+        assert!(app.transcript.messages().is_empty());
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
     }
 }
@@ -932,7 +932,7 @@ async fn an_open_effort_menu_follows_current_session_capabilities_without_input_
 }
 
 fn feedback_contains(app: &App, expected: &str) -> bool {
-    app.transcript.messages.iter().filter(|m| matches!(m.role, MessageRole::System(_))).any(|m| {
+    app.transcript.messages().iter().filter(|m| matches!(m.role, MessageRole::System(_))).any(|m| {
         m.blocks.iter().any(|b| match b {
             MessageBlock::Text(t) => t.text.contains(expected),
             MessageBlock::Notice(n) => n.text.text.contains(expected),

@@ -15,7 +15,7 @@ pub(super) fn emit_system_notice_for_message(
     severity: SystemSeverity,
     message: &str,
 ) -> bool {
-    let Some(message_idx) = app.transcript.messages.iter().position(|candidate| {
+    let Some(message_idx) = app.transcript.messages().iter().position(|candidate| {
         candidate.id == message_id && matches!(candidate.role, MessageRole::Assistant)
     }) else {
         return false;
@@ -101,14 +101,14 @@ fn insert_presentation_block(
     standalone_role: MessageRole,
 ) -> (usize, Option<usize>) {
     if let Some(owner_idx) = owner_idx
-        && let Some(owner) = app.transcript.messages.get_mut(owner_idx)
+        && let Some(owner) = app.transcript.messages_mut().get_mut(owner_idx)
     {
         let block_idx = owner.blocks.len();
         owner.blocks.push(block);
         app.sync_after_message_blocks_changed(owner_idx);
         return (owner_idx, Some(block_idx));
     }
-    let msg_idx = app.transcript.messages.len();
+    let msg_idx = app.transcript.messages().len();
     app.push_message_tracked(ChatMessage::new(standalone_role, vec![block], None));
     app.enforce_history_retention_tracked();
     (msg_idx, None)
@@ -162,8 +162,11 @@ fn update_inline_notice(
     severity: SystemSeverity,
     message: &str,
 ) -> bool {
-    let Some(MessageBlock::Notice(notice)) =
-        app.transcript.messages.get_mut(msg_idx).and_then(|msg| msg.blocks.get_mut(block_idx))
+    let Some(MessageBlock::Notice(notice)) = app
+        .transcript
+        .messages_mut()
+        .get_mut(msg_idx)
+        .and_then(|msg| msg.blocks.get_mut(block_idx))
     else {
         return false;
     };
@@ -183,7 +186,7 @@ fn update_standalone_notice(
     severity: SystemSeverity,
     message: &str,
 ) -> bool {
-    let Some(msg) = app.transcript.messages.get_mut(msg_idx) else {
+    let Some(msg) = app.transcript.messages_mut().get_mut(msg_idx) else {
         return false;
     };
     if !matches!(msg.role, MessageRole::System(_)) {
@@ -203,7 +206,7 @@ fn update_standalone_notice(
 }
 
 fn remove_standalone_notice(app: &mut App, msg_idx: usize) -> bool {
-    let Some(msg) = app.transcript.messages.get(msg_idx) else {
+    let Some(msg) = app.transcript.messages().get(msg_idx) else {
         return false;
     };
     let has_notice = matches!(msg.role, MessageRole::System(_))
@@ -217,12 +220,12 @@ fn remove_standalone_notice(app: &mut App, msg_idx: usize) -> bool {
 fn prune_invalid_turn_notice_refs(app: &mut App) {
     app.turn.notice_refs.retain(|notice_ref| match &notice_ref.location {
         TurnNoticeLocation::Inline { msg_idx, block_idx } => matches!(
-            app.transcript.messages.get(*msg_idx).and_then(|msg| msg.blocks.get(*block_idx)),
+            app.transcript.messages().get(*msg_idx).and_then(|msg| msg.blocks.get(*block_idx)),
             Some(MessageBlock::Notice(notice))
                 if notice.dedup_key.as_ref() == Some(&notice_ref.dedup_key)
         ),
         TurnNoticeLocation::Standalone { msg_idx } => matches!(
-            app.transcript.messages.get(*msg_idx),
+            app.transcript.messages().get(*msg_idx),
             Some(ChatMessage {
                 role: MessageRole::System(_),
                 blocks,

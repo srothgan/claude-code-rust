@@ -547,7 +547,7 @@ pub(super) fn handle_session_replaced_event(app: &mut App, event: SessionReplace
     crate::app::file_index::restart(app);
     crate::app::config::refresh_runtime_tabs_for_session_change(app);
     // After session replacement, terminal scrollback is stale. Rebuild from
-    // app.transcript.messages, which was rebuilt only from bridge-reported session history.
+    // app.transcript.messages(), which was rebuilt only from bridge-reported session history.
     app.request_chat_purge_replay_rebuild(crate::app::ChatPurgeReplayOptions::session_replacement());
     app.startup.complete_launch();
     tracing::info!(
@@ -845,8 +845,9 @@ mod tests {
             assert!(app.session_runtime.session_id.is_none());
             assert!(app.pending_user_messages.is_empty());
             assert_eq!(app.input.text(), "pending input\ndraft");
-            assert_eq!(app.transcript.messages.len(), 1);
-            let crate::app::MessageBlock::Text(text) = &app.transcript.messages[0].blocks[0] else {
+            assert_eq!(app.transcript.messages().len(), 1);
+            let crate::app::MessageBlock::Text(text) = &app.transcript.messages()[0].blocks[0]
+            else {
                 panic!("error message")
             };
             assert!(text.text.contains(guidance), "{reason}: {}", text.text);
@@ -1111,7 +1112,7 @@ mod tests {
 
     fn rewind_notices(app: &App) -> Vec<(SystemSeverity, usize)> {
         app.transcript
-            .messages
+            .messages()
             .iter()
             .enumerate()
             .flat_map(|(i, m)| {
@@ -1131,7 +1132,7 @@ mod tests {
         use crate::agent::events::ClientEvent;
         use crate::app::test_support::*;
         let (mut app, mut rx) = rewind_fixture();
-        let original_ids: Vec<_> = app.transcript.messages.iter().map(|m| m.id).collect();
+        let original_ids: Vec<_> = app.transcript.messages().iter().map(|m| m.id).collect();
         begin_fixture_rewind(&mut app, &mut rx, "both");
         app.input.set_text("Unsent next draft");
         let draft = app.input.snapshot();
@@ -1155,7 +1156,7 @@ mod tests {
         assert_eq!(app.input.snapshot(), draft);
         assert_eq!(
             app.transcript
-                .messages
+                .messages()
                 .iter()
                 .take(original_ids.len())
                 .map(|m| m.id)
@@ -1174,7 +1175,7 @@ mod tests {
         assert!(!shown.contains("STALE"));
         assert!(rx.try_recv().is_err());
         assert!(app.composer_access().can_submit());
-        assert!(app.transcript.messages.iter().any(|m|m.blocks.iter().any(|b|matches!(b,crate::app::MessageBlock::Text(t) if t.text == "Original answer preserved"))));
+        assert!(app.transcript.messages().iter().any(|m|m.blocks.iter().any(|b|matches!(b,crate::app::MessageBlock::Text(t) if t.text == "Original answer preserved"))));
         crate::app::input_submit::submit_input(&mut app);
         expect_session_prompt(&mut rx, "session-1", "Unsent next draft", &[], &[]);
     }

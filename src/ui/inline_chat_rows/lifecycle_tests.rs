@@ -355,7 +355,7 @@ fn interleaved_tool_results_keep_their_source_order_through_turn_completion() {
     chunk(&mut app, "Earlier committed history");
     complete(&mut app);
     let history = rows(&mut app);
-    let old_id = app.transcript.messages[0].id;
+    let old_id = app.transcript.messages()[0].id;
     deliver_update(&mut app, model::SessionUpdate::AgentResponseStarted);
     chunk(&mut app, "Before ");
     chunk(&mut app, "alpha");
@@ -364,7 +364,7 @@ fn interleaved_tool_results_keep_their_source_order_through_turn_completion() {
     admit(&mut app, "beta", "UnknownTool", "Beta tool title", "Beta pending body");
     chunk(&mut app, "After beta");
     let owner = app.active_turn_assistant_idx().unwrap();
-    let reply_id = app.transcript.messages[owner].id;
+    let reply_id = app.transcript.messages()[owner].id;
     let _ = rows(&mut app);
     patch(
         &mut app,
@@ -381,9 +381,9 @@ fn interleaved_tool_results_keep_their_source_order_through_turn_completion() {
             .content(vec!["Alpha completed sentinel".into()]),
     );
     complete(&mut app);
-    assert_eq!(app.transcript.messages[0].id, old_id);
-    assert_eq!(app.transcript.messages[owner].id, reply_id);
-    let sequence: Vec<_> = app.transcript.messages[owner]
+    assert_eq!(app.transcript.messages()[0].id, old_id);
+    assert_eq!(app.transcript.messages()[owner].id, reply_id);
+    let sequence: Vec<_> = app.transcript.messages()[owner]
         .blocks
         .iter()
         .filter_map(|block| match block {

@@ -54,7 +54,7 @@ fn ctrl_v_without_a_clipboard_image_leaves_the_draft_and_transcript_alone() {
 
     assert_eq!(app.input.text(), "draft");
     assert!(app.input.image_payloads.is_empty());
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
 }
 
 #[test]
@@ -298,19 +298,19 @@ fn clipboard_failure_preserves_prior_content_and_allows_a_successful_retry() {
             ClipboardImagePaste { trigger: KeyEventKind::Press, read: two_pixel_image };
         handle_terminal_event(&mut app, ctrl_v(KeyEventKind::Press));
         app.input.set_cursor(0, 2);
-        app.transcript.messages.push(ChatMessage::new(
+        app.push_message_tracked(ChatMessage::new(
             MessageRole::User,
             vec![MessageBlock::Text(TextBlock::from_complete("earlier preserved message"))],
             None,
         ));
         let before = app.input.snapshot();
-        let prior_id = app.transcript.messages[0].id;
-        let previous_messages = app.transcript.messages.len();
+        let prior_id = app.transcript.messages()[0].id;
+        let previous_messages = app.transcript.messages().len();
         app.clipboard_paste.read = read;
         handle_terminal_event(&mut app, ctrl_v(KeyEventKind::Press));
         assert_eq!(app.input.snapshot(), before);
-        assert_eq!(app.transcript.messages[0].id, prior_id);
-        let warnings: Vec<_> = app.transcript.messages[previous_messages..]
+        assert_eq!(app.transcript.messages()[0].id, prior_id);
+        let warnings: Vec<_> = app.transcript.messages()[previous_messages..]
             .iter()
             .filter(|m| matches!(m.role, MessageRole::System(Some(SystemSeverity::Warning))))
             .flat_map(|m| m.blocks.iter())
@@ -334,7 +334,7 @@ fn clipboard_failure_preserves_prior_content_and_allows_a_successful_retry() {
             &[false, true],
         );
         assert!(
-            matches!(&app.transcript.messages[0].blocks[0], MessageBlock::Text(t) if t.text == "earlier preserved message")
+            matches!(&app.transcript.messages()[0].blocks[0], MessageBlock::Text(t) if t.text == "earlier preserved message")
         );
         no_prompt(&mut commands);
     }
@@ -494,7 +494,7 @@ fn clipboard_without_an_image_consumes_both_shortcut_encodings_silently() {
                 Event::Key(KeyEvent::new_with_kind(code, modifiers, trigger)),
             );
             assert_eq!(app.input.snapshot(), before, "no-image shortcut cannot become draft text");
-            assert!(app.transcript.messages.is_empty());
+            assert!(app.transcript.messages().is_empty());
             assert!(commands.try_recv().is_err());
             handle_terminal_event(&mut app, Event::Paste("new ".to_owned()));
             crate::app::finalize_pending_paste_event(&mut app);

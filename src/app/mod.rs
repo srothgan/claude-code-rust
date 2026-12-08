@@ -538,7 +538,7 @@ fn prepare_app_shutdown(app: &mut App) {
     for tool_id in std::mem::take(&mut app.pending_interaction_ids) {
         if let Some((mi, bi)) = app.lookup_tool_call(&tool_id)
             && let Some(MessageBlock::ToolCall(tc)) =
-                app.transcript.messages.get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
+                app.transcript.messages_mut().get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
         {
             let tc = tc.as_mut();
             if let Some(pending) = tc.pending_permission.take()
@@ -641,7 +641,7 @@ fn frame_is_animating(app: &App, now: Instant) -> bool {
             || matches!(app.status, AppStatus::Connecting | AppStatus::CommandPending)
             || app.btw.has_active()
             || crate::ui::ferris_hello_live(app, now)
-            || app.transcript.messages.iter().flat_map(|message| &message.blocks).any(|block| {
+            || app.transcript.messages().iter().flat_map(|message| &message.blocks).any(|block| {
                 matches!(block, MessageBlock::ToolCall(tool) if !tool.hidden_unless_focused_interaction() && matches!(tool.status, model::ToolCallStatus::InProgress | model::ToolCallStatus::Pending))
             }))
 }

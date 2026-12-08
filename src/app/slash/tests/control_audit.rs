@@ -375,7 +375,7 @@ fn ultracode_status_distinguishes_snapshots_and_effort_without_dispatching_a_mut
         app.session_runtime.config_options.insert("effortLevel".into(), json!("xhigh"));
         app.status = AppStatus::Running;
         submit(&mut app, "/ultracode status");
-        let message = app.transcript.messages.last().expect("status feedback");
+        let message = app.transcript.messages().last().expect("status feedback");
         assert_eq!(message.role, MessageRole::System(Some(SystemSeverity::Info)));
         let MessageBlock::Text(text) = &message.blocks[0] else { panic!("status text") };
         let words = text
@@ -416,7 +416,7 @@ fn footer_words(app: &App) -> std::collections::BTreeSet<String> {
 }
 
 fn status_text(app: &App) -> &str {
-    let MessageBlock::Text(text) = &app.transcript.messages.last().expect("status").blocks[0]
+    let MessageBlock::Text(text) = &app.transcript.messages().last().expect("status").blocks[0]
     else {
         panic!("status text")
     };
@@ -433,7 +433,7 @@ async fn ultracode_wire_acknowledgements_preserve_effort_and_drive_status_and_fo
         let off = model::UltracodeState::new(true, false, false);
         let on = model::UltracodeState::new(true, true, true);
         app.session_runtime.ultracode = off;
-        let before = app.transcript.messages.iter().map(|m| m.id).collect::<Vec<_>>();
+        let before = app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>();
         submit(&mut app, "/ultracode on");
         assert_eq!(app.status, AppStatus::CommandPending);
         assert_eq!(app.session_runtime.ultracode, off);
@@ -444,7 +444,7 @@ async fn ultracode_wire_acknowledgements_preserve_effort_and_drive_status_and_fo
         crate::app::handle_client_event(&mut app, ClientEvent::SessionUpdate { session_id, update: model::SessionUpdate::UltracodeUpdate { ultracode } });
         assert_eq!(app.status, AppStatus::Ready);
         assert_eq!(app.session_runtime.ultracode, on);
-        assert_eq!(app.transcript.messages.iter().map(|m| m.id).collect::<Vec<_>>(), before, "success must not create permanent transcript messages");
+        assert_eq!(app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>(), before, "success must not create permanent transcript messages");
         let footer = footer_words(&app);
         for value in ["Opus", "High", "Ultracode"] { assert!(footer.contains(value), "footer missing {value}: {footer:?}"); }
         submit(&mut app, "/effort low");
@@ -481,10 +481,10 @@ async fn ultracode_wire_acknowledgements_preserve_effort_and_drive_status_and_fo
         crate::app::handle_client_event(&mut app, ClientEvent::SlashCommandError { session_id: Some("control-session".into()), message: "Ultracode unavailable; saved request remains inactive".into() });
         assert_eq!(app.status, AppStatus::Ready);
         assert_eq!(app.session_runtime.ultracode, unavailable);
-        assert!(app.transcript.messages.iter().flat_map(|m| &m.blocks).any(|b| matches!(b, MessageBlock::Notice(n) if n.severity == SystemSeverity::Error && n.text.text.contains("unavailable") && n.text.text.contains("inactive"))));
+        assert!(app.transcript.messages().iter().flat_map(|m| &m.blocks).any(|b| matches!(b, MessageBlock::Notice(n) if n.severity == SystemSeverity::Error && n.text.text.contains("unavailable") && n.text.text.contains("inactive"))));
         assert!(!footer_words(&app).contains("Ultracode"));
         submit(&mut app, "/ultracode status");
-        assert_eq!(app.transcript.messages.last().unwrap().role, MessageRole::System(Some(SystemSeverity::Info)));
+        assert_eq!(app.transcript.messages().last().unwrap().role, MessageRole::System(Some(SystemSeverity::Info)));
         assert!(status_text(&app).contains("requested") && status_text(&app).contains("unavailable"));
         no_command(&mut commands);
     })).await;

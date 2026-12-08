@@ -132,7 +132,7 @@ fn detached_calls_survive_turn_exits_but_finish_when_the_session_ends() {
         crate::app::test_support::tool_call_info("web-1", model::ToolCallStatus::Detached);
     tool.sdk_tool_name = "WebFetch".to_owned();
     tool.kind = model::ToolKind::Fetch;
-    app.transcript.messages.push(ChatMessage::new(
+    app.push_message_tracked(ChatMessage::new(
         MessageRole::Assistant,
         vec![MessageBlock::ToolCall(Box::new(tool))],
         None,
@@ -141,19 +141,19 @@ fn detached_calls_survive_turn_exits_but_finish_when_the_session_ends() {
     app.sync_tool_call_history(0, 0);
     for status in [model::ToolCallStatus::Completed, model::ToolCallStatus::Failed] {
         app.finalize_turn_runtime_artifacts(status);
-        let MessageBlock::ToolCall(tool) = &app.transcript.messages[0].blocks[0] else {
+        let MessageBlock::ToolCall(tool) = &app.transcript.messages()[0].blocks[0] else {
             panic!("expected tool call")
         };
         assert_eq!(tool.status, model::ToolCallStatus::Detached);
     }
     app.finalize_session_runtime_artifacts(model::ToolCallStatus::Failed);
-    let MessageBlock::ToolCall(tool) = &app.transcript.messages[0].blocks[0] else {
+    let MessageBlock::ToolCall(tool) = &app.transcript.messages()[0].blocks[0] else {
         panic!("expected tool call")
     };
     assert_eq!(tool.status, model::ToolCallStatus::Failed);
     let results: Vec<_> = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .flat_map(|message| &message.blocks)
         .filter_map(|block| match block {
