@@ -101,7 +101,7 @@ impl TerminalSnapshot {
     }
 
     fn current(context: &'static str) -> anyhow::Result<Self> {
-        let (width, height) = crossterm::terminal::size().with_context(|| context)?;
+        let (width, height) = super::console_size::terminal_size().with_context(|| context)?;
         Ok(Self::new(width, height))
     }
 }
@@ -462,8 +462,9 @@ impl<I: TerminalIo> ChatTerminal<I> {
         F: FnOnce(&mut ratatui::Frame<'_>, Rect),
     {
         self.io.clone().synchronized(|| -> anyhow::Result<ChatDrawOutcome> {
+            // Every step checks the terminal size before it writes, so the draw reads the size
+            // only where output follows.
             let snapshot = chat_frame.terminal;
-            ensure_terminal_snapshot(&self.io, snapshot, "draw_start")?;
             // Insert history before allocating the live viewport. A full-height
             // live window must not consume the capacity needed to restore scrollback.
             if self.has_pending_history_rows() {
@@ -520,7 +521,6 @@ impl<I: TerminalIo> ChatTerminal<I> {
         anchor_area: Option<Rect>,
         snapshot: TerminalSnapshot,
     ) -> anyhow::Result<()> {
-        ensure_terminal_snapshot(&self.io, snapshot, "ensure_inline_terminal_height")?;
         let screen_height = snapshot.height;
         let next_height = desired_height.max(1).min(screen_height);
         let current_anchor = self.state.area;
@@ -530,6 +530,7 @@ impl<I: TerminalIo> ChatTerminal<I> {
         if self.terminal.is_some() && self.state.height() == next_height && !anchor_changed {
             return Ok(());
         }
+        ensure_terminal_snapshot(&self.io, snapshot, "ensure_inline_terminal_height")?;
 
         let anchor = anchor_area.or(self.state.area);
         let cursor_y =
@@ -1504,6 +1505,29 @@ mod tests {
             previous = Some(positions[0]);
         }
     }
+    #[test]
+    fn a_frame_reads_the_terminal_size_only_before_it_writes() {
+        let io = super::test_io::TestIo::new(32, 10);
+        let mut owner = ChatTerminal::with_io(0, io.clone());
+        let live = text_rows(&["draft", "status"]);
+        owner_draw(&mut owner, &io, &live);
+
+        // One read builds the request; the viewport draw checks before and after it writes.
+        io.take_size_reads();
+        owner_draw(&mut owner, &io, &live);
+        assert_eq!(io.take_size_reads(), 3);
+
+        // Inserting history and growing the viewport still check before they write.
+        owner.queue_static_history(history_batch(
+            HistoryBatchKind::Normal,
+            &text_rows(&["history"]),
+            output_id(),
+        ));
+        owner_draw(&mut owner, &io, &text_rows(&["draft", "status", "grown"]));
+        assert!(io.take_size_reads() > 3);
+        assert_once_in_order(&io, &text_rows(&["history", "draft", "status", "grown"]));
+    }
+
     #[test]
     fn queued_history_preserves_live_cells_and_clears_shrunken_rows() {
         for (screen_height, height, seed, expected_top) in

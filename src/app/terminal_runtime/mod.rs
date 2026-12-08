@@ -2,6 +2,7 @@
 
 mod chat_session;
 mod chat_terminal;
+mod console_size;
 mod frame_writer;
 mod fullscreen_session;
 mod history_insert;
@@ -32,7 +33,7 @@ pub(crate) trait RuntimeIo: ModeIo {
 impl RuntimeIo for NativeTerminalIo {
     type FullscreenBackend = ratatui::backend::CrosstermBackend<std::io::Stdout>;
     fn size(&self) -> std::io::Result<(u16, u16)> {
-        crossterm::terminal::size()
+        console_size::terminal_size()
     }
     fn cursor_before_input_reader(&self) -> std::io::Result<(u16, u16)> {
         crossterm::cursor::position()
@@ -42,6 +43,7 @@ impl RuntimeIo for NativeTerminalIo {
     }
 }
 
+pub(crate) use console_size::terminal_size;
 pub(crate) use release_guard::TerminalReleaseGuard;
 
 enum SurfaceTerminalSession<B: ratatui::backend::Backend> {

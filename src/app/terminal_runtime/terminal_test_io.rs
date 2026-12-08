@@ -25,6 +25,7 @@ struct State {
     operations: Vec<Operation>,
     fail: Option<&'static str>,
     queries: usize,
+    size_reads: usize,
     resize_after_draw: Option<(u16, u16)>,
 }
 
@@ -38,6 +39,7 @@ impl TestIo {
             operations: Vec::new(),
             fail: None,
             queries: 0,
+            size_reads: 0,
             resize_after_draw: None,
         })))
     }
@@ -56,6 +58,10 @@ impl TestIo {
     }
     pub(crate) fn take_operations(&self) -> Vec<Operation> {
         std::mem::take(&mut self.0.borrow_mut().operations)
+    }
+    /// Terminal size reads through `TerminalIo::snapshot` since the last call.
+    pub(crate) fn take_size_reads(&self) -> usize {
+        std::mem::take(&mut self.0.borrow_mut().size_reads)
     }
     pub(crate) fn queries(&self) -> usize {
         self.0.borrow().queries
@@ -194,6 +200,7 @@ impl TerminalIo for TestIo {
         ObservedBackend(self.clone())
     }
     fn snapshot(&self) -> anyhow::Result<TerminalSnapshot> {
+        self.0.borrow_mut().size_reads += 1;
         let size = self.backend().size()?;
         Ok(TerminalSnapshot::new(size.width, size.height))
     }

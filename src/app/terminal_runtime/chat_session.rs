@@ -442,7 +442,9 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             );
             history_plan.excluded_rows = 0;
         }
-        let live_rows = history_plan.live_rows.as_slice();
+        // Owned separately so the plan can hand over its history action while rows are drawn.
+        let live_rows = std::mem::take(&mut history_plan.live_rows);
+        let live_rows = live_rows.as_slice();
         let reading_rows = self
             .preparation
             .as_ref()
@@ -455,19 +457,6 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         } else {
             viewport_layout(app, viewport_rows, live_rows, &composer, terminal_height)
         };
-        let visible_activity_rows =
-            layout_plan.activity_window.slice(&composer.activity_rows).to_vec();
-        let visible_hint_rows = layout_plan.hint_visible_rows(&composer.hint_rows).to_vec();
-        let visible_btw_rows = layout_plan.btw_visible_rows(&composer.btw_rows).to_vec();
-        let visible_editor_rows = composer.editor_visible_rows(layout_plan.editor_height).to_vec();
-        let visible_footer_rows = layout_plan.footer_visible_rows(&composer.footer_rows).to_vec();
-        let composer_preview_rows = composer.preview_rows(
-            &visible_activity_rows,
-            &visible_hint_rows,
-            &visible_btw_rows,
-            &visible_editor_rows,
-            &visible_footer_rows,
-        );
         let visible_composer_row_count = layout_plan.visible_composer_len();
 
         log_prepared_draw(&PreparedDrawLog {
@@ -477,11 +466,10 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             layout_plan,
             composer: &composer,
             visible_composer_row_count,
-            composer_preview_rows: &composer_preview_rows,
             history_plan: &history_plan,
         });
 
-        let visible_live_rows = layout_plan.live_visible_rows(live_rows).to_vec();
+        let visible_live_rows = layout_plan.live_visible_rows(live_rows);
         let live_rows_mutable_count = live_rows.len();
         let visible_live_row_count = visible_live_rows.len();
         let chat_frame = ChatDrawRequest {
@@ -496,7 +484,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 app,
                 &composer,
                 layout_plan,
-                &visible_live_rows,
+                visible_live_rows,
                 viewport_area,
             );
         });
@@ -803,6 +791,19 @@ fn log_resize_interrupted_draw(interrupt: TerminalResizeDuringDraw) {
 }
 
 fn log_prepared_draw(prepared: &PreparedDrawLog<'_>) {
+    // The previews copy and format rows; build them only when the summary is logged.
+    if !tracing::enabled!(target: crate::logging::targets::APP_RENDER, tracing::Level::DEBUG) {
+        return;
+    }
+    let layout = prepared.layout_plan;
+    let composer = prepared.composer;
+    let composer_preview_rows = composer.preview_rows(
+        layout.activity_window.slice(&composer.activity_rows),
+        layout.hint_visible_rows(&composer.hint_rows),
+        layout.btw_visible_rows(&composer.btw_rows),
+        composer.editor_visible_rows(layout.editor_height),
+        layout.footer_visible_rows(&composer.footer_rows),
+    );
     log_inline_chat_draw(&InlineChatDrawSummary {
         app: prepared.app,
         live_rows_total: prepared.serialized_rows.rows(),
@@ -810,7 +811,7 @@ fn log_prepared_draw(prepared: &PreparedDrawLog<'_>) {
         live_rows_mutable: prepared.live_rows.len(),
         composer_rows_total: prepared.composer.total_len(),
         composer_rows_visible: prepared.visible_composer_row_count,
-        composer_preview: preview_rows(prepared.composer_preview_rows, 3),
+        composer_preview: preview_rows(&composer_preview_rows, 3),
         live_rows_hidden_above: prepared
             .history_plan
             .excluded_rows
@@ -836,7 +837,6 @@ struct PreparedDrawLog<'a> {
     layout_plan: MutableLayoutPlan,
     composer: &'a ComposerSurface,
     visible_composer_row_count: usize,
-    composer_preview_rows: &'a [Line<'static>],
     history_plan: &'a HistoryFlushPlan,
 }
 
