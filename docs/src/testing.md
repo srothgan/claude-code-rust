@@ -8,7 +8,7 @@ Run commands from the repository root unless a section says otherwise. Complete 
 | --- | --- | --- |
 | Rust | Format, Clippy, all-feature tests and locked dependency fetch | Rustfmt, Clippy, Test Ubuntu, Lockfile in `pr.yml` |
 | Terminal input, layout or lifecycle | Rust checks plus relevant real-terminal regressions | Terminal tests in `pr.yml` |
-| Streaming, layout or drawing hot paths | Rust checks plus a render benchmark comparison against `main` | None; run it locally |
+| Streaming, layout or drawing hot paths, startup, resize or input handling | Rust checks plus a render benchmark or end-to-end benchmark comparison against `main` | Optional `perf.yml`, on PRs labeled `perf` |
 | TypeScript bridge | Build, tests, lint, Knip and direct-dependency audit | `_agent-sdk.yml` |
 | Rust/bridge protocol | Both language suites and the affected end-to-end behavior | Rust and Agent SDK jobs |
 | Cargo dependency graph | Dependency policy and advisory checks | Cargo Deny jobs in `pr.yml` |
@@ -92,9 +92,28 @@ RENDER_BENCH_BASELINE=target/render-bench/baseline.json cargo test --release --l
 
 Times are mean microseconds per event. `growth` divides the frame mean of the last 10% of events by that of the first 10%: near 1x, a frame costs the same at the end of a long reply as at the start. `tools_history` close to `tools` means frame cost does not depend on the transcript length. Check growth as well as the means, since a change can keep the mean while making long replies slower.
 
-Absolute times depend on the machine and its load. Compare runs made back to back on the same machine, and rerun a scenario that moves without a related change. The benchmark does not cover the bridge or the real stdout path: frame times include the `TestIo` backend recording cells, not console writes. Check changes to terminal output manually in Windows Terminal, conhost and a Unix terminal.
+Absolute times depend on the machine and its load. Compare runs made back to back on the same machine, and rerun a scenario that moves without a related change. The benchmark does not cover the bridge or the real stdout path: frame times include the `TestIo` backend recording cells, not console writes. The [end-to-end benchmark](#end-to-end-performance) covers those. Check changes to terminal output manually in Windows Terminal, conhost and a Unix terminal.
 
 Caches that make frames cheaper must not change what is drawn. Pair each one with a test that compares cached and uncached output, as `cached_code_rows_match_uncached_layout_while_a_fence_streams` in [markdown.rs](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown.rs) does for streaming code fences.
+
+## End-to-end performance
+
+The end-to-end benchmark in [perf/](https://github.com/srothgan/claude-code-rust/tree/main/perf) measures what a user experiences: it runs the real release binary, staged like an install, inside a real pseudo-terminal (ConPTY on Windows) with a replay bridge that streams generated replies at a realistic pace. It covers startup, rendering, resize and input, and wraps the render benchmark above as its `micro` tier so both are read and compared the same way. It is a standalone crate with its own workspace and is not part of the regular Cargo build or tests.
+
+Build the binary under test, then compare it with a binary built from `main`:
+
+```bash
+cargo build --release
+cargo run --manifest-path perf/Cargo.toml --release -- list
+cargo run --manifest-path perf/Cargo.toml --release -- run --suite render --runs 5
+cargo run --manifest-path perf/Cargo.toml --release -- ab --base path/to/main/claude-rs --head target/release/claude-rs --runs 5
+```
+
+`ab` interleaves the two binaries and writes `base.json`, `head.json` and `compare.md` to `perf-results/`. A metric counts as a regression or improvement only when the medians differ by more than its tolerance and the sample spreads do not overlap. Bun or Node must be installed to run the replay bridge.
+
+Most metrics come from opt-in timing records the app writes when `CLAUDE_RS_PERF_TRACE` names a file: startup marks, the duration, bytes and console write calls of every frame, resizes and key presses. When the variable is unset, the cost is one check. Both binaries of a comparison need this instrumentation.
+
+The optional [perf.yml](https://github.com/srothgan/claude-code-rust/blob/main/.github/workflows/perf.yml) workflow runs `ab` against the PR base on Ubuntu and Windows when a pull request has the `perf` label, or on demand. It writes the comparison to the job summary and never fails the PR. Scenarios, metrics and the record format are described in [perf/README.md](https://github.com/srothgan/claude-code-rust/blob/main/perf/README.md).
 
 ## TypeScript bridge
 
