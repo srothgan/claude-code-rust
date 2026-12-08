@@ -10,6 +10,7 @@ mod input;
 mod modes;
 mod panic_hook;
 mod release_guard;
+mod stage_profile;
 mod tracked_cursor_backend;
 pub(crate) mod viewport;
 

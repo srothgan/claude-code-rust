@@ -10,12 +10,16 @@
 // Set RENDER_BENCH_BYTES=<n> to change the streamed size of the prose and code
 // scenarios (default 50000). Frame cost of the code fence scenario grows with the
 // size of the fence, so 50000 bytes can take minutes; 15000 is a quick check.
+// Set RENDER_BENCH_ONLY=live to run only the live area scenarios.
 //
 // Each scenario feeds bridge stdout lines through the same stages the app uses:
 //   decode: JSON parse into wire types and mapping into model types (reader task)
 //   ingest: handle_client_event (main loop, phase 1 and 2)
 //   frame:  schedule_animation_frame, apply_rebuild and ChatTerminalSession::update
 //           against the in-memory TestIo terminal (main loop, update_pending_surface)
+// The frame stage is broken down further into the stages of ChatTerminalSession::update
+// that are wrapped in stage_profile::time (a plain call outside test builds); "other"
+// is the rest of the frame.
 // One frame is drawn after every event. That is the worst case of the real loop,
 // which draws after each drain of ready events.
 //
@@ -24,6 +28,7 @@
 // are not measured here; "cells" is the number of cells the backend was asked to draw.
 
 use crate::app::terminal_runtime::chat_terminal::test_io::Operation;
+use crate::app::terminal_runtime::stage_profile;
 use std::time::{Duration, Instant};
 
 const BENCH_WIDTH: u16 = 120;
@@ -80,6 +85,8 @@ struct ScenarioResult {
     decode: StageSamples,
     ingest: StageSamples,
     frame: StageSamples,
+    /// Total time of each `stage_profile` stage over all frames, in first-seen order.
+    frame_stages: Vec<(&'static str, Duration)>,
     cells: usize,
     frames: usize,
     wall: Duration,
@@ -98,7 +105,22 @@ impl ScenarioResult {
             "decode": self.decode.summary(),
             "ingest": self.ingest.summary(),
             "frame": self.frame.summary(),
+            "frame_stages": self.frame_stages_json(),
         })
+    }
+
+    /// Mean microseconds per frame of each stage, plus `other` for the rest of the frame.
+    fn frame_stages_json(&self) -> serde_json::Value {
+        let frames = self.frames.max(1) as f64;
+        let mean = |total: Duration| total.as_secs_f64() * 1_000_000.0 / frames;
+        let staged: Duration = self.frame_stages.iter().map(|(_, total)| *total).sum();
+        let other = self.frame.0.iter().sum::<Duration>().saturating_sub(staged);
+        self.frame_stages
+            .iter()
+            .copied()
+            .chain([("other", other)])
+            .map(|(stage, total)| serde_json::json!({"stage": stage, "mean_us": mean(total)}))
+            .collect()
     }
 }
 
@@ -243,8 +265,13 @@ fn bench_frame(f: &mut SessionFixture, result: &mut ScenarioResult) {
     let start = Instant::now();
     crate::app::schedule_animation_frame(&mut f.app, start);
     f.session.apply_rebuild(&mut f.app);
+    stage_profile::enable(true);
     f.session.update(&mut f.app).unwrap();
     result.frame.push(start.elapsed());
+    for (name, elapsed) in stage_profile::take() {
+        stage_profile::add(&mut result.frame_stages, name, elapsed);
+    }
+    stage_profile::enable(false);
     result.frames += 1;
     result.cells +=
         f.io.take_operations()
@@ -468,6 +495,21 @@ fn bench_print(results: &[serde_json::Value]) {
     println!(
         "(decode, ingest and frame columns are mean microseconds per event; growth = last 10% / first 10% frame mean)"
     );
+    println!();
+    println!("frame stages, mean microseconds per frame:");
+    for r in results {
+        let stages = r["frame_stages"].as_array().map_or_else(String::new, |stages| {
+            stages
+                .iter()
+                .map(|stage| {
+                    let name = stage["stage"].as_str().unwrap_or_default();
+                    format!("{name} {:.1}", stage["mean_us"].as_f64().unwrap_or(0.0))
+                })
+                .collect::<Vec<_>>()
+                .join("  ")
+        });
+        println!("{:<14} {stages}", r["scenario"].as_str().unwrap_or_default());
+    }
 }
 
 fn bench_compare(path: &str, results: &[serde_json::Value]) {

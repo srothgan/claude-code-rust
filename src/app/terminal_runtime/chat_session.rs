@@ -5,6 +5,7 @@ use super::chat_terminal::{
     PendingHistoryBatch, TerminalIo, TerminalResizeDuringDraw, TerminalSnapshot,
 };
 use super::history_insert::RenderedHistoryRows;
+use super::stage_profile;
 use crate::app::{App, ChatPurgeReplayOptions, HistoryOutputId};
 use crate::ui::footer_rows::serialize_footer_rows;
 use crate::ui::inline_chat_rows::LiveRowBoundaryKind;
@@ -309,9 +310,9 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             || LayoutControl::new(&check_size),
             |budget| LayoutControl::with_budget(&check_size, budget),
         );
-        let Some(serialized_rows) =
+        let Some(serialized_rows) = stage_profile::time("prepare_rows", || {
             self.prepare_rows(app, width, serialization_excluded_ids, &control)
-        else {
+        }) else {
             return Ok(());
         };
         if control.cancelled() {
@@ -437,9 +438,12 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         base_excluded_ids: Rc<BTreeSet<HistoryOutputId>>,
     ) -> anyhow::Result<()> {
         app.surface_dirty.chat.take_repaint();
-        let composer = Self::build_composer_surface(app, &mut self.composer_cache, width);
-        let mut history_plan =
-            self.prepare_history_flush(serialized_rows, width, base_excluded_ids);
+        let composer = stage_profile::time("composer", || {
+            Self::build_composer_surface(app, &mut self.composer_cache, width)
+        });
+        let mut history_plan = stage_profile::time("history_plan", || {
+            self.prepare_history_flush(serialized_rows, width, base_excluded_ids)
+        });
         // Reading chooses the visible source window independently of restoring
         // terminal history. Confirmed and queued IDs still prevent duplicate inserts.
         let layout_pending = self.preparation.as_ref().is_some_and(|preparation| {
@@ -463,12 +467,14 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             .filter(|preparation| preparation.finished && app.chat_render.viewport.is_reading());
         let viewport_rows =
             reading_rows.map_or(serialized_rows, |preparation| &preparation.reading_rows);
-        let (requested_layout_plan, layout_plan) = if layout_pending {
-            let requested = MutableLayoutPlan::new(live_rows, &composer, terminal_height);
-            (requested, MutableLayoutPlan::new(live_rows, &composer, requested.viewport_height))
-        } else {
-            viewport_layout(app, viewport_rows, live_rows, &composer, terminal_height)
-        };
+        let (requested_layout_plan, layout_plan) = stage_profile::time("layout", || {
+            if layout_pending {
+                let requested = MutableLayoutPlan::new(live_rows, &composer, terminal_height);
+                (requested, MutableLayoutPlan::new(live_rows, &composer, requested.viewport_height))
+            } else {
+                viewport_layout(app, viewport_rows, live_rows, &composer, terminal_height)
+            }
+        });
         let visible_composer_row_count = layout_plan.visible_composer_len();
 
         log_prepared_draw(&PreparedDrawLog {
@@ -490,15 +496,17 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         };
         let history_action = history_plan.take_action();
         self.queue_history_plan(history_action);
-        let outcome_result = self.terminal.draw_chat_frame(chat_frame, |frame, viewport_area| {
-            render_mutable_frame(
-                frame,
-                app,
-                &composer,
-                layout_plan,
-                visible_live_rows,
-                viewport_area,
-            );
+        let outcome_result = stage_profile::time("draw", || {
+            self.terminal.draw_chat_frame(chat_frame, |frame, viewport_area| {
+                render_mutable_frame(
+                    frame,
+                    app,
+                    &composer,
+                    layout_plan,
+                    visible_live_rows,
+                    viewport_area,
+                );
+            })
         });
         let Some(outcome) = self.resolve_chat_draw_outcome(app, outcome_result)? else {
             return Ok(());
@@ -516,7 +524,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 visible_live_row_count,
             );
         }
-        self.complete_history_flush(app, &outcome);
+        stage_profile::time("history_flush", || self.complete_history_flush(app, &outcome));
         let viewport_area = outcome.viewport_area;
         let (live_area, activity_area, hint_area, btw_area, editor_area, footer_area) =
             layout_plan.areas(viewport_area);
