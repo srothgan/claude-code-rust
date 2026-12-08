@@ -109,6 +109,9 @@ impl LiveRowsCursor {
         if self.detached_done || control.cancelled() {
             return None;
         }
+        if self.assistant.is_none() {
+            self.skip_committed_messages(app, width, excluded_ids, control);
+        }
         let current_mode_id =
             app.session_runtime.mode.as_ref().map(|mode| mode.current_mode_id.clone());
         let mut rows = Vec::new();
@@ -118,22 +121,6 @@ impl LiveRowsCursor {
             let role = app.transcript.messages[msg_idx].role.clone();
             let block_kind = message_block_kind(&role);
             let rendered_message = match role {
-                MessageRole::Assistant
-                    if self.assistant.is_none()
-                        && assistant_message_is_committed(app, msg_idx, excluded_ids) =>
-                {
-                    #[cfg(all(test, debug_assertions))]
-                    assert_committed_assistant_renders_nothing(
-                        app,
-                        msg_idx,
-                        width,
-                        excluded_ids,
-                        self.previous_block_kind,
-                        control,
-                    );
-                    self.next_message += 1;
-                    RenderedMessageRows::skipped_transcript_content()
-                }
                 MessageRole::Assistant => {
                     let assistant = self.assistant.get_or_insert_with(|| {
                         Box::new(AssistantRowsCursor::new(
@@ -190,6 +177,56 @@ impl LiveRowsCursor {
         }
         let segments = live_boundaries_to_segments(row_boundaries, rows.len());
         Some(SerializedLiveRows::new(rows, segments))
+    }
+}
+
+impl LiveRowsCursor {
+    /// Steps over messages whose rows are all in scrollback without building their rows, keeping
+    /// `previous_block_kind` as rendering them would. Every frame walks the whole transcript, so
+    /// this path only does set lookups.
+    #[cfg_attr(not(all(test, debug_assertions)), allow(unused_variables))]
+    fn skip_committed_messages(
+        &mut self,
+        app: &mut App,
+        width: u16,
+        excluded_ids: &BTreeSet<HistoryOutputId>,
+        control: &LayoutControl<'_>,
+    ) {
+        while let Some(message) = app.transcript.messages.get(self.next_message) {
+            let block_kind = message_block_kind(&message.role);
+            if !message_is_committed(app, self.next_message, excluded_ids) {
+                return;
+            }
+            #[cfg(all(test, debug_assertions))]
+            if block_kind == TopLevelInlineBlockKind::Assistant {
+                assert_committed_assistant_renders_nothing(
+                    app,
+                    self.next_message,
+                    width,
+                    excluded_ids,
+                    self.previous_block_kind,
+                    control,
+                );
+            }
+            self.previous_block_kind = Some(block_kind);
+            self.next_message += 1;
+        }
+    }
+}
+
+/// Whether the message would render nothing new because all its rows are in scrollback.
+fn message_is_committed(
+    app: &App,
+    msg_idx: usize,
+    excluded_ids: &BTreeSet<HistoryOutputId>,
+) -> bool {
+    let message = &app.transcript.messages[msg_idx];
+    match message.role {
+        MessageRole::Assistant => assistant_message_is_committed(app, msg_idx, excluded_ids),
+        MessageRole::Welcome => excluded_ids.contains(&welcome_output_id(message)),
+        MessageRole::User | MessageRole::System(_) => {
+            excluded_ids.contains(&HistoryOutputId::Message(message.id))
+        }
     }
 }
 
@@ -603,11 +640,15 @@ fn select_unexcluded_assistant_items(
 }
 
 fn welcome_output_ids(message: &ChatMessage) -> Vec<HistoryOutputId> {
+    vec![welcome_output_id(message)]
+}
+
+fn welcome_output_id(message: &ChatMessage) -> HistoryOutputId {
     message
         .blocks
         .iter()
         .find_map(|block| match block {
-            MessageBlock::Welcome(welcome) => Some(vec![HistoryOutputId::Block(welcome.id)]),
+            MessageBlock::Welcome(welcome) => Some(HistoryOutputId::Block(welcome.id)),
             MessageBlock::Text(_)
             | MessageBlock::BtwExchange(_)
             | MessageBlock::Notice(_)
@@ -616,7 +657,7 @@ fn welcome_output_ids(message: &ChatMessage) -> Vec<HistoryOutputId> {
             | MessageBlock::ImageAttachment(_)
             | MessageBlock::UserDialog(_) => None,
         })
-        .unwrap_or_else(|| vec![HistoryOutputId::Message(message.id)])
+        .unwrap_or(HistoryOutputId::Message(message.id))
 }
 
 fn serialize_welcome_message(
