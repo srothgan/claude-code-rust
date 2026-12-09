@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import test from "node:test";
 import { invalidConfigFileDetails, redactStartupDetail } from "./startup_failures.js";
 
-// Mirrors `redacts_credential_shapes` in src/cli/redaction/mod.rs, the reference.
+// Mirrors `redacts_credential_shapes` in src/cli/redaction/audit_tests.rs, the reference.
 const CASES: Array<[string, string]> = [
   ["raw Bearer ; retry Bearer later-secret", "raw Bearer ; retry Bearer [redacted]"],
   [
