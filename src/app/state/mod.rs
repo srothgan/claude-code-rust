@@ -102,8 +102,8 @@ mod prelude {
     pub(super) use crate::app::platform::git_context::GitContextState;
     pub(super) use crate::app::platform::notify;
     pub(super) use crate::app::plugins::PluginsState;
+    pub(super) use crate::app::session::subagent;
     pub(super) use crate::app::slash;
-    pub(super) use crate::app::subagent;
     pub(super) use crate::app::view::SurfaceMode;
     pub(super) use crate::app::{
         ChatPurgeReplayOptions, SurfaceDirtyState, TerminalLifecycleState,

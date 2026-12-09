@@ -180,7 +180,7 @@ fn send_prompt_turn(
     app.start_assistant_response();
 
     app.session_runtime.prompt_suggestion = None;
-    crate::app::session_runtime::request_context_usage_refresh(app);
+    crate::app::session::runtime::request_context_usage_refresh(app);
     tracing::info!(
         target: crate::logging::targets::APP_INPUT,
         event_name = "prompt_dispatched",
@@ -641,7 +641,7 @@ mod tests {
             app.activity_presentation(std::time::Instant::now())
                 .expect("dispatch immediately shows ordinary activity")
                 .label,
-            crate::app::activity::ActivityLabel::Working
+            crate::app::session::activity::ActivityLabel::Working
         );
     }
 

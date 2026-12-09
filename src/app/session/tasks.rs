@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{App, MessageBlock, ToolCallInfo};
 use crate::agent::model;
+use crate::app::{App, MessageBlock, ToolCallInfo};
 use std::collections::{BTreeSet, HashSet};
 
-pub(super) fn apply_task_state_update(app: &mut App, update: model::TaskStateUpdate) {
+pub(in crate::app) fn apply_task_state_update(app: &mut App, update: model::TaskStateUpdate) {
     let previous_tasks = app.sdk_inventory.tasks.clone();
     let removed: HashSet<&str> =
         update.removed_task_ids.iter().map(std::string::String::as_str).collect();
@@ -72,7 +72,7 @@ fn is_sdk_background_task(task: &model::TaskItem) -> bool {
 
 /// Re-derive one task tool row after its own tool event. Returns whether the
 /// block changed; the caller owns retained-byte and layout updates.
-pub(super) fn refresh_task_tool_display_at(app: &mut App, mi: usize, bi: usize) -> bool {
+pub(in crate::app) fn refresh_task_tool_display_at(app: &mut App, mi: usize, bi: usize) -> bool {
     let current_tasks = &app.sdk_inventory.tasks;
     let Some(MessageBlock::ToolCall(tool_call)) =
         app.transcript.messages_mut().get_mut(mi).and_then(|message| message.blocks.get_mut(bi))

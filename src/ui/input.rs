@@ -2,7 +2,7 @@
 
 use crate::app::input::atoms::{self, InputAtomKind};
 use crate::app::input::mention;
-use crate::app::subagent;
+use crate::app::session::subagent;
 use crate::app::{App, FocusOwner};
 use crate::ui::theme;
 use ratatui::layout::{Constraint, Layout, Rect};

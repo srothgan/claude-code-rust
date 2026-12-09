@@ -13,7 +13,9 @@ use crate::app::input::paste_burst::CharAction;
 use crate::app::platform::clipboard_image::{ClipboardRead, encode_clipboard_image};
 use crate::app::state::AutocompleteKind;
 use crate::app::{App, AppStatus, FocusOwner};
-use crate::app::{dialogs::permissions, dialogs::questions, input::mention, slash, subagent};
+use crate::app::{
+    dialogs::permissions, dialogs::questions, input::mention, session::subagent, slash,
+};
 use crate::app::{input::atoms, input::atoms::InputAtomKind};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

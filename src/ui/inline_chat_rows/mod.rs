@@ -457,7 +457,9 @@ impl AssistantRowsCursor {
                 AssistantLabelVisibility::WithContent
             },
             show_thinking: app.activity_presentation(now).is_some_and(|p| {
-                p.thinking && p.heading == crate::app::activity::ActivityHeading::Assistant(msg_idx)
+                p.thinking
+                    && p.heading
+                        == crate::app::session::activity::ActivityHeading::Assistant(msg_idx)
             }),
             active_mutable,
             include_duration: !excluded_ids

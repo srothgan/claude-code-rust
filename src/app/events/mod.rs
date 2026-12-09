@@ -25,7 +25,7 @@ use crate::app::input::keys::WORD_NAV_MOD;
 use crate::app::input::keys::{
     KeyOutcome, RuntimeCommand, reclaim_input_from_inline_prompt_if_needed,
 };
-use crate::app::tasks::apply_task_state_update;
+use crate::app::session::tasks::apply_task_state_update;
 #[cfg(test)]
 use crossterm::event::KeyEvent;
 use crossterm::event::{Event, KeyEventKind};
@@ -443,7 +443,7 @@ fn handle_session_update(
             );
             app.sdk_inventory.available_agents = agents.available_agents;
             if app.subagent.is_some() {
-                super::subagent::update_query(app);
+                super::session::subagent::update_query(app);
             }
         }
         model::SessionUpdate::ModeStateUpdate(mode) => {
@@ -618,7 +618,7 @@ fn handle_runtime_session_state_update(app: &mut App, state: model::RuntimeSessi
                 app.status = AppStatus::Running;
             }
             if matches!(app.status, AppStatus::Running | AppStatus::Thinking) {
-                app.begin_turn_activity(crate::app::activity::now());
+                app.begin_turn_activity(crate::app::session::activity::now());
                 app.session_runtime.runtime_session_state = Some(state);
             }
         }

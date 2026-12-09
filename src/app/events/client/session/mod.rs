@@ -89,7 +89,7 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
             apply_status_snapshot(app, &session_id, account);
         }
         ClientEvent::ContextUsageReceived { session_id: _, percentage } => {
-            crate::app::session_runtime::apply_context_usage_snapshot(app, percentage);
+            crate::app::session::runtime::apply_context_usage_snapshot(app, percentage);
         }
         ClientEvent::RewindTargetsReceived { session_id, targets, error } => {
             apply_rewind_targets(app, session_id, targets, error);
@@ -175,8 +175,8 @@ fn apply_rewind_targets(
 
 fn refresh_session_snapshots(app: &mut App) {
     crate::app::config::refresh_mcp_snapshot(app);
-    crate::app::session_runtime::request_status_snapshot_refresh(app);
-    crate::app::session_runtime::request_context_usage_refresh(app);
+    crate::app::session::runtime::request_status_snapshot_refresh(app);
+    crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::request_settings(app);
 }
 

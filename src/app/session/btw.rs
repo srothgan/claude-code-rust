@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::App;
+use crate::app::App;
 use std::time::Instant;
 
 /// Rust owns the FIFO. Only its active item crosses the bridge boundary.
-pub(super) fn dispatch_next(app: &mut App) {
+pub(in crate::app) fn dispatch_next(app: &mut App) {
     let Some(conn) = app.session_runtime.conn.clone() else { return };
     let Some(session_id) = app.session_runtime.session_id.clone() else { return };
     while let Some(item) = app.btw.take_next() {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::agent::{events::ClientEvent, model, wire::BridgeCommand};
-use crate::app::activity::testing::{Clock, choices};
+use crate::app::session::activity::testing::{Clock, choices};
 use crate::ui::host_tips::HOST_TIPS;
 use std::time::{Duration, Instant};
 
@@ -240,7 +240,7 @@ fn activity_content_recovers_across_widths_and_tip_preferences_without_duplicate
         let rows = crate::ui::activity_rows::ActivityRowsCache::default().rows(
             &f.app,
             width,
-            crate::app::activity::now(),
+            crate::app::session::activity::now(),
         );
         assert!(rows.iter().all(|row| row.width() <= usize::from(width)));
         if width == 0 {

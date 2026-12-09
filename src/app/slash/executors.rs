@@ -104,7 +104,7 @@ fn handle_btw_submit(app: &mut App, text: &str) -> bool {
         return true;
     }
 
-    crate::app::btw::dispatch_next(app);
+    crate::app::session::btw::dispatch_next(app);
     true
 }
 
@@ -134,7 +134,7 @@ fn handle_compact_submit(app: &mut App) -> bool {
         return true;
     }
 
-    app.begin_turn_activity(crate::app::activity::now());
+    app.begin_turn_activity(crate::app::session::activity::now());
     app.turn.compaction.begin_manual();
     false
 }

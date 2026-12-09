@@ -16,7 +16,7 @@ pub(super) fn handle_tool_call(app: &mut App, tc: model::ToolCall, source: Trans
     log_terminal_spawned(app, &tool_info, "initial");
     let (mi, bi, mut changed) = upsert_tool_call_into_assistant_message(app, tool_info, source);
     changed |= app.sync_tool_call_history(mi, bi);
-    changed |= crate::app::tasks::refresh_task_tool_display_at(app, mi, bi);
+    changed |= crate::app::session::tasks::refresh_task_tool_display_at(app, mi, bi);
     if changed {
         app.sync_after_message_blocks_changed(mi);
     }

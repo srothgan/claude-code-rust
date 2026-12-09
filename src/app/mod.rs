@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-pub(crate) mod activity;
 pub(crate) mod agents;
 pub(crate) mod auth;
-mod btw;
 mod cache_policy;
 pub(crate) mod config;
 mod connect;
@@ -21,12 +19,10 @@ pub(crate) mod platform;
 pub(crate) mod plugins;
 pub(crate) mod presentation;
 mod service_status_check;
-mod session_runtime;
+pub(crate) mod session;
 pub(crate) mod settings;
 pub(crate) mod slash;
 mod state;
-pub(crate) mod subagent;
-pub(crate) mod tasks;
 pub(crate) mod terminal_runtime;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -279,7 +275,7 @@ async fn run_tui_loop(
         if !app.shutdown_requested() {
             app.tick_git_context(now);
             diff_view::poll(app);
-            session_runtime::tick_context_usage_refresh(app, now);
+            session::runtime::tick_context_usage_refresh(app, now);
             dialogs::questions::tick_idle_timeout(app, now);
             app.tick_activity(now);
             if app.btw.expire_failed(now) {

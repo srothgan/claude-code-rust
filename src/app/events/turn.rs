@@ -33,7 +33,7 @@ pub(super) fn handle_btw_result_event(
     if local_question != echoed_question {
         let reason = "bridge protocol error: echoed question did not match".to_owned();
         let _ = app.btw.fail(btw_id, reason, Instant::now());
-        crate::app::btw::dispatch_next(app);
+        crate::app::session::btw::dispatch_next(app);
         tracing::error!(
             target: crate::logging::targets::BRIDGE_PROTOCOL,
             event_name = "side_question_question_mismatch",
@@ -55,7 +55,7 @@ pub(super) fn handle_btw_result_event(
     );
     app.enforce_history_retention_tracked();
     app.request_chat_mutable_rebuild();
-    crate::app::btw::dispatch_next(app);
+    crate::app::session::btw::dispatch_next(app);
     tracing::info!(
         target: crate::logging::targets::APP_SESSION,
         event_name = "side_question_completed",
@@ -90,7 +90,7 @@ pub(super) fn handle_btw_failed_event(
         "bridge protocol error: echoed question did not match".to_owned()
     };
     let _ = app.btw.fail(btw_id, reason, Instant::now());
-    crate::app::btw::dispatch_next(app);
+    crate::app::session::btw::dispatch_next(app);
 }
 
 fn log_unknown_btw_event(app: &App, btw_id: &str, event_kind: &str) {
@@ -606,7 +606,7 @@ pub(super) fn handle_turn_complete_event(
     };
     finish_ready_turn_exit(app, exit, tool_status);
     request_post_turn_resize_purge_replay_if_needed(app);
-    crate::app::session_runtime::request_context_usage_refresh(app);
+    crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::refresh_session_transcript_if_shown(app);
     if turn_was_active
         && !exit.cancel_requested
@@ -654,7 +654,7 @@ pub(super) fn handle_turn_error_event(
         app.pending_submit = None;
         finish_ready_turn_exit(app, exit, model::ToolCallStatus::Failed);
         request_post_turn_resize_purge_replay_if_needed(app);
-        crate::app::session_runtime::request_context_usage_refresh(app);
+        crate::app::session::runtime::request_context_usage_refresh(app);
         crate::app::config::refresh_session_transcript_if_shown(app);
         return;
     }
@@ -685,7 +685,7 @@ pub(super) fn handle_turn_error_event(
     push_turn_error_message(app, msg, error_class);
     app.turn.reset_for_turn_exit();
     request_post_turn_resize_purge_replay_if_needed(app);
-    crate::app::session_runtime::request_context_usage_refresh(app);
+    crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::refresh_session_transcript_if_shown(app);
 }
 

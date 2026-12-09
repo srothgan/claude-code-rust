@@ -187,7 +187,10 @@ fn accepted_prompt_reserves_one_invisible_owner_until_the_first_visible_event() 
             assert!(rendered.iter().any(|r| !r.trim().is_empty()));
             let activity = app.activity_presentation(std::time::Instant::now()).unwrap();
             assert!(activity.thinking);
-            assert_eq!(activity.heading, crate::app::activity::ActivityHeading::Assistant(owner));
+            assert_eq!(
+                activity.heading,
+                crate::app::session::activity::ActivityHeading::Assistant(owner)
+            );
         }
         assert_eq!(app.transcript.messages()[owner].id, owner_id);
         assert!(receiver.try_recv().is_err());

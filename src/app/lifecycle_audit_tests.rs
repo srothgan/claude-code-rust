@@ -226,7 +226,7 @@ fn lifecycle_reduced_motion_preserves_status_and_reset_restores_animation() {
         let expected = match status {
             AppStatus::Running => {
                 app.begin_turn_activity(base);
-                activity::testing::choices(&mut app)
+                session::activity::testing::choices(&mut app)
             }
             AppStatus::CommandPending => {
                 app.turn.pending_command_label = Some("Apply garden preference".into());

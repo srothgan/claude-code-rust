@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::time::Instant;
 
-use crate::app::activity::ActivityHeading;
+use crate::app::session::activity::ActivityHeading;
 use crate::app::{App, AppStatus};
 use crate::ui::message::SpinnerState;
 

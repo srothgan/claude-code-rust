@@ -32,8 +32,8 @@ pub(super) fn load_folder(app: &mut App) {
         app.config.set_overlay_error("Enter a local plugin directory.");
         return;
     }
-    match crate::app::session_runtime::request_plugin_folders(app, vec![folder], false) {
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Requested => {
+    match crate::app::session::runtime::request_plugin_folders(app, vec![folder], false) {
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {
             app.plugins.loading = true;
             app.plugins.clear_feedback();
             app.config.set_overlay_info("Loading local folder...");

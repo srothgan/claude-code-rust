@@ -310,15 +310,15 @@ pub(crate) fn apply_mcp_config_remove_success(
         &scope_name,
         Some(types::McpSnapshotSource::ReloadPlugins),
     );
-    match crate::app::session_runtime::request_runtime_reload(app) {
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Requested => {
+    match crate::app::session::runtime::request_runtime_reload(app) {
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {
             app.mcp.in_flight = true;
             app.mcp.last_error = None;
         }
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Unavailable => {
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Unavailable => {
             app.mcp.in_flight = false;
         }
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Failed => {
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Failed => {
             app.mcp.in_flight = false;
             app.mcp.last_error = Some("failed to request session runtime plugin reload".to_owned());
         }

@@ -9,7 +9,7 @@ use ratatui::{
 
 use crate::app::{
     App,
-    activity::{ActivityHeading, ActivityLabel},
+    session::activity::{ActivityHeading, ActivityLabel},
 };
 use crate::ui::message_layout::MessageLayout;
 use crate::ui::{SpinnerState, theme};

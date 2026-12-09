@@ -44,7 +44,7 @@ Copying a response uses the underlying message text, including content beyond th
 
 ## Turn activity and thinking
 
-The bridge observes SDK activity transitions. The footer can render those transitions without guessing from pauses in output. [Bridge activity projection](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/activity.ts) [Rust activity state](https://github.com/srothgan/claude-code-rust/blob/main/src/app/activity.rs)
+The bridge observes SDK activity transitions. The footer can render those transitions without guessing from pauses in output. [Bridge activity projection](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/activity.ts) [Rust activity state](https://github.com/srothgan/claude-code-rust/blob/main/src/app/session/activity.rs)
 
 ## Background tool execution
 
@@ -52,7 +52,7 @@ An inventory refresh may arrive after a newer run has started under the same tas
 
 ## Subagents view
 
-A saved subagent can outlive the live task that created it. The session owns discovery and transcript access. [Saved subagent tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/saved_subagents.test.ts) [Rust subagent view state](https://github.com/srothgan/claude-code-rust/blob/main/src/app/subagent.rs)
+A saved subagent can outlive the live task that created it. The session owns discovery and transcript access. [Saved subagent tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/saved_subagents.test.ts) [Rust subagent view state](https://github.com/srothgan/claude-code-rust/blob/main/src/app/session/subagent.rs)
 
 ## Session title
 

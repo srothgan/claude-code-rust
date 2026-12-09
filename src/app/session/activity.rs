@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use crate::agent::model::RuntimeSessionState;
 use crate::ui::{host_tips::HOST_TIPS, spinner_verbs::random_spinner_verb};
 
-use super::{App, AppStatus};
+use crate::app::{App, AppStatus};
 
 pub(crate) fn now() -> Instant {
     #[cfg(test)]
