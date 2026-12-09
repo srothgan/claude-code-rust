@@ -35,7 +35,7 @@ impl MessageTimestamp {
         if slot.is_some_and(|value| !value.observed) {
             return;
         }
-        if let Some(time) = crate::wall_time::parse_rfc3339(timestamp) {
+        if let Some(time) = crate::support::wall_time::parse_rfc3339(timestamp) {
             *slot = Some(Self { time, observed: false });
         }
     }
@@ -204,7 +204,7 @@ pub(crate) fn clock(app: &App, timestamp: Timestamp) -> String {
 
 impl ClockFormat<'_> {
     pub(crate) fn timestamp(self, value: &str) -> Option<String> {
-        crate::wall_time::parse_rfc3339(value).map(|time| self.format(time, true))
+        crate::support::wall_time::parse_rfc3339(value).map(|time| self.format(time, true))
     }
 
     fn format(self, timestamp: Timestamp, with_date: bool) -> String {

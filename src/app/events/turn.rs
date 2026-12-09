@@ -840,7 +840,7 @@ fn apply_turn_error_class_side_effects(
                 error_class = "auth_required",
                 error_preview = %summary,
             );
-            app.exit_error = Some(crate::error::AppError::AuthRequired);
+            app.exit_error = Some(crate::support::error::AppError::AuthRequired);
             app.request_shutdown();
         }
         TurnErrorClass::AccountAccess => {

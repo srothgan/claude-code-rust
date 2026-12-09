@@ -4,7 +4,7 @@ use super::App;
 use super::settings;
 use crate::Cli;
 use crate::agent::events::ClientEvent;
-use crate::install_method::{InstallMethod, detect_install_method};
+use crate::env::install_method::{InstallMethod, detect_install_method};
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, USER_AGENT};
 use serde::Deserialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

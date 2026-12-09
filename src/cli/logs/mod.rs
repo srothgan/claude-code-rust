@@ -233,8 +233,10 @@ fn confirm_bundle(stderr: &mut impl Write, plan: &BundlePlan) -> anyhow::Result<
     writeln!(stderr, "  manifest.json")?;
     writeln!(stderr, "  doctor.json")?;
     writeln!(stderr, "  paths.json")?;
-    if crate::failure::read_last_crash_metadata_from_path(&plan.last_crash_metadata).is_some() {
-        writeln!(stderr, "  {}", crate::failure::LAST_CRASH_FILE_NAME)?;
+    if crate::support::failure::read_last_crash_metadata_from_path(&plan.last_crash_metadata)
+        .is_some()
+    {
+        writeln!(stderr, "  {}", crate::support::failure::LAST_CRASH_FILE_NAME)?;
     }
     for path in &plan.runtime_logs {
         writeln!(stderr, "  {}", path.display())?;
@@ -270,7 +272,7 @@ impl BundlePlan {
             output_path: output_path.unwrap_or_else(|| default_bundle_path(&paths.root_dir)),
             runtime_logs,
             legacy_log,
-            last_crash_metadata: crate::failure::last_crash_metadata_path(paths),
+            last_crash_metadata: crate::support::failure::last_crash_metadata_path(paths),
         })
     }
 }
@@ -381,8 +383,8 @@ fn write_bundle_zip(
         included_files.push(name.clone());
     }
     let last_crash_entry =
-        crate::failure::read_last_crash_metadata_from_path(&plan.last_crash_metadata)
-            .map(|text| (crate::failure::LAST_CRASH_FILE_NAME.to_owned(), text));
+        crate::support::failure::read_last_crash_metadata_from_path(&plan.last_crash_metadata)
+            .map(|text| (crate::support::failure::LAST_CRASH_FILE_NAME.to_owned(), text));
     if let Some((name, _)) = &last_crash_entry {
         included_files.push(name.clone());
     }

@@ -175,7 +175,7 @@ pub(crate) fn save(
     layout: Option<&FooterLayout>,
 ) -> (Option<String>, Option<String>) {
     let result = (|| {
-        let _lock = crate::json_file::lock(path)
+        let _lock = crate::support::json_file::lock(path)
             .map_err(|error| format!("Cannot lock app settings: {error}"))?;
         for _ in 0..3 {
             let (mut document, raw) = read_document(path)?;
@@ -207,7 +207,7 @@ pub(crate) fn save(
                     root.remove("presentation");
                 }
             }
-            if crate::json_file::replace_if_unchanged(path, &document, raw.as_deref())
+            if crate::support::json_file::replace_if_unchanged(path, &document, raw.as_deref())
                 .map_err(|error| format!("Cannot save footer preferences: {error}"))?
             {
                 return Ok((Some(revision(next.as_ref())), None));

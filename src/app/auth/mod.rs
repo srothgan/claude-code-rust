@@ -14,7 +14,7 @@ pub(crate) struct ClaudeOAuthCredentials {
 
 /// File credentials in the active Claude configuration directory.
 pub(crate) fn credentials_path() -> Option<PathBuf> {
-    crate::claude_paths::ClaudePaths::resolve(None).map(|paths| paths.credentials())
+    crate::env::claude_paths::ClaudePaths::resolve(None).map(|paths| paths.credentials())
 }
 
 pub(crate) fn load_oauth_credentials() -> Option<ClaudeOAuthCredentials> {
@@ -45,6 +45,6 @@ fn parse_oauth_credentials(json: &serde_json::Value) -> Option<ClaudeOAuthCreden
 
     Some(ClaudeOAuthCredentials {
         access_token: access_token.to_owned(),
-        expires_at: oauth.get("expiresAt").and_then(crate::epoch_time::parse_value),
+        expires_at: oauth.get("expiresAt").and_then(crate::support::epoch_time::parse_value),
     })
 }

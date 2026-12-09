@@ -28,7 +28,7 @@ use crate::agent::bridge::BridgeLauncher;
 use crate::agent::client::{AgentConnection, BridgeClient};
 use crate::agent::events::ClientEvent;
 use crate::agent::wire::SessionLaunchSettings;
-use crate::error::AppError;
+use crate::support::error::AppError;
 use std::rc::Rc;
 use tokio::sync::{mpsc, oneshot};
 

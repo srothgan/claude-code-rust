@@ -61,7 +61,7 @@ pub fn load_global_settings() -> Result<LoadedAppSettings, String> {
 }
 
 pub fn save_global_settings(path: &Path, settings: &AppSettings) -> Result<(), String> {
-    let _lock = crate::json_file::lock(path)
+    let _lock = crate::support::json_file::lock(path)
         .map_err(|error| format!("Cannot lock app settings for saving: {error}"))?;
     let mut document = match std::fs::read_to_string(path) {
         Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw)
@@ -85,7 +85,7 @@ pub fn save_global_settings(path: &Path, settings: &AppSettings) -> Result<(), S
             }
         }
     }
-    crate::json_file::replace(path, &document)
+    crate::support::json_file::replace(path, &document)
         .map_err(|error| format!("Cannot save app settings: {error}"))
 }
 

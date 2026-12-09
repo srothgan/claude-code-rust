@@ -56,7 +56,7 @@ A saved subagent can outlive the live task that created it. The session owns dis
 
 ## Session title
 
-Renaming appends to the SDK transcript. The Status row checks whether that session has a saved transcript before offering a rename. Project-directory resolution also supplies the memory-file row. [Project-path and transcript fixtures](https://github.com/srothgan/claude-code-rust/blob/main/src/claude_paths/audit_tests.rs) [SDK title tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_title.test.ts)
+Renaming appends to the SDK transcript. The Status row checks whether that session has a saved transcript before offering a rename. Project-directory resolution also supplies the memory-file row. [Project-path and transcript fixtures](https://github.com/srothgan/claude-code-rust/blob/main/src/env/claude_paths/audit_tests.rs) [SDK title tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_title.test.ts)
 
 ## Notifications
 

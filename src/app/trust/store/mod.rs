@@ -27,7 +27,7 @@ pub(super) fn accept_at(path: &Path, project_root: &Path) -> Result<String, Stri
     // Reread at the operation boundary: a UI snapshot must never overwrite another owner's data.
     let mut document = read_document(path)?;
     let project_key = set_trusted(&mut document, project_root)?;
-    crate::json_file::replace(path, &document)
+    crate::support::json_file::replace(path, &document)
         .map_err(|error| format!("Cannot save trust preferences: {error}"))?;
     Ok(project_key)
 }

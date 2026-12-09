@@ -4,7 +4,7 @@
 pub(super) fn validator(format: &str) -> Option<fn(&str) -> bool> {
     match format {
         "date" => Some(|text| text.len() == 10 && text.parse::<jiff::civil::Date>().is_ok()),
-        "date-time" => Some(|text| crate::wall_time::parse_rfc3339(text).is_some()),
+        "date-time" => Some(|text| crate::support::wall_time::parse_rfc3339(text).is_some()),
         "uri" => Some(uri),
         "email" => Some(email),
         _ => None,

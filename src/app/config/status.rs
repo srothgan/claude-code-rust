@@ -11,7 +11,7 @@ pub(super) fn refresh_status_tab(app: &mut App) {
     request_status_snapshot(app);
     refresh_session_transcript(app);
     app.config.memory_file =
-        crate::claude_paths::ClaudePaths::resolve(app.settings_home_override.as_deref())
+        crate::env::claude_paths::ClaudePaths::resolve(app.settings_home_override.as_deref())
             .map(|paths| paths.default_memory_file(&app.cwd_raw));
 }
 
@@ -44,7 +44,7 @@ pub(super) fn refresh_session_transcript(app: &mut App) {
         .filter(|cwd| *cwd != app.cwd_raw);
     let cwds: Vec<&str> = std::iter::once(app.cwd_raw.as_str()).chain(listed_cwd).collect();
     let state =
-        match crate::claude_paths::ClaudePaths::resolve(app.settings_home_override.as_deref()) {
+        match crate::env::claude_paths::ClaudePaths::resolve(app.settings_home_override.as_deref()) {
             None => SessionTranscriptState::CheckFailed(
                 "Cannot check whether this session is saved: the Claude configuration directory is unknown."
                     .to_owned(),

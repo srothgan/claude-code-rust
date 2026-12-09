@@ -163,7 +163,8 @@ async fn installed_panic_hook_redacts_raw_payloads_and_replaces_prior_metadata()
         fs::write(root.path().join("runtime/claude-rs-20260101T000000Z-p1-rabc.log"), "safe log")
             .unwrap();
         let output =
-            run(command("failure::audit_tests::panic_worker", root.path(), scenario)).await;
+            run(command("support::failure::audit_tests::panic_worker", root.path(), scenario))
+                .await;
         assert!(!output.status.success());
         assert_crash(root.path(), &output.stderr, expected);
     }
@@ -175,7 +176,8 @@ async fn expected_panic_scopes_are_nested_restored_and_thread_local() {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("last-crash.json"), "prior crash").unwrap();
         let output =
-            run(command("failure::audit_tests::panic_worker", root.path(), scenario)).await;
+            run(command("support::failure::audit_tests::panic_worker", root.path(), scenario))
+                .await;
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         if scenario != "thread" {
             let checkpoint: Value =
@@ -217,7 +219,8 @@ async fn panic_report_survives_metadata_write_failure_without_damaging_neighbors
     fs::write(&blocker, b"blocker sentinel").unwrap();
     let neighbor = root.path().join("neighbor");
     fs::write(&neighbor, b"neighbor sentinel").unwrap();
-    let output = run(command("failure::audit_tests::panic_worker", root.path(), "blocked")).await;
+    let output =
+        run(command("support::failure::audit_tests::panic_worker", root.path(), "blocked")).await;
     assert!(!output.status.success());
     let text = String::from_utf8(output.stderr).unwrap();
     assert_eq!(field(&text, "category"), Some("crash"));

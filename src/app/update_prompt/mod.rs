@@ -3,7 +3,7 @@
 use super::settings;
 use super::view::{self, FullscreenView, SurfaceMode};
 use super::{App, PostExitAction, UpdatePrompt, UpdatePromptAction, UpdatePromptState};
-use crate::install_method::{InstallMethod, detect_install_method};
+use crate::env::install_method::{InstallMethod, detect_install_method};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl From<UpdatePrompt> for UpdatePromptState {

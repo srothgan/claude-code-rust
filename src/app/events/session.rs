@@ -8,7 +8,7 @@ use super::session_reset::{ChatResetKind, load_resume_history, reset_for_new_ses
 use crate::agent::client::AgentConnection;
 use crate::agent::events::ServiceStatusSeverity;
 use crate::agent::model;
-use crate::error::AppError;
+use crate::support::error::AppError;
 use std::rc::Rc;
 
 const TURN_ERROR_INPUT_LOCK_HINT: &str =

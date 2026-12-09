@@ -184,7 +184,7 @@ pub fn resolve_paths(
     home_override: Option<&Path>,
     project_root_override: Option<&Path>,
 ) -> Result<SettingsPaths, String> {
-    let user_paths = crate::claude_paths::ClaudePaths::resolve(home_override)
+    let user_paths = crate::env::claude_paths::ClaudePaths::resolve(home_override)
         .ok_or_else(|| "Failed to resolve Claude configuration directory".to_owned())?;
     let project_root = if let Some(path) = project_root_override {
         path.to_path_buf()

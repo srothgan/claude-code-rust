@@ -9,7 +9,7 @@ async fn in_child(name: &str) -> Option<PathBuf> {
     }
     let root = tempfile::tempdir().unwrap();
     let mut command = crate::diagnostics_test_support::command(
-        &format!("claude_paths::audit_tests::{name}"),
+        &format!("env::claude_paths::audit_tests::{name}"),
         root.path(),
         "paths",
     );

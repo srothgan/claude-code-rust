@@ -3,14 +3,14 @@
 use clap::Parser;
 use claude_code_rust::Cli;
 use claude_code_rust::app::PostExitAction;
-use claude_code_rust::error::AppError;
+use claude_code_rust::support::error::AppError;
 use std::time::Instant;
 use tracing::info_span;
 
 #[allow(clippy::exit)]
 fn main() {
     claude_code_rust::perf_trace::init();
-    claude_code_rust::failure::install_panic_hook();
+    claude_code_rust::support::failure::install_panic_hook();
     match run() {
         Ok(0) => {}
         Ok(code) => std::process::exit(code),
@@ -19,7 +19,7 @@ fn main() {
                 let mut stderr = std::io::stderr().lock();
                 let detail = format!("{err:#}");
                 if let Err(report_error) =
-                    claude_code_rust::failure::write_app_error_report_with_detail(
+                    claude_code_rust::support::failure::write_app_error_report_with_detail(
                         &mut stderr,
                         &app_error,
                         Some(&detail),

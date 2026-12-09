@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::error::AppError;
+use crate::support::error::AppError;
 use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;

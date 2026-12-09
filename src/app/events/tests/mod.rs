@@ -1592,7 +1592,7 @@ fn classified_turn_error_auth_required_sets_exit_error_and_quits() {
 
     assert!(matches!(app.status, AppStatus::Error));
     assert!(app.shutdown_requested());
-    assert_eq!(app.exit_error, Some(crate::error::AppError::AuthRequired));
+    assert_eq!(app.exit_error, Some(crate::support::error::AppError::AuthRequired));
 }
 
 #[test]
@@ -1775,19 +1775,19 @@ fn fatal_event_sets_exit_error_and_quits() {
 
     handle_client_event(
         &mut app,
-        ClientEvent::FatalError(crate::error::AppError::ConnectionFailed),
+        ClientEvent::FatalError(crate::support::error::AppError::ConnectionFailed),
     );
 
     assert!(matches!(app.status, AppStatus::Error));
     assert!(app.shutdown_requested());
-    assert_eq!(app.exit_error, Some(crate::error::AppError::ConnectionFailed));
+    assert_eq!(app.exit_error, Some(crate::support::error::AppError::ConnectionFailed));
 }
 
 #[test]
 fn terminal_events_clear_active_turn_runtime_tracking() {
     for event in [
         ClientEvent::ConnectionFailed("bridge down".into()),
-        ClientEvent::FatalError(crate::error::AppError::ConnectionFailed),
+        ClientEvent::FatalError(crate::support::error::AppError::ConnectionFailed),
     ] {
         let mut app = make_test_app();
         app.status = AppStatus::Running;

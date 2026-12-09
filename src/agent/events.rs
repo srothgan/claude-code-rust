@@ -4,7 +4,7 @@ use crate::agent::error_handling::TurnErrorClass;
 use crate::agent::model;
 use crate::app::plugins::{PluginsCliActionSuccess, PluginsInventorySnapshot};
 use crate::app::{ReleaseReason, UsageSnapshot, UsageSourceKind};
-use crate::error::AppError;
+use crate::support::error::AppError;
 use std::path::PathBuf;
 use std::rc::Rc;
 

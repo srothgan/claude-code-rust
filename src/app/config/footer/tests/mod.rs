@@ -109,8 +109,10 @@ async fn a_locked_file_keeps_the_active_value_and_draft_until_an_explicit_retry_
                 let original = document(&app);
                 let active = footer(&app);
                 plain(&mut app, KeyCode::Enter);
-                let lock = crate::json_file::lock(app.global_settings_path.as_ref().expect("path"))
-                    .expect("other writer");
+                let lock = crate::support::json_file::lock(
+                    app.global_settings_path.as_ref().expect("path"),
+                )
+                .expect("other writer");
                 plain(&mut app, KeyCode::Down);
                 plain(&mut app, KeyCode::Char(' '));
                 finish_saves(&mut app).await;

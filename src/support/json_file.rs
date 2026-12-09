@@ -358,7 +358,7 @@ mod tests {
                 .arg(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "json_file::tests::new_json_staging_and_committed_file_are_owner_only",
+                    "support::json_file::tests::new_json_staging_and_committed_file_are_owner_only",
                     "--nocapture",
                 ])
                 .env(CHILD, "1")

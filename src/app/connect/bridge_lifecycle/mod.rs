@@ -7,7 +7,7 @@ use crate::agent::bridge::BridgeLauncher;
 use crate::agent::client::{AgentConnection, BridgeClient};
 use crate::agent::events::ClientEvent;
 use crate::agent::wire::{BridgeCommand, BridgeEvent, CommandEnvelope};
-use crate::error::AppError;
+use crate::support::error::AppError;
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -502,7 +502,7 @@ mod tests {
     use crate::agent::client::BridgeClient;
     use crate::agent::events::ClientEvent;
     use crate::agent::wire::{BridgeEvent, SessionLaunchSettings};
-    use crate::error::AppError;
+    use crate::support::error::AppError;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::Duration;

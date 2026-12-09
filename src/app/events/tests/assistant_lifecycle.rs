@@ -660,7 +660,10 @@ fn turn_failures_preserve_owned_output_draft_and_class_specific_recovery() {
                 assert!(!app.composer_access().can_submit());
                 if class == TurnErrorClass::AuthRequired {
                     assert!(app.shutdown_requested());
-                    assert!(matches!(app.exit_error, Some(crate::error::AppError::AuthRequired)));
+                    assert!(matches!(
+                        app.exit_error,
+                        Some(crate::support::error::AppError::AuthRequired)
+                    ));
                 } else {
                     assert_eq!(app.status, AppStatus::Error);
                     assert!(!app.shutdown_requested());

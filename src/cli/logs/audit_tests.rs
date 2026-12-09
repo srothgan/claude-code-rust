@@ -225,7 +225,7 @@ fn archive_preserves_selected_safe_records_and_excludes_private_sources() {
             99,
         );
         fs::write(&f.paths.legacy_log_path, "legacy safe token=legacy-secret").unwrap();
-        let crash_path = f.paths.root_dir.join(crate::failure::LAST_CRASH_FILE_NAME);
+        let crash_path = f.paths.root_dir.join(crate::support::failure::LAST_CRASH_FILE_NAME);
         let crash_source = r#"{"category":"render","message":"failed token=crash-secret","location":"render.rs:8"}"#;
         if crash {
             fs::write(&crash_path, crash_source).unwrap();
@@ -266,7 +266,8 @@ fn archive_preserves_selected_safe_records_and_excludes_private_sources() {
         assert_eq!(archive["logs/legacy/claude-rs.log"], "legacy safe token=[redacted]");
         if crash {
             let value: Value =
-                serde_json::from_str(&archive[crate::failure::LAST_CRASH_FILE_NAME]).unwrap();
+                serde_json::from_str(&archive[crate::support::failure::LAST_CRASH_FILE_NAME])
+                    .unwrap();
             assert_eq!(
                 value,
                 serde_json::json!({"category":"render","message":"failed token=[redacted]","location":"render.rs:8"})
@@ -404,7 +405,7 @@ fn assert_archive_metadata(
         "logs/legacy/claude-rs.log".into(),
     ]);
     if crash {
-        expected.insert(crate::failure::LAST_CRASH_FILE_NAME.into());
+        expected.insert(crate::support::failure::LAST_CRASH_FILE_NAME.into());
     }
     assert_eq!(archive.keys().cloned().collect::<BTreeSet<_>>(), expected);
     let manifest: Value = serde_json::from_str(&archive["manifest.json"]).unwrap();

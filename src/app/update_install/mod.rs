@@ -4,7 +4,7 @@
 //! in a detached worker process for automatic updates.
 
 use super::{App, AppStatus, SurfaceMode, SystemSeverity, settings};
-use crate::install_method::InstallMethod;
+use crate::env::install_method::InstallMethod;
 use crate::{UpdateWorkerArgs, UpdateWorkerMethod};
 use std::ffi::OsString;
 use std::fs::File;

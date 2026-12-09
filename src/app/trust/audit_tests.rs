@@ -58,7 +58,7 @@ fn intent(app: &mut App, kind: u8) -> SurfaceMode {
             current_version: "0.1.0".into(),
             latest_version: "0.2.0".into(),
             release_url: "https://example.invalid".into(),
-            install_method: crate::install_method::InstallMethod::Npm,
+            install_method: crate::env::install_method::InstallMethod::Npm,
             selected: crate::app::UpdatePromptAction::Install,
             last_error: None,
         });
@@ -257,7 +257,7 @@ fn failed_atomic_replacement_keeps_trust_blocked_until_a_successful_retry() {
     let bytes = std::fs::read(&fixture.preferences).unwrap();
     let mut app = fixture.app();
     initialize(&mut app);
-    crate::json_file::with_replacement_failure(&fixture.preferences, || {
+    crate::support::json_file::with_replacement_failure(&fixture.preferences, || {
         press(&mut app, KeyCode::Enter);
     });
     assert_blocked(&mut app);

@@ -95,7 +95,7 @@ fn locked_updater_save_changes_no_bytes_and_explicit_retry_preserves_the_owner_e
     let path = directory.path().join("settings.json");
     let original=b"{\"presentation\":{\"copyFullResponse\":false},\"updates\":{\"autoInstall\":true},\"sentinel\":17}\n";
     std::fs::write(&path, original).unwrap();
-    let owner = crate::json_file::lock(&path).unwrap();
+    let owner = crate::support::json_file::lock(&path).unwrap();
     let mut settings = AppSettings::default();
     record_skip_version(&mut settings, "2.0.0");
     assert!(save_global_settings(&path, &settings).is_err());

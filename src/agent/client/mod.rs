@@ -2,7 +2,7 @@
 
 use crate::agent::bridge::BridgeLauncher;
 use crate::agent::wire::{BridgeCommand, CommandEnvelope, EventEnvelope, SessionLaunchSettings};
-use crate::error::AppError;
+use crate::support::error::AppError;
 use anyhow::Context as _;
 use std::fmt;
 use std::sync::Arc;

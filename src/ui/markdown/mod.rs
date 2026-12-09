@@ -5,7 +5,7 @@ mod document;
 pub(crate) use document::CodeRowsCache;
 pub(super) use document::{DocumentCursor, DocumentRows};
 
-use crate::failure;
+use crate::support::failure;
 use crate::ui::theme;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};

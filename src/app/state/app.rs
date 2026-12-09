@@ -36,7 +36,7 @@ pub struct App {
     pub(crate) show_session_overview: bool,
     pub(crate) shutdown: ShutdownState,
     /// Optional fatal app error that should be surfaced at CLI boundary.
-    pub exit_error: Option<crate::error::AppError>,
+    pub exit_error: Option<crate::support::error::AppError>,
     pub(crate) cwd: String,
     pub cwd_raw: String,
     /// State scoped to the currently active turn (command spinner, cancel

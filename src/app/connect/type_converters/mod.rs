@@ -217,7 +217,7 @@ pub(super) fn map_session_update(update: types::SessionUpdate) -> Option<model::
         }
         types::SessionUpdate::SessionTitleUpdate { title } => {
             Some(model::SessionUpdate::SessionTitleUpdate(
-                crate::session_config::sanitize_session_title(&title),
+                crate::env::session_config::sanitize_session_title(&title),
             ))
         }
         types::SessionUpdate::RuntimeSessionStateUpdate { state } => {

@@ -49,7 +49,7 @@ pub fn initialize(app: &mut App) {
 
 pub(crate) fn refresh(app: &mut App) {
     let path = app.trust.preferences_path.clone().or_else(|| {
-        crate::claude_paths::ClaudePaths::resolve(app.settings_home_override.as_deref())
+        crate::env::claude_paths::ClaudePaths::resolve(app.settings_home_override.as_deref())
             .map(|paths| paths.preferences)
     });
     let result = path

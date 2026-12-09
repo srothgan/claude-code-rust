@@ -212,12 +212,12 @@ fn parse_timestamp_value(value: &serde_json::Value) -> Option<SystemTime> {
     if let Some(raw) = value.as_str() {
         parse_timestamp(raw)
     } else {
-        crate::epoch_time::parse_value(value)
+        crate::support::epoch_time::parse_value(value)
     }
 }
 
 pub(super) fn parse_timestamp(raw: &str) -> Option<SystemTime> {
-    parse_iso8601_timestamp(raw).or_else(|| crate::epoch_time::parse_str(raw))
+    parse_iso8601_timestamp(raw).or_else(|| crate::support::epoch_time::parse_str(raw))
 }
 
 fn parse_iso8601_timestamp(raw: &str) -> Option<SystemTime> {
@@ -226,7 +226,7 @@ fn parse_iso8601_timestamp(raw: &str) -> Option<SystemTime> {
     if raw.get(17..19) == Some("60") {
         return None;
     }
-    let parsed = crate::wall_time::parse_rfc3339(raw)?;
+    let parsed = crate::support::wall_time::parse_rfc3339(raw)?;
     let seconds = u64::try_from(parsed.as_second()).ok()?;
     let nanos = u32::try_from(parsed.subsec_nanosecond()).ok()?;
     UNIX_EPOCH.checked_add(Duration::new(seconds, nanos))

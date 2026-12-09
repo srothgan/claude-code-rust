@@ -120,7 +120,7 @@ fn detected_intervening_writes_preserve_siblings_or_require_an_explicit_footer_r
         let signal = observed.clone();
         let requested = requested_fields();
         let layout = FooterLayout::from_saved(Some(&requested)).unwrap();
-        let (revision, error) = crate::json_file::with_before_replacement(
+        let (revision, error) = crate::support::json_file::with_before_replacement(
             &path,
             move || {
                 std::fs::write(&checkpoint_path, checkpoint_bytes).unwrap();
