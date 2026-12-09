@@ -88,7 +88,6 @@ mod prelude {
     pub(super) use crate::agent::model;
     pub(super) use crate::app::config::ConfigState;
     pub(super) use crate::app::focus::{FocusContext, FocusManager, FocusOwner, FocusTarget};
-    pub(super) use crate::app::git_context::GitContextState;
     pub(super) use crate::app::inline_interactions::{
         clear_inline_interaction_focus, focus_next_inline_interaction,
     };
@@ -99,7 +98,8 @@ mod prelude {
     pub(super) use crate::app::input::{
         InputSnapshot, InputState, parse_paste_placeholder_before_cursor,
     };
-    pub(super) use crate::app::notify;
+    pub(super) use crate::app::platform::git_context::GitContextState;
+    pub(super) use crate::app::platform::notify;
     pub(super) use crate::app::plugins::PluginsState;
     pub(super) use crate::app::slash;
     pub(super) use crate::app::subagent;

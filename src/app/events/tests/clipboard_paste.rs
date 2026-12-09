@@ -3,8 +3,8 @@
 
 use super::{app_with_bridge_connection, make_test_app};
 use crate::agent::wire::BridgeCommand;
-use crate::app::clipboard_image::{ClipboardImagePaste, ClipboardRead, ImageAttachment};
 use crate::app::events::handle_terminal_event;
+use crate::app::platform::clipboard_image::{ClipboardImagePaste, ClipboardRead, ImageAttachment};
 use crate::app::{App, AppStatus, MessageRole, SurfaceMode, SystemSeverity, input::submit};
 use base64::Engine as _;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};

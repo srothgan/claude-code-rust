@@ -35,7 +35,9 @@ pub(super) fn handle_sdk_notification(app: &mut App, notification: &SdkNotificat
 mod tests {
     use super::*;
     use crate::agent::{events::ClientEvent, model, settings::SettingsSnapshot};
-    use crate::app::notify::{NotificationDelivery, NotificationManager, TerminalCapabilities};
+    use crate::app::platform::notify::{
+        NotificationDelivery, NotificationManager, TerminalCapabilities,
+    };
     use serde_json::{Value, json};
     use std::cell::RefCell;
 

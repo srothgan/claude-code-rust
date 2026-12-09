@@ -5,25 +5,20 @@ pub(crate) mod agents;
 pub(crate) mod auth;
 mod btw;
 mod cache_policy;
-pub(crate) mod claude_cli;
-pub(crate) mod clipboard;
-pub(crate) mod clipboard_image;
 pub(crate) mod config;
 mod connect;
 pub(crate) mod copy;
-mod cwd;
 mod dialog;
 pub(crate) mod diff_view;
 mod events;
 pub(crate) mod export;
 mod focus;
 pub(crate) mod footer;
-mod git_context;
 mod inline_interactions;
 pub mod input;
 mod lifecycle;
-mod notify;
 mod permissions;
+pub(crate) mod platform;
 pub(crate) mod plugins;
 pub(crate) mod presentation;
 mod questions;
@@ -34,7 +29,6 @@ pub(crate) mod settings;
 pub(crate) mod slash;
 mod state;
 pub(crate) mod subagent;
-mod tab_title;
 pub(crate) mod tasks;
 pub(crate) mod terminal_runtime;
 #[cfg(test)]
@@ -324,11 +318,11 @@ async fn run_tui_loop(
         // Phase 3: advance layout and render only when something visible changed.
         is_animating = schedule_animation_frame(app, now);
         if is_animating {
-            tab_title::update_tab_title(app);
+            platform::tab_title::update_tab_title(app);
         }
         // Update tab title on non-animating state transitions (Ready, Error).
         if !is_animating && app.surface_dirty.active_surface_needs_draw(app.terminal_lifecycle) {
-            tab_title::update_tab_title(app);
+            platform::tab_title::update_tab_title(app);
         }
         update_pending_surface(app, terminal_runtime)?;
 
@@ -430,7 +424,7 @@ fn suspend_tui_process(
     app: &mut App,
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
 ) -> anyhow::Result<()> {
-    tab_title::restore_tab_title(&app.cwd_raw);
+    platform::tab_title::restore_tab_title(&app.cwd_raw);
     terminal_runtime.restore(app);
 
     #[cfg(unix)]
@@ -443,7 +437,7 @@ fn suspend_tui_process(
     let resumed_runtime = terminal_runtime::TerminalRuntime::bootstrap_with_input_reader(app)
         .context("failed to restore terminal after process resume")?;
     *terminal_runtime = resumed_runtime;
-    tab_title::update_tab_title(app);
+    platform::tab_title::update_tab_title(app);
     app.request_active_surface_repaint();
 
     suspend_result
@@ -563,7 +557,7 @@ fn restore_terminal_after_shutdown(
     app: &mut App,
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
 ) {
-    tab_title::restore_tab_title(&app.cwd_raw);
+    platform::tab_title::restore_tab_title(&app.cwd_raw);
     terminal_runtime.restore(app);
 }
 

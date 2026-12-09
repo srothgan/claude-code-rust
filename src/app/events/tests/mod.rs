@@ -3373,7 +3373,7 @@ fn ctrl_c_clears_local_draft_before_quitting() {
     app.input.set_text("draft");
     app.pending_submit = Some(app.input.snapshot());
     app.paste.pending_text = "queued paste".to_owned();
-    app.input.image_payloads.push(crate::app::clipboard_image::ImageAttachment {
+    app.input.image_payloads.push(crate::app::platform::clipboard_image::ImageAttachment {
         data: "image-data".to_owned(),
         mime_type: "image/png".to_owned(),
     });

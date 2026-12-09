@@ -220,7 +220,7 @@ pub(super) fn handle_permission_request_event(
         }
         app.notifications.notify(
             &app.config,
-            super::super::notify::NotifyEvent::PermissionRequired,
+            crate::app::platform::notify::NotifyEvent::PermissionRequired,
             &session_id,
             Some(&tool_id),
         );
@@ -430,7 +430,7 @@ pub(super) fn handle_question_request_event(
         }
         app.notifications.notify(
             &app.config,
-            super::super::notify::NotifyEvent::QuestionRequired,
+            crate::app::platform::notify::NotifyEvent::QuestionRequired,
             &session_id,
             Some(&tool_id),
         );
@@ -509,7 +509,7 @@ pub(super) fn handle_user_dialog_request_event(
     }
     app.notifications.notify(
         &app.config,
-        super::super::notify::NotifyEvent::QuestionRequired,
+        crate::app::platform::notify::NotifyEvent::QuestionRequired,
         &session_id,
         Some(&request_id),
     );
@@ -620,7 +620,7 @@ pub(super) fn handle_turn_complete_event(
     {
         app.notifications.notify(
             &app.config,
-            super::super::notify::NotifyEvent::TurnComplete,
+            crate::app::platform::notify::NotifyEvent::TurnComplete,
             app.session_runtime.session_id.as_ref().map_or("", model::SessionId::as_str),
             None,
         );
@@ -1022,7 +1022,7 @@ mod tests {
     fn assert_prompt(
         rx: &mut crate::agent::client::CommandReceiver,
         expected: &str,
-        images: &[crate::app::clipboard_image::ImageAttachment],
+        images: &[crate::app::platform::clipboard_image::ImageAttachment],
     ) -> String {
         use crate::agent::wire::BridgeCommand;
         let mut prompt = None;
@@ -1063,7 +1063,7 @@ mod tests {
         app: &mut App,
         rx: &mut crate::agent::client::CommandReceiver,
         text: &str,
-        images: &[crate::app::clipboard_image::ImageAttachment],
+        images: &[crate::app::platform::clipboard_image::ImageAttachment],
     ) -> String {
         app.input.set_text(text);
         app.input.image_payloads = images.to_vec();
@@ -1095,12 +1095,12 @@ mod tests {
             .collect()
     }
 
-    fn colored_image(red: u8) -> crate::app::clipboard_image::ImageAttachment {
+    fn colored_image(red: u8) -> crate::app::platform::clipboard_image::ImageAttachment {
         use base64::Engine as _;
         let pixels = image::RgbaImage::from_pixel(1, 1, image::Rgba([red, 30, 90, 255]));
         let mut png = std::io::Cursor::new(Vec::new());
         pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        crate::app::clipboard_image::ImageAttachment {
+        crate::app::platform::clipboard_image::ImageAttachment {
             data: base64::engine::general_purpose::STANDARD.encode(png.into_inner()),
             mime_type: "image/png".into(),
         }

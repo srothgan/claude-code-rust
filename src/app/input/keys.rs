@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::app::SystemSeverity;
-use crate::app::clipboard_image::{ClipboardRead, encode_clipboard_image};
 use crate::app::inline_interactions::{
     clear_inline_interaction_focus, focus_next_inline_interaction,
     normalize_pending_interaction_queue,
@@ -11,6 +10,7 @@ use crate::app::input::keymap::{
     TerminalAction,
 };
 use crate::app::input::paste_burst::CharAction;
+use crate::app::platform::clipboard_image::{ClipboardRead, encode_clipboard_image};
 use crate::app::state::AutocompleteKind;
 use crate::app::{App, AppStatus, FocusOwner};
 use crate::app::{input::atoms, input::atoms::InputAtomKind};
@@ -1263,7 +1263,7 @@ mod tests {
     #[test]
     fn physical_deletion_preserves_badge_payload_identity_in_the_submitted_prompt() {
         use crate::agent::wire::BridgeCommand;
-        use crate::app::clipboard_image::ClipboardImagePaste;
+        use crate::app::platform::clipboard_image::ClipboardImagePaste;
         use crate::app::test_support::{app_with_connection, press};
         use crossterm::event::{Event, KeyEventKind};
         fn red() -> ClipboardRead {

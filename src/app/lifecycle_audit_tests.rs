@@ -39,7 +39,7 @@ fn shutdown_fixture(kind: &str) -> ShutdownFixture {
     let received_id = received.id;
     app.push_message_tracked(received);
     app.input.set_text("UNSENT_DRAFT");
-    let image = clipboard_image::encode_clipboard_image(arboard::ImageData {
+    let image = platform::clipboard_image::encode_clipboard_image(arboard::ImageData {
         width: 1,
         height: 1,
         bytes: std::borrow::Cow::Owned(vec![12, 34, 56, 255]),

@@ -294,7 +294,7 @@ pub(crate) fn expect_session_prompt(
     rx: &mut crate::agent::client::CommandReceiver,
     session: &str,
     text: &str,
-    images: &[super::clipboard_image::ImageAttachment],
+    images: &[super::platform::clipboard_image::ImageAttachment],
     pastes: &[String],
 ) -> String {
     use crate::agent::wire::BridgeCommand;
@@ -320,8 +320,8 @@ pub(crate) fn expect_session_prompt(
     message_uuid
 }
 
-pub(crate) fn session_image() -> super::clipboard_image::ImageAttachment {
-    super::clipboard_image::ImageAttachment {
+pub(crate) fn session_image() -> super::platform::clipboard_image::ImageAttachment {
+    super::platform::clipboard_image::ImageAttachment {
         data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=".into(),
         mime_type: "image/png".into(),
     }

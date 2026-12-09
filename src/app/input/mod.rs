@@ -18,7 +18,7 @@ pub struct InputSnapshot {
     pub cursor_col: usize,
     pub paste_blocks: Vec<String>,
     /// Backing images retained while editor history can restore their badges.
-    pub(crate) image_payloads: Vec<super::clipboard_image::ImageAttachment>,
+    pub(crate) image_payloads: Vec<super::platform::clipboard_image::ImageAttachment>,
 }
 
 #[derive(Debug)]
@@ -34,7 +34,7 @@ pub struct InputState {
     /// On `text()`, placeholders are expanded back to the original pasted content.
     pub paste_blocks: Vec<String>,
     /// Backing images retained while editor history can restore their badges.
-    pub(crate) image_payloads: Vec<super::clipboard_image::ImageAttachment>,
+    pub(crate) image_payloads: Vec<super::platform::clipboard_image::ImageAttachment>,
     /// Cached visual line measurement: (`content_version`, width, `max_rows`, result).
     cached_measure: Option<(u64, u16, u16, u16)>,
     /// Tracks which `content_version` highlights were last applied for.
@@ -53,7 +53,7 @@ pub const PASTE_PLACEHOLDER_CHAR_THRESHOLD: usize = 1000;
 #[derive(Clone, Debug)]
 pub(crate) enum InputYankPart {
     Text(String),
-    Image(super::clipboard_image::ImageAttachment),
+    Image(super::platform::clipboard_image::ImageAttachment),
     Paste(String),
 }
 
@@ -193,7 +193,7 @@ impl InputState {
     }
 
     /// Visible badges select outgoing payloads; hidden images remain available to editor redo.
-    pub(crate) fn images(&self) -> Vec<super::clipboard_image::ImageAttachment> {
+    pub(crate) fn images(&self) -> Vec<super::platform::clipboard_image::ImageAttachment> {
         let ids: std::collections::BTreeSet<_> =
             crate::app::input::atoms::resolve_input_atoms(self.lines())
                 .into_iter()

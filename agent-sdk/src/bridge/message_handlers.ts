@@ -116,7 +116,7 @@ export function textFromPrompt(command: Extract<BridgeCommand, { command: "promp
 
 /** MIME types supported by the Anthropic Vision API.
  *  NOTE: Keep in sync with `SUPPORTED_IMAGE_MIME_TYPES` in
- *  `src/app/clipboard_image.rs`. */
+ *  `src/app/platform/clipboard_image.rs`. */
 const SUPPORTED_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 type SupportedImageMimeType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";

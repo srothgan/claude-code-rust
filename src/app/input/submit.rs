@@ -144,7 +144,7 @@ pub(in crate::app) fn maybe_submit_initial_prompt(app: &mut App) {
 fn send_prompt_turn(
     app: &mut App,
     text: &str,
-    images: Vec<crate::app::clipboard_image::ImageAttachment>,
+    images: Vec<crate::app::platform::clipboard_image::ImageAttachment>,
     inline_pastes: Vec<String>,
 ) -> bool {
     let Some(conn) = app.session_runtime.conn.clone() else { return false };
@@ -281,7 +281,7 @@ mod tests {
         let (mut app, mut rx) = app_with_connection();
         app.status = AppStatus::Running;
         app.input.set_text("next draft [Image #1]");
-        app.input.image_payloads.push(crate::app::clipboard_image::ImageAttachment {
+        app.input.image_payloads.push(crate::app::platform::clipboard_image::ImageAttachment {
             data: IMAGE.to_owned(),
             mime_type: "image/png".to_owned(),
         });
@@ -390,7 +390,7 @@ mod tests {
         app.input.insert_str(" [Image #1] between ");
         app.input.insert_paste_block(&second);
         app.input.insert_str(" after");
-        app.input.image_payloads.push(crate::app::clipboard_image::ImageAttachment {
+        app.input.image_payloads.push(crate::app::platform::clipboard_image::ImageAttachment {
             data: TEST_PNG.into(),
             mime_type: "image/png".into(),
         });
@@ -1379,10 +1379,12 @@ mod tests {
             app.input.set_text("/btw explain this ");
             if image {
                 app.input.insert_str("[Image #1]");
-                app.input.image_payloads.push(crate::app::clipboard_image::ImageAttachment {
-                    data: TEST_PNG.into(),
-                    mime_type: "image/png".into(),
-                });
+                app.input.image_payloads.push(
+                    crate::app::platform::clipboard_image::ImageAttachment {
+                        data: TEST_PNG.into(),
+                        mime_type: "image/png".into(),
+                    },
+                );
             } else {
                 app.input.insert_paste_block(&"attached context\n".repeat(80));
             }

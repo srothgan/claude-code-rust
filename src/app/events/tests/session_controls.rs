@@ -16,7 +16,7 @@ fn session_app() -> (App, CommandReceiver) {
     app.session_runtime.config_options.insert("effortLevel".to_owned(), serde_json::json!("high"));
     app.input.set_text(DRAFT);
     let _ = app.input.set_cursor_col(4);
-    app.input.image_payloads = vec![crate::app::clipboard_image::ImageAttachment {
+    app.input.image_payloads = vec![crate::app::platform::clipboard_image::ImageAttachment {
         data: IMAGE.to_owned(),
         mime_type: "image/png".to_owned(),
     }];
@@ -441,8 +441,8 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
     assert_composer_intact(&app);
 }
 
-fn fixture_image() -> crate::app::clipboard_image::ImageAttachment {
-    crate::app::clipboard_image::ImageAttachment {
+fn fixture_image() -> crate::app::platform::clipboard_image::ImageAttachment {
+    crate::app::platform::clipboard_image::ImageAttachment {
         data: IMAGE.into(),
         mime_type: "image/png".into(),
     }

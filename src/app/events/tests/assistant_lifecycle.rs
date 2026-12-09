@@ -65,7 +65,7 @@ fn next_draft(app: &mut App) -> (String, String) {
     let paste = "draft \u{754c} details\n".repeat(120);
     app.input.set_text("next [Image #1]\n");
     app.input.insert_paste_block(&paste);
-    app.input.image_payloads.push(crate::app::clipboard_image::ImageAttachment {
+    app.input.image_payloads.push(crate::app::platform::clipboard_image::ImageAttachment {
         data:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=".into(),mime_type:"image/png".into(),
     });
     (format!("next [Image #1]\n{paste}"), paste)

@@ -60,7 +60,7 @@ Renaming appends to the SDK transcript. The Status row checks whether that sessi
 
 ## Notifications
 
-Opening saved history should never send another desktop notification. Replay and live delivery share the same identity checks. [Delivery and replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/notify/audit_tests.rs)
+Opening saved history should never send another desktop notification. Replay and live delivery share the same identity checks. [Delivery and replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/platform/notify/audit_tests.rs)
 
 ## Session plugin attachments
 

@@ -155,7 +155,7 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         };
 
     let home = home_override.clone().or_else(dirs::home_dir);
-    let cwd_display = super::cwd::display(&cwd, home.as_deref());
+    let cwd_display = super::platform::cwd::display(&cwd, home.as_deref());
     let mut app = App {
         surface_mode: SurfaceMode::Chat,
         terminal_lifecycle: TerminalLifecycleState::Bootstrapping,
@@ -213,16 +213,16 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         pending_submit: None,
         paste: super::state::PasteState::default(),
         input_yank: Vec::new(),
-        clipboard_paste: super::clipboard_image::ClipboardImagePaste::system(),
+        clipboard_paste: super::platform::clipboard_image::ClipboardImagePaste::system(),
         pending_user_messages: super::state::PendingUserMessages::default(),
         btw: super::state::BtwRequests::default(),
-        git_context: super::git_context::GitContextState::default(),
+        git_context: super::platform::git_context::GitContextState::default(),
         update_prompt,
         update_install_failure,
         post_exit_action: None,
         usage: super::UsageState::default(),
         mcp: super::McpState::default(),
-        notifications: super::notify::NotificationManager::new(),
+        notifications: super::platform::notify::NotificationManager::new(),
         history_retention: HistoryRetentionPolicy::default(),
         history_retention_stats: HistoryRetentionStats::default(),
         cache_metrics: CacheMetrics::default(),

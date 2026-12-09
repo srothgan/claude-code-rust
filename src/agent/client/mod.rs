@@ -590,7 +590,7 @@ impl AgentConnection {
         session_id: String,
         message_uuid: String,
         text: String,
-        images: Vec<crate::app::clipboard_image::ImageAttachment>,
+        images: Vec<crate::app::platform::clipboard_image::ImageAttachment>,
     ) -> anyhow::Result<PromptResponse> {
         self.prompt_with_images_and_pastes(session_id, message_uuid, text, images, Vec::new())
     }
@@ -600,7 +600,7 @@ impl AgentConnection {
         session_id: String,
         message_uuid: String,
         text: String,
-        images: Vec<crate::app::clipboard_image::ImageAttachment>,
+        images: Vec<crate::app::platform::clipboard_image::ImageAttachment>,
         inline_pastes: Vec<String>,
     ) -> anyhow::Result<PromptResponse> {
         let mut chunks = Vec::with_capacity(1 + images.len());
@@ -608,7 +608,7 @@ impl AgentConnection {
         // Add image chunks first (convention: images before text).
         for img in images {
             if let Err(reason) =
-                crate::app::clipboard_image::validate_image(&img.data, &img.mime_type)
+                crate::app::platform::clipboard_image::validate_image(&img.data, &img.mime_type)
             {
                 tracing::warn!("prompt_with_images: skipping invalid image: {reason}");
                 continue;

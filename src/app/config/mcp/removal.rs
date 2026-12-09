@@ -50,8 +50,12 @@ fn remove_persisted_mcp_server_from_config(
         Some(format!("Removing MCP server {server_name} from {scope_name} config..."));
 
     tokio::task::spawn_local(async move {
-        match crate::app::claude_cli::run_command_task(cwd_raw.clone(), cached_claude_path, args)
-            .await
+        match crate::app::platform::claude_cli::run_command_task(
+            cwd_raw.clone(),
+            cached_claude_path,
+            args,
+        )
+        .await
         {
             Ok(claude_path) => {
                 let _ = event_tx

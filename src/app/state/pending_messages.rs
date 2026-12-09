@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::app::clipboard_image::ImageAttachment;
+use crate::app::platform::clipboard_image::ImageAttachment;
 use std::collections::VecDeque;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

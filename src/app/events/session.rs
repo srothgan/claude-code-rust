@@ -736,7 +736,8 @@ fn sync_welcome_cwd(app: &mut App) {
 pub(super) fn apply_session_cwd(app: &mut App, cwd_raw: String) {
     app.cwd_raw = cwd_raw;
     let home = app.settings_home_override.clone().or_else(dirs::home_dir);
-    app.cwd = super::super::cwd::display(std::path::Path::new(&app.cwd_raw), home.as_deref());
+    app.cwd =
+        crate::app::platform::cwd::display(std::path::Path::new(&app.cwd_raw), home.as_deref());
     app.sync_git_context();
     sync_welcome_cwd(app);
     app.reconcile_trust_state_from_preferences_and_cwd();

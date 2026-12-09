@@ -384,7 +384,7 @@ fn execute_mcp_auth_redirect_overlay_action(app: &mut App) {
             app.config.clear_overlay();
         }
         McpAuthRedirectAction::CopyUrl => {
-            match crate::app::clipboard::copy_text(&overlay.redirect.auth_url) {
+            match crate::app::platform::clipboard::copy_text(&overlay.redirect.auth_url) {
                 Ok(()) => {
                     app.config.set_overlay_info("Copied auth URL to clipboard.");
                 }

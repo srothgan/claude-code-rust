@@ -2089,7 +2089,7 @@ mod tests {
     }
     #[test]
     fn composer_atoms_keep_payloads_and_highlights_after_unicode_edits() {
-        use crate::app::{clipboard_image::ImageAttachment, input::InputYankPart};
+        use crate::app::{input::InputYankPart, platform::clipboard_image::ImageAttachment};
         let mut app = App::test_default();
         let images = [
             ImageAttachment { data: "YQ==".into(), mime_type: "image/png".into() },

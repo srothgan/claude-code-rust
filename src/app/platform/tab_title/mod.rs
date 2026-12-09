@@ -5,7 +5,7 @@
 //! Uses OSC 2 escape sequences to update the terminal tab title with a simple
 //! busy toggle during active agent turns and a static idle icon otherwise.
 
-use super::state::AppStatus;
+use crate::app::state::AppStatus;
 use std::io::Write;
 
 const ACTIVE_CHARS: &[char] = &['\u{25C7}', '\u{25C6}'];
@@ -27,7 +27,7 @@ fn write_osc2_title(title: &str, writer: &mut impl Write) {
     let _ = writer.flush();
 }
 
-fn update_to(app: &super::App, writer: &mut impl Write) {
+fn update_to(app: &crate::app::App, writer: &mut impl Write) {
     write_osc2_title(&title(app), writer);
 }
 
@@ -39,11 +39,11 @@ fn restore_to(cwd: &str, writer: &mut impl Write) {
 ///
 /// Called every frame tick during animating states, and on state transitions
 /// for static states (Ready, Error).
-pub fn update_tab_title(app: &super::App) {
+pub fn update_tab_title(app: &crate::app::App) {
     update_to(app, &mut std::io::stdout().lock());
 }
 
-fn title(app: &super::App) -> String {
+fn title(app: &crate::app::App) -> String {
     let name = folder_name(&app.cwd_raw);
     if !app.config.status_in_terminal_tab_effective() {
         return name.to_owned();
