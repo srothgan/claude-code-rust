@@ -136,14 +136,14 @@ pub(in crate::app) fn create_app_with_settings_and_home(
     let (event_tx, event_rx) = mpsc::channel(CLIENT_EVENT_QUEUE_CAPACITY);
     let (file_index_event_tx, file_index_event_rx) = super::file_index::event_channel();
     let (update_prompt, update_install_failure) =
-        if super::update_check::update_check_disabled(cli.no_update_check) {
+        if super::update::check::update_check_disabled(cli.no_update_check) {
             (None, None)
         } else {
             (
                 settings::update_prompt_candidate(
                     &loaded_settings.settings,
                     env!("CARGO_PKG_VERSION"),
-                    super::update_check::unix_now_secs().unwrap_or(0),
+                    super::update::check::unix_now_secs().unwrap_or(0),
                 )
                 .map(super::UpdatePromptState::from),
                 settings::automatic_install_failure(

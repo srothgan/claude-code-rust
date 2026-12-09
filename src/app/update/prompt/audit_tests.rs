@@ -116,14 +116,14 @@ fn escape_and_skip_now_persist_six_hours_and_resume_the_requested_surface() {
     for picker in [false, true] {
         for escape in [false, true] {
             let (_dir, mut app) = fixture(picker);
-            let before = super::super::update_check::unix_now_secs().unwrap();
+            let before = crate::app::update::check::unix_now_secs().unwrap();
             if escape {
                 key(&mut app, KeyCode::Esc);
             } else {
                 select(&mut app, UpdatePromptAction::SkipNow);
                 key(&mut app, KeyCode::Enter);
             }
-            let after = super::super::update_check::unix_now_secs().unwrap();
+            let after = crate::app::update::check::unix_now_secs().unwrap();
             continued(&app, picker);
             let saved =
                 settings::load_from_path(app.global_settings_path.as_ref().unwrap()).unwrap();

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::App;
-use super::settings;
 use crate::Cli;
 use crate::agent::events::ClientEvent;
+use crate::app::App;
+use crate::app::settings;
 use crate::env::install_method::{InstallMethod, detect_install_method};
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, USER_AGENT};
 use serde::Deserialize;
@@ -136,7 +136,7 @@ pub(crate) fn apply_check_result(app: &mut App, result: &settings::UpdateCheckRe
 }
 
 /// Decide only after terminal and bridge cleanup; read current saved consent.
-pub fn automatic_update_action(app: &App, cli: &Cli) -> Option<super::PostExitAction> {
+pub fn automatic_update_action(app: &App, cli: &Cli) -> Option<crate::app::PostExitAction> {
     automatic_update_action_with(app, cli, detect_install_method)
 }
 
@@ -144,7 +144,7 @@ fn automatic_update_action_with(
     app: &App,
     cli: &Cli,
     install_method: impl FnOnce() -> InstallMethod,
-) -> Option<super::PostExitAction> {
+) -> Option<crate::app::PostExitAction> {
     if app.shutdown_forced() || update_check_disabled(cli.no_update_check) {
         return None;
     }
@@ -172,7 +172,7 @@ fn automatic_update_action_with(
     }
     tracing::info!(target: crate::logging::targets::APP_UPDATE,
         event_name = "automatic_update_selected", latest_version = %result.latest_version, install_method = method.label());
-    Some(super::PostExitAction::InstallUpdate {
+    Some(crate::app::PostExitAction::InstallUpdate {
         latest_version: result.latest_version.clone(),
         method,
     })

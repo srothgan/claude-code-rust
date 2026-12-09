@@ -3,7 +3,7 @@
 //! Update installs after exit: in the terminal when chosen in the update window,
 //! in a detached worker process for automatic updates.
 
-use super::{App, AppStatus, SurfaceMode, SystemSeverity, settings};
+use crate::app::{App, AppStatus, SurfaceMode, SystemSeverity, settings};
 use crate::env::install_method::InstallMethod;
 use crate::{UpdateWorkerArgs, UpdateWorkerMethod};
 use std::ffi::OsString;
@@ -108,7 +108,7 @@ pub fn run_update_worker(args: &UpdateWorkerArgs) -> i32 {
 }
 
 /// Report a failed automatic install once the launch transcript is settled.
-pub(super) fn maybe_emit_failure_notice(app: &mut App) {
+pub(in crate::app) fn maybe_emit_failure_notice(app: &mut App) {
     if app.surface_mode != SurfaceMode::Chat
         || !matches!(app.status, AppStatus::Ready)
         || !app.startup.launch_completed()
@@ -116,7 +116,7 @@ pub(super) fn maybe_emit_failure_notice(app: &mut App) {
         return;
     }
     let Some(error) = app.update_install_failure.take() else { return };
-    super::events::push_system_message_with_severity(
+    crate::app::events::push_system_message_with_severity(
         app,
         Some(SystemSeverity::Warning),
         &format!("Automatic update failed and will be retried after the next normal exit. {error}"),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-#[path = "../../../tests/support/update_fixture.rs"]
+#[path = "../../../../tests/support/update_fixture.rs"]
 mod fixture;
 use fixture::{Fixture, OwnedChild, wait};
 use serde_json::Value;
@@ -60,7 +60,11 @@ fn run(
 ) -> u32 {
     let mut command = f.command(std::env::current_exe().unwrap());
     command
-        .args(["--exact", "app::update_install::audit_tests::installer_child_entry", "--nocapture"])
+        .args([
+            "--exact",
+            "app::update::install::audit_tests::installer_child_entry",
+            "--nocapture",
+        ])
         .env("UPDATE_TEST_ROOT", f.root.path())
         .env("UPDATE_TEST_METHOD", method)
         .env("UPDATE_TEST_MODE", mode)

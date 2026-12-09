@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::settings;
-use super::view::{self, FullscreenView, SurfaceMode};
-use super::{App, PostExitAction, UpdatePrompt, UpdatePromptAction, UpdatePromptState};
+use crate::app::settings;
+use crate::app::view::{self, FullscreenView, SurfaceMode};
+use crate::app::{App, PostExitAction, UpdatePrompt, UpdatePromptAction, UpdatePromptState};
 use crate::env::install_method::{InstallMethod, detect_install_method};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -102,7 +102,7 @@ fn install(app: &mut App, method_override: Option<InstallMethod>) {
 }
 
 fn skip_now(app: &mut App) {
-    let now = super::update_check::unix_now_secs().unwrap_or(0);
+    let now = crate::app::update::check::unix_now_secs().unwrap_or(0);
     settings::record_skip_now(&mut app.global_settings, now);
     persist_settings(app);
     continue_startup(app);

@@ -38,7 +38,7 @@ fn assert_cache(app: &App, url: &str) {
         assert_eq!(result.checked_at_unix_secs, NOW);
     }
     assert_eq!(app.input.text(), "preserve my draft");
-    assert_eq!(app.surface_mode, super::super::SurfaceMode::Chat);
+    assert_eq!(app.surface_mode, crate::app::SurfaceMode::Chat);
     assert!(!app.shutdown_requested());
 }
 
@@ -63,7 +63,7 @@ async fn http_results_reach_saved_metadata_and_the_exact_manual_or_exit_action()
             automatic_update_action_with(&app, &Cli::parse_from(["claude-rs"]), || {
                 InstallMethod::Npm
             }),
-            (enabled == Some(true)).then(|| super::super::PostExitAction::InstallUpdate {
+            (enabled == Some(true)).then(|| crate::app::PostExitAction::InstallUpdate {
                 latest_version: "99.0.0".into(),
                 method: InstallMethod::Npm
             })
@@ -154,7 +154,7 @@ async fn queued_check_preserves_revocation_and_exit_reloads_each_supported_conse
         assert_eq!(called.get(), matches!(case, "enabled" | "unknown"), "{case}");
         assert_eq!(
             action,
-            (case == "enabled").then(|| super::super::PostExitAction::InstallUpdate {
+            (case == "enabled").then(|| crate::app::PostExitAction::InstallUpdate {
                 latest_version: "99.0.0".into(),
                 method: InstallMethod::Npm
             }),

@@ -41,7 +41,7 @@ pub fn initialize(app: &mut App) {
         app.startup.request_connection();
     }
     if app.trust.is_trusted() {
-        view::set_surface_mode(app, super::update_prompt::post_trust_surface(app));
+        view::set_surface_mode(app, super::update::prompt::post_trust_surface(app));
     } else {
         view::set_fullscreen_view(app, FullscreenView::Trusted);
     }
@@ -108,7 +108,7 @@ pub fn accept(app: &mut App) -> Result<(), String> {
     app.trust.status = TrustStatus::Trusted;
     app.trust.last_error = None;
     app.startup.request_connection();
-    view::set_surface_mode(app, super::update_prompt::post_trust_surface(app));
+    view::set_surface_mode(app, super::update::prompt::post_trust_surface(app));
     Ok(())
 }
 

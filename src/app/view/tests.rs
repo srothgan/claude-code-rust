@@ -232,7 +232,7 @@ fn prepare_interrupt_view(app: &mut App, directory: &tempfile::TempDir, view: Fu
                 }
                 .into(),
             );
-            let next = crate::app::update_prompt::post_trust_surface(app);
+            let next = crate::app::update::prompt::post_trust_surface(app);
             set_surface_mode(app, next);
             routed_key(app, KeyCode::Down);
         }

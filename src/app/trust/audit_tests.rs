@@ -174,7 +174,7 @@ fn acceptance_keys_persist_only_the_project_before_continuing_startup() {
             assert_eq!(app.input.text(), "KEEP_DRAFT");
             if kind == 2 {
                 app.global_settings_path = Some(fixture.directory.path().join("app-settings.json"));
-                crate::app::update_prompt::handle_key(
+                crate::app::update::prompt::handle_key(
                     &mut app,
                     KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
                 );

@@ -115,7 +115,7 @@ pub fn update_prompt_candidate(
         return None;
     }
     let result = settings.updates.last_result.as_ref()?;
-    if !super::update_check::is_newer_version(&result.latest_version, current_version) {
+    if !super::update::check::is_newer_version(&result.latest_version, current_version) {
         return None;
     }
     if settings.updates.skipped_version.as_deref() == Some(result.latest_version.as_str()) {
@@ -149,7 +149,7 @@ pub fn record_update_check_result(
         release_url: release_url.to_owned(),
         source: UPDATE_SOURCE_GITHUB_RELEASE.to_owned(),
     });
-    if !super::update_check::is_newer_version(latest_version, current_version) {
+    if !super::update::check::is_newer_version(latest_version, current_version) {
         settings.updates.skip_until_unix_secs = None;
         settings.updates.skipped_version = None;
         settings.updates.last_install_error = None;
@@ -182,14 +182,14 @@ pub fn automatic_install_failure<'a>(
         return None;
     }
     let result = settings.updates.last_result.as_ref()?;
-    if !super::update_check::is_newer_version(&result.latest_version, current_version) {
+    if !super::update::check::is_newer_version(&result.latest_version, current_version) {
         return None;
     }
     settings.updates.last_install_error.as_deref()
 }
 
 pub fn release_url_for_version(version: &str) -> Option<String> {
-    super::update_check::is_valid_version(version)
+    super::update::check::is_valid_version(version)
         .then(|| format!("{GITHUB_RELEASE_BASE_URL}/v{version}"))
 }
 

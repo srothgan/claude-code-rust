@@ -50,9 +50,7 @@ pub(crate) mod test_support;
 mod trust;
 #[cfg(test)]
 pub(crate) use trust::test_support as trust_test_support;
-pub(crate) mod update_check;
-mod update_install;
-mod update_prompt;
+pub(crate) mod update;
 pub(crate) mod usage;
 mod user_dialog;
 mod view;
@@ -96,9 +94,9 @@ pub(crate) use state::{
 };
 pub(crate) use state::{ComposerBlockReason, tool_call_info::ToolCallHistory};
 pub use trust::TrustSelection;
-pub use update_check::{automatic_update_action, start_update_check};
-pub use update_install::{run_update_install, run_update_worker, start_background_update_install};
-pub(crate) use update_prompt::actions_for as update_prompt_actions;
+pub use update::check::{automatic_update_action, start_update_check};
+pub use update::install::{run_update_install, run_update_worker, start_background_update_install};
+pub(crate) use update::prompt::actions_for as update_prompt_actions;
 pub use view::{FullscreenView, SurfaceMode};
 
 use crate::agent::events::ClientEvent;
@@ -273,7 +271,7 @@ async fn run_tui_loop(
 
         if !app.shutdown_requested() {
             file_index::drain_events(app);
-            update_install::maybe_emit_failure_notice(app);
+            update::install::maybe_emit_failure_notice(app);
             input_submit::maybe_submit_initial_prompt(app);
         }
 

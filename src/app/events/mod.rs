@@ -271,7 +271,7 @@ fn dispatch_key_by_view(app: &mut App, key: crossterm::event::KeyEvent) -> Termi
             TerminalEventOutcome::handled(true)
         }
         SurfaceMode::Fullscreen(FullscreenView::Update) => {
-            super::update_prompt::handle_key(app, key);
+            super::update::prompt::handle_key(app, key);
             TerminalEventOutcome::handled(true)
         }
     }
