@@ -232,9 +232,40 @@ pub fn reset(app: &mut App) {
     app.file_index.rebuild_pending = false;
 }
 
+/// Sends file index events from worker threads and wakes the UI loop, which would otherwise
+/// see them only on its next tick.
+#[derive(Clone)]
+pub(crate) struct FileIndexEventSender {
+    tx: SyncSender<FileIndexEvent>,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+impl FileIndexEventSender {
+    pub(crate) fn send(
+        &self,
+        event: FileIndexEvent,
+    ) -> Result<(), mpsc::SendError<FileIndexEvent>> {
+        self.tx.send(event)?;
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    /// Resolves once an event was sent, or a drain left events queued, since the last wait.
+    pub(crate) async fn woken(&self) {
+        self.wake.notified().await;
+    }
+}
+
 #[must_use]
-pub(crate) fn event_channel() -> (SyncSender<FileIndexEvent>, Receiver<FileIndexEvent>) {
-    mpsc::sync_channel(EVENT_QUEUE_CAPACITY)
+pub(crate) fn event_channel() -> (FileIndexEventSender, Receiver<FileIndexEvent>) {
+    event_channel_with_capacity(EVENT_QUEUE_CAPACITY)
+}
+
+fn event_channel_with_capacity(
+    capacity: usize,
+) -> (FileIndexEventSender, Receiver<FileIndexEvent>) {
+    let (tx, rx) = mpsc::sync_channel(capacity);
+    (FileIndexEventSender { tx, wake: Arc::new(tokio::sync::Notify::new()) }, rx)
 }
 
 pub fn restart(app: &mut App) {
@@ -373,6 +404,10 @@ pub fn drain_events(app: &mut App) {
         };
         stats.merge(apply_event(app, event));
         handled += 1;
+    }
+    if handled >= EVENT_DRAIN_COUNT_BUDGET || started_at.elapsed() >= EVENT_DRAIN_TIME_BUDGET {
+        // Events may still be queued; come back without waiting for a tick.
+        app.file_index_event_tx.wake.notify_one();
     }
     if stats.index_changed {
         refresh_after_mutation(app, &stats);
@@ -917,7 +952,7 @@ fn send_matcher_command(app: &mut App, command: FileIndexMatcherCommand) {
     );
 }
 
-fn spawn_matcher(generation: u64, event_tx: SyncSender<FileIndexEvent>) -> FileIndexMatcherHandle {
+fn spawn_matcher(generation: u64, event_tx: FileIndexEventSender) -> FileIndexMatcherHandle {
     let (index_tx, index_rx) = mpsc::sync_channel(MATCHER_INDEX_QUEUE_CAPACITY);
     let (query_tx, query_rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
@@ -934,7 +969,7 @@ struct FileIndexMatcherRuntime {
     status: FileIndexStatus,
     index_rx: Receiver<FileIndexMatcherCommand>,
     query_rx: Receiver<MentionMatchRequest>,
-    event_tx: SyncSender<FileIndexEvent>,
+    event_tx: FileIndexEventSender,
 }
 
 struct CoalescedQuery {
@@ -947,7 +982,7 @@ impl FileIndexMatcherRuntime {
         generation: u64,
         index_rx: Receiver<FileIndexMatcherCommand>,
         query_rx: Receiver<MentionMatchRequest>,
-        event_tx: SyncSender<FileIndexEvent>,
+        event_tx: FileIndexEventSender,
     ) -> Self {
         Self {
             generation,
@@ -1278,7 +1313,7 @@ fn spawn_scan(
     root: PathBuf,
     generation: u64,
     respect_gitignore: bool,
-    event_tx: SyncSender<FileIndexEvent>,
+    event_tx: FileIndexEventSender,
 ) -> FileIndexScanHandle {
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_clone = Arc::clone(&cancel);
@@ -1293,7 +1328,7 @@ fn run_scan(
     generation: u64,
     respect_gitignore: bool,
     cancel: &Arc<AtomicBool>,
-    event_tx: &SyncSender<FileIndexEvent>,
+    event_tx: &FileIndexEventSender,
 ) {
     run_scan_with_limit(root, generation, respect_gitignore, cancel, event_tx, MAX_INDEX_ENTRIES);
 }
@@ -1303,7 +1338,7 @@ fn run_scan_with_limit(
     generation: u64,
     respect_gitignore: bool,
     cancel: &Arc<AtomicBool>,
-    event_tx: &SyncSender<FileIndexEvent>,
+    event_tx: &FileIndexEventSender,
     max_entries: usize,
 ) {
     run_scan_from(root, generation, respect_gitignore, cancel, event_tx, max_entries, |emit| {
@@ -1316,7 +1351,7 @@ fn run_scan_from(
     generation: u64,
     respect_gitignore: bool,
     cancel: &Arc<AtomicBool>,
-    event_tx: &SyncSender<FileIndexEvent>,
+    event_tx: &FileIndexEventSender,
     max_entries: usize,
     produce: impl FnOnce(&mut dyn FnMut(FileCandidate) -> bool) -> bool,
 ) {
@@ -1420,7 +1455,7 @@ fn spawn_watch(
     root: &Path,
     generation: u64,
     respect_gitignore: bool,
-    event_tx: SyncSender<FileIndexEvent>,
+    event_tx: FileIndexEventSender,
 ) -> FileIndexWatchHandle {
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_clone = Arc::clone(&cancel);
@@ -1444,7 +1479,7 @@ fn run_watch(
     generation: &AtomicU64,
     respect_gitignore: bool,
     cancel: &AtomicBool,
-    event_tx: &SyncSender<FileIndexEvent>,
+    event_tx: &FileIndexEventSender,
 ) {
     let generation_value = generation.load(AtomicOrdering::Relaxed);
     tracing::info!(
@@ -1515,7 +1550,7 @@ fn run_watch_loop(
     cancel: &AtomicBool,
     watch_overflowed: &AtomicBool,
     watch_rx: &Receiver<notify::Result<notify::Event>>,
-    event_tx: &SyncSender<FileIndexEvent>,
+    event_tx: &FileIndexEventSender,
 ) {
     let mut pending = Vec::new();
     while !cancel.load(AtomicOrdering::Relaxed) {
@@ -1580,7 +1615,7 @@ fn run_watch_loop(
     );
 }
 
-fn request_rebuild(generation: &AtomicU64, event_tx: &SyncSender<FileIndexEvent>) -> bool {
+fn request_rebuild(generation: &AtomicU64, event_tx: &FileIndexEventSender) -> bool {
     let generation = generation.load(AtomicOrdering::Relaxed);
     event_tx.send(FileIndexEvent::RebuildRequested { generation }).is_ok()
 }
@@ -1590,7 +1625,7 @@ fn send_watch_events(
     generation: u64,
     respect_gitignore: bool,
     events: impl IntoIterator<Item = notify::Result<notify::Event>>,
-    event_tx: &SyncSender<FileIndexEvent>,
+    event_tx: &FileIndexEventSender,
 ) -> bool {
     normalize_watch_events(root, generation, respect_gitignore, events)
         .into_iter()
@@ -2068,6 +2103,16 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_sent_event_wakes_the_ui_loop_even_before_it_waits() {
+        let (tx, rx) = event_channel();
+        tx.send(FileIndexEvent::RebuildRequested { generation: 1 }).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), tx.woken())
+            .await
+            .expect("a send made before the loop waits still wakes it");
+        assert!(matches!(rx.try_recv(), Ok(FileIndexEvent::RebuildRequested { generation: 1 })));
+    }
     use crate::app::{App, mention};
     use std::time::{Duration, Instant};
 
@@ -2467,7 +2512,7 @@ mod tests {
         expected.push("nested/".into());
         expected.sort();
         std::thread::scope(|scope| {
-            let (tx, rx) = mpsc::sync_channel(0);
+            let (tx, rx) = event_channel_with_capacity(0);
             let (release_tx, release_rx) = mpsc::channel();
             let scan_root = &root;
             let worker = scope.spawn(move || {
@@ -2514,7 +2559,7 @@ mod tests {
             assert_eq!(paths, expected);
         });
         std::thread::scope(|scope| {
-            let (tx, rx) = mpsc::sync_channel(0);
+            let (tx, rx) = event_channel_with_capacity(0);
             let scan_root = &root;
             let worker = scope.spawn(move || {
                 run_scan_with_limit(
