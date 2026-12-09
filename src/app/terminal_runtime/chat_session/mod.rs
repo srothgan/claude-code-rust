@@ -268,6 +268,10 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         );
     }
 
+    pub(super) fn io(&self) -> &I {
+        self.terminal.io()
+    }
+
     pub(super) fn apply_rebuild(&mut self, app: &mut App) {
         use crate::app::ChatRebuildKind;
         match app.surface_dirty.chat.take_rebuild() {

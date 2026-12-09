@@ -4,7 +4,6 @@ use super::history_insert::RenderedHistoryRows;
 use crate::app::HistoryOutputId;
 use crate::ui::layout_control::replay_row_budget;
 use anyhow::{Context, anyhow, bail};
-use crossterm::SynchronizedUpdate;
 use crossterm::cursor::MoveTo;
 use crossterm::queue;
 use crossterm::style::Print;
@@ -76,15 +75,14 @@ impl TerminalIo for NativeTerminalIo {
         stdout.flush().context("failed to flush purge replay clear")
     }
     fn synchronized<T>(&self, draw: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
-        // One frame write per draw: the backend and the operations above share the buffer.
+        // One synchronized write per outermost frame: the backend and the operations above
+        // share the buffer, and nested calls join the outer frame.
         let frame = StdoutFrame::begin();
-        let drawn = FrameWriter
-            .sync_update(|_| draw())
-            .context("failed synchronized inline chat terminal update");
+        let drawn = draw().context("failed synchronized inline chat terminal update");
         let written = frame.finish().context("failed to write inline chat terminal frame");
         let drawn = drawn?;
         written?;
-        drawn
+        Ok(drawn)
     }
 }
 pub(super) const PURGE_REPLAY_CLEAR_ANSI: &str = "\x1b[r\x1b[0m\x1b[H\x1b[2J\x1b[3J\x1b[H";
