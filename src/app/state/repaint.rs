@@ -2,13 +2,6 @@
 
 use super::prelude::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutInvalidation {
-    MessageChanged(usize),
-    MessagesFrom(usize),
-    Global,
-}
-
 impl App {
     pub(crate) fn request_chat_repaint(&mut self) {
         self.surface_dirty.chat.request_repaint();
@@ -46,23 +39,6 @@ impl App {
             TerminalLifecycleState::ReleasedToChild(_)
             | TerminalLifecycleState::Restoring
             | TerminalLifecycleState::Exited => {}
-        }
-    }
-
-    pub fn invalidate_layout(&mut self, _level: LayoutInvalidation) {
-        self.chat_render.clear_measurements();
-        self.chat_render.invalidate_live_anchor();
-        self.request_chat_repaint();
-    }
-
-    pub(crate) fn invalidate_message_set<I>(&mut self, indices: I)
-    where
-        I: IntoIterator<Item = usize>,
-    {
-        let unique: BTreeSet<_> =
-            indices.into_iter().filter(|&idx| idx < self.transcript.messages().len()).collect();
-        if !unique.is_empty() {
-            self.invalidate_layout(LayoutInvalidation::Global);
         }
     }
 }

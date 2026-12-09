@@ -142,7 +142,7 @@ pub(crate) fn apply_message_metadata(
         .or_else(|| (role == "assistant").then(|| app.active_turn_assistant_idx()).flatten());
     if let Some(index) = target {
         app.transcript.messages_mut()[index].timing.set_sdk_timestamp(timestamp);
-        app.invalidate_layout(crate::app::InvalidationLevel::MessageChanged(index));
+        app.request_chat_repaint();
     } else if role == "user"
         && let Some(uuid) = uuid
     {

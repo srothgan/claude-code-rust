@@ -8,8 +8,8 @@ pub struct ChatRenderState {
     pub line_wrap_disabled: bool,
     pub resize_purge_replay_after_turn: bool,
     pub resize_purge_replay_on_chat_return: bool,
-    pub composer: ComposerRenderState,
-    pub live_region: LiveRegionRenderState,
+    /// Live rows shown by the last completed draw; one scroll step moves this far.
+    pub live_rows_visible: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,22 +84,6 @@ impl ChatRenderState {
         }
     }
 
-    pub fn clear_measurements(&mut self) {
-        self.composer = ComposerRenderState::default();
-        self.live_region.total_rows = 0;
-        self.live_region.hidden_rows_above = 0;
-        self.live_region.viewport_height = 0;
-        self.live_region.last_rendered_rows = 0;
-    }
-
-    pub fn invalidate_live_anchor(&mut self) {
-        self.live_region.anchor_valid = false;
-        self.live_region.total_rows = 0;
-        self.live_region.hidden_rows_above = 0;
-        self.live_region.viewport_height = 0;
-        self.live_region.last_rendered_rows = 0;
-    }
-
     pub fn mark_resize_purge_replay_during_turn(&mut self) {
         self.resize_purge_replay_after_turn = true;
     }
@@ -119,27 +103,4 @@ impl ChatRenderState {
         self.resize_purge_replay_on_chat_return = false;
         replay_needed
     }
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct ComposerRenderState {
-    pub width: u16,
-    pub activity_rows: u16,
-    pub hint_rows: u16,
-    pub btw_rows: u16,
-    pub editor_rows: u16,
-    pub footer_rows: u16,
-    pub total_rows: u16,
-    pub caret_row: u16,
-    pub caret_col: u16,
-    pub last_rendered_rows: u16,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct LiveRegionRenderState {
-    pub anchor_valid: bool,
-    pub total_rows: u16,
-    pub hidden_rows_above: u16,
-    pub viewport_height: u16,
-    pub last_rendered_rows: u16,
 }

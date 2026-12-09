@@ -209,7 +209,7 @@ impl SessionFixture {
     fn live(&self) -> Vec<String> {
         let area = self.session.terminal.rendered_area();
         self.io.screen_rows()[usize::from(area.y)
-            ..usize::from(area.y + self.app.chat_render.live_region.last_rendered_rows)]
+            ..usize::from(area.y + self.app.chat_render.live_rows_visible)]
             .to_vec()
     }
 
@@ -256,6 +256,8 @@ fn failed_session_draw_restores_canonical_history_only_after_resize_recovery() {
         f.app.bind_active_turn_assistant(1);
         f.app.status = AppStatus::Running;
         f.io.take_operations();
+        // A completed draw would record its live row count over this sentinel.
+        f.app.chat_render.live_rows_visible = u16::MAX;
         if resize {
             f.io.resize_after_draw(60, 20);
         } else {
@@ -268,7 +270,7 @@ fn failed_session_draw_restores_canonical_history_only_after_resize_recovery() {
             1,
             "failure must happen after insertion starts"
         );
-        assert!(!f.app.chat_render.live_region.anchor_valid, "failed frame cannot complete");
+        assert_eq!(f.app.chat_render.live_rows_visible, u16::MAX, "failed frame cannot complete");
         assert_eq!(f.app.input.text(), "UNSENT_DRAFT");
         if resize {
             outcome.unwrap();
@@ -333,8 +335,9 @@ fn cooperative_read_preparation_keeps_input_usable_and_delivers_one_preview() {
                 .unwrap();
             assert_eq!(f.app.input.text(), "DRAFT_DURING_PREPARATION");
             let area = f.session.terminal.rendered_area();
-            let editor_bottom = area.bottom() - f.app.chat_render.composer.footer_rows;
-            let editor_top = editor_bottom - f.app.chat_render.composer.editor_rows;
+            let composer = f.session.composer_row_counts(&mut f.app, 80);
+            let editor_bottom = area.bottom() - composer.footer;
+            let editor_top = editor_bottom - composer.editor;
             assert!(
                 f.io.screen_rows()[usize::from(editor_top)..usize::from(editor_bottom)]
                     .iter()
@@ -562,7 +565,7 @@ fn active_turn_activity_is_visible_but_never_enters_committed_history() {
             f.settle();
         }
         let area = f.session.terminal.rendered_area();
-        let activity_top = area.y + f.app.chat_render.live_region.last_rendered_rows;
+        let activity_top = area.y + f.app.chat_render.live_rows_visible;
         let screen = f.io.screen_rows();
         assert!(f.live().iter().any(|r| r.contains("Thinking")), "{screen:?}");
         assert_eq!(occurrences(&f.live(), "ACTIVE_TAIL"), 1);
@@ -815,10 +818,9 @@ fn remapped_reading_hint_returns_the_rendered_reader_to_the_current_tail() {
     f.resize(18, 24);
     assert!(f.live()[0].contains("ANCHOR_界"));
     let area = f.session.terminal.rendered_area();
-    let start = area.y
-        + f.app.chat_render.live_region.last_rendered_rows
-        + f.app.chat_render.composer.activity_rows;
-    let end = start + f.app.chat_render.composer.hint_rows;
+    let composer = f.session.composer_row_counts(&mut f.app, 18);
+    let start = area.y + f.app.chat_render.live_rows_visible + composer.activity;
+    let end = start + composer.hints;
     let screen = f.io.screen_rows();
     let hint = screen[usize::from(start)..usize::from(end)].join(" ");
     assert!(hint.contains("F7 live"), "{hint}");

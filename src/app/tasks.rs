@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{App, InvalidationLevel, MessageBlock, ToolCallInfo};
+use super::{App, MessageBlock, ToolCallInfo};
 use crate::agent::model;
 use std::collections::{BTreeSet, HashSet};
 
@@ -111,7 +111,7 @@ fn refresh_task_tool_displays_with_previous(
 
     for message_idx in dirty_messages {
         app.recompute_message_retained_bytes(message_idx);
-        app.invalidate_layout(InvalidationLevel::MessageChanged(message_idx));
+        app.request_chat_repaint();
     }
     true
 }

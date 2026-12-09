@@ -15,9 +15,9 @@ mod tool_updates;
 mod turn;
 
 use super::{
-    App, AppStatus, ChatMessage, ChatMessageId, FullscreenView, InvalidationLevel, MessageBlock,
-    MessageRole, PendingCommandAck, SurfaceMode, SystemSeverity, TerminalSize, TerminalSizeChange,
-    TextBlock, TranscriptUpdateSource,
+    App, AppStatus, ChatMessage, ChatMessageId, FullscreenView, MessageBlock, MessageRole,
+    PendingCommandAck, SurfaceMode, SystemSeverity, TerminalSize, TerminalSizeChange, TextBlock,
+    TranscriptUpdateSource,
 };
 use crate::agent::model;
 #[cfg(test)]
@@ -166,50 +166,42 @@ fn handle_resize(app: &mut App, width: u16, height: u16) -> bool {
     let mut active_surface_repaint = false;
     let action = match size_change {
         TerminalSizeChange::Unchanged { .. } => "ignored_same_size",
-        TerminalSizeChange::Initial { .. } => {
-            app.chat_render.clear_measurements();
-            app.chat_render.invalidate_live_anchor();
-            match app.terminal_lifecycle {
-                super::TerminalLifecycleState::Running(super::SurfaceMode::Chat) => {
-                    app.request_chat_visible_rebuild();
-                    active_surface_repaint = true;
-                    "record_initial_chat_size"
-                }
-                super::TerminalLifecycleState::Running(super::SurfaceMode::Fullscreen(_)) => {
-                    app.request_fullscreen_repaint();
-                    active_surface_repaint = true;
-                    "record_initial_fullscreen_size"
-                }
-                super::TerminalLifecycleState::Bootstrapping
-                | super::TerminalLifecycleState::ReleasedToChild(_)
-                | super::TerminalLifecycleState::Restoring
-                | super::TerminalLifecycleState::Exited => "record_initial_hidden_size",
+        TerminalSizeChange::Initial { .. } => match app.terminal_lifecycle {
+            super::TerminalLifecycleState::Running(super::SurfaceMode::Chat) => {
+                app.request_chat_visible_rebuild();
+                active_surface_repaint = true;
+                "record_initial_chat_size"
             }
-        }
-        TerminalSizeChange::Changed { .. } => {
-            app.chat_render.clear_measurements();
-            app.chat_render.invalidate_live_anchor();
-            match app.terminal_lifecycle {
-                super::TerminalLifecycleState::Running(super::SurfaceMode::Chat) => {
-                    app.request_chat_purge_replay_rebuild(super::ChatPurgeReplayOptions::resize());
-                    if matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
-                        app.chat_render.mark_resize_purge_replay_during_turn();
-                    }
-                    active_surface_repaint = true;
-                    "request_chat_purge_replay"
-                }
-                super::TerminalLifecycleState::Running(super::SurfaceMode::Fullscreen(_)) => {
-                    app.request_fullscreen_repaint();
-                    app.chat_render.mark_resize_purge_replay_on_chat_return();
-                    active_surface_repaint = true;
-                    "defer_chat_resize_purge_until_return"
-                }
-                super::TerminalLifecycleState::Bootstrapping
-                | super::TerminalLifecycleState::ReleasedToChild(_)
-                | super::TerminalLifecycleState::Restoring
-                | super::TerminalLifecycleState::Exited => "record_hidden_size_change",
+            super::TerminalLifecycleState::Running(super::SurfaceMode::Fullscreen(_)) => {
+                app.request_fullscreen_repaint();
+                active_surface_repaint = true;
+                "record_initial_fullscreen_size"
             }
-        }
+            super::TerminalLifecycleState::Bootstrapping
+            | super::TerminalLifecycleState::ReleasedToChild(_)
+            | super::TerminalLifecycleState::Restoring
+            | super::TerminalLifecycleState::Exited => "record_initial_hidden_size",
+        },
+        TerminalSizeChange::Changed { .. } => match app.terminal_lifecycle {
+            super::TerminalLifecycleState::Running(super::SurfaceMode::Chat) => {
+                app.request_chat_purge_replay_rebuild(super::ChatPurgeReplayOptions::resize());
+                if matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
+                    app.chat_render.mark_resize_purge_replay_during_turn();
+                }
+                active_surface_repaint = true;
+                "request_chat_purge_replay"
+            }
+            super::TerminalLifecycleState::Running(super::SurfaceMode::Fullscreen(_)) => {
+                app.request_fullscreen_repaint();
+                app.chat_render.mark_resize_purge_replay_on_chat_return();
+                active_surface_repaint = true;
+                "defer_chat_resize_purge_until_return"
+            }
+            super::TerminalLifecycleState::Bootstrapping
+            | super::TerminalLifecycleState::ReleasedToChild(_)
+            | super::TerminalLifecycleState::Restoring
+            | super::TerminalLifecycleState::Exited => "record_hidden_size_change",
+        },
     };
     log_resize_classification(app, size_change, action);
     active_surface_repaint
@@ -407,7 +399,7 @@ fn handle_session_update(
                 app.transcript.messages_mut()[index]
                     .timing
                     .set_sdk_duration(duration_ms, api_duration_ms);
-                app.invalidate_layout(InvalidationLevel::MessageChanged(index));
+                app.request_chat_repaint();
             }
         }
         model::SessionUpdate::ExternalMessageUpdate(update) => {
@@ -456,7 +448,7 @@ fn handle_session_update(
                     != Some(mode.current_mode_id.as_str());
             app.session_runtime.mode = Some(mode);
             if mode_changed {
-                app.invalidate_layout(InvalidationLevel::Global);
+                app.request_chat_repaint();
             }
             if matches!(app.turn.pending_command_ack, Some(PendingCommandAck::CurrentMode)) {
                 session::clear_pending_command(app);

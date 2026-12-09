@@ -44,7 +44,7 @@ fn admit(f: &mut SessionFixture, rx: &mut crate::agent::client::CommandReceiver)
 fn activity(f: &mut SessionFixture) -> Vec<String> {
     let count = ChatTerminalSession::build_composer_surface(&mut f.app, &mut ComposerCache::default(), 120).activity_rows.len();
     let start = usize::from(
-        f.session.terminal.rendered_area().y + f.app.chat_render.live_region.last_rendered_rows,
+        f.session.terminal.rendered_area().y + f.app.chat_render.live_rows_visible,
     );
     f.io.screen_rows().into_iter().skip(start).take(count).collect()
 }

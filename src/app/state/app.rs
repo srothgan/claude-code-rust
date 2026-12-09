@@ -61,7 +61,7 @@ pub struct App {
     pub(crate) recent_sessions: Vec<RecentSessionInfo>,
     /// Selection state for the startup session picker screen.
     pub(crate) session_picker: SessionPickerState,
-    /// Deterministic measurement state for the future mutable chat region.
+    /// Terminal size, scroll viewport and resize replay state of the inline chat.
     pub(crate) chat_render: ChatRenderState,
     /// Layout of recently drawn code blocks, reused while a streaming fence grows.
     pub(crate) code_rows_cache: crate::ui::CodeRowsCache,

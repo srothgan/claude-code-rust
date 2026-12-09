@@ -107,8 +107,6 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
             app.terminal_lifecycle =
                 crate::app::TerminalLifecycleState::Running(crate::app::SurfaceMode::Chat);
             app.surface_dirty.terminal_mode = true;
-            app.chat_render.clear_measurements();
-            app.chat_render.invalidate_live_anchor();
             app.request_chat_visible_rebuild();
         }
         ClientEvent::PluginInventory { plugins, .. } => {

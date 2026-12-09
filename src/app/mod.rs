@@ -79,12 +79,11 @@ pub use settings::{AppSettings, UpdatePrompt};
 pub(crate) use state::TranscriptUpdateSource;
 pub use state::{
     ActiveCompaction, App, AppStatus, AutocompleteKind, BlockCache, BtwExchangeBlock, CacheMetrics,
-    ChatMessage, ChatMessageId, ChatRenderState, CompactionState, ComposerRenderState, ExtraUsage,
-    HistoryOutputId, ImageAttachmentBlock, InlinePermission, InlineQuestion, InvalidationLevel,
-    LayoutInvalidation, LiveRegionRenderState, LoginHint, McpState, MessageBlock, MessageBlockId,
-    MessageRole, MessageUsage, ModeInfo, ModeState, NoticeBlock, NoticeDedupKey, PasteSessionState,
-    PendingCommandAck, PostExitAction, RateLimitIncidentKey, RecentSessionInfo, SelectionPoint,
-    SessionPickerState, SessionUsageState, SessionUsageSummary, ShutdownState,
+    ChatMessage, ChatMessageId, ChatRenderState, CompactionState, ExtraUsage, HistoryOutputId,
+    ImageAttachmentBlock, InlinePermission, InlineQuestion, LoginHint, McpState, MessageBlock,
+    MessageBlockId, MessageRole, MessageUsage, ModeInfo, ModeState, NoticeBlock, NoticeDedupKey,
+    PasteSessionState, PendingCommandAck, PostExitAction, RateLimitIncidentKey, RecentSessionInfo,
+    SelectionPoint, SessionPickerState, SessionUsageState, SessionUsageSummary, ShutdownState,
     SubagentPermissionContext, SystemSeverity, TerminalSize, TerminalSizeChange, TextBlock,
     TextBlockSpacing, ToolCallInfo, ToolCallScope, TurnNoticeLocation, TurnNoticeRef,
     UpdatePromptAction, UpdatePromptState, UsageActivitySummary, UsageActivityWindow,

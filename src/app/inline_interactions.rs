@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{App, FocusTarget, InvalidationLevel, MessageBlock, ToolCallInfo};
+use super::{App, FocusTarget, MessageBlock, ToolCallInfo};
 use crossterm::event::{KeyCode, KeyEvent};
 
 pub(super) fn focused_interaction_id(app: &App) -> Option<&str> {
@@ -86,7 +86,7 @@ pub(super) fn set_interaction_focused(app: &mut App, queue_index: usize, focused
         }
     }
     if invalidated {
-        app.invalidate_layout(InvalidationLevel::MessageChanged(mi));
+        app.request_chat_repaint();
         app.request_chat_mutable_rebuild();
     }
 }

@@ -4,7 +4,6 @@ use crate::agent::model;
 use std::collections::HashSet;
 use std::mem::{size_of, size_of_val};
 
-use super::LayoutInvalidation as InvalidationLevel;
 use super::messages::{
     ChatMessage, MessageBlock, MessageRole, NoticeDedupKey, TextBlock, WelcomeBlock,
 };
@@ -20,24 +19,6 @@ pub(super) struct HistoryDropCandidate {
 }
 
 impl super::App {
-    fn invalidate_tail_transition(
-        &mut self,
-        previous_tail_after_mutation: Option<usize>,
-        new_tail: Option<usize>,
-    ) {
-        if previous_tail_after_mutation.is_some() || new_tail.is_some() {
-            self.invalidate_layout(InvalidationLevel::Global);
-        }
-    }
-
-    fn sync_after_message_topology_change(&mut self, start_idx: usize) {
-        self.rebuild_tool_indices();
-        if self.transcript.messages().is_empty() {
-            return;
-        }
-        self.invalidate_layout(InvalidationLevel::MessagesFrom(start_idx));
-    }
-
     #[must_use]
     pub(super) fn is_history_hidden_marker_message(msg: &ChatMessage) -> bool {
         if !matches!(msg.role, MessageRole::System(_)) {
@@ -259,16 +240,11 @@ impl super::App {
     }
 
     pub(crate) fn push_message_tracked(&mut self, msg: ChatMessage) {
-        let previous_tail = self.transcript.messages().len().checked_sub(1);
         let bytes = Self::measure_message_bytes(&msg);
         self.transcript.message_list_mut().push(msg);
         self.transcript.message_retained_bytes.push(bytes);
         self.transcript.retained_history_bytes =
             self.transcript.retained_history_bytes.saturating_add(bytes);
-        self.invalidate_tail_transition(
-            previous_tail,
-            self.transcript.messages().len().checked_sub(1),
-        );
         self.request_chat_repaint();
     }
 
@@ -288,14 +264,8 @@ impl super::App {
         self.transcript.message_retained_bytes.insert(insert_idx, bytes);
         self.transcript.retained_history_bytes =
             self.transcript.retained_history_bytes.saturating_add(bytes);
-        if appended_at_tail {
-            let new_tail = self.transcript.messages().len().checked_sub(1);
-            self.invalidate_tail_transition(
-                new_tail.and_then(|tail| tail.checked_sub(1)),
-                new_tail,
-            );
-        } else {
-            self.sync_after_message_topology_change(insert_idx);
+        if !appended_at_tail {
+            self.rebuild_tool_indices();
         }
         self.request_chat_repaint();
     }
@@ -306,7 +276,6 @@ impl super::App {
         if idx >= old_len {
             return None;
         }
-        let removed_tail = idx + 1 == old_len;
         self.shift_active_turn_assistant_for_remove(idx);
         self.shift_turn_notice_refs_for_remove(idx);
         let removed = self.transcript.message_list_mut().remove(idx);
@@ -315,11 +284,6 @@ impl super::App {
         self.transcript.retained_history_bytes =
             self.transcript.retained_history_bytes.saturating_sub(removed_bytes);
         self.rebuild_tool_indices();
-        if removed_tail {
-            self.invalidate_tail_transition(None, self.transcript.messages().len().checked_sub(1));
-        } else if !self.transcript.messages().is_empty() {
-            self.invalidate_layout(InvalidationLevel::MessagesFrom(idx));
-        }
         self.request_chat_repaint();
         Some(removed)
     }
@@ -470,7 +434,7 @@ impl super::App {
                 block.text.clone_from(&marker_text);
                 block.cache.invalidate();
                 self.recompute_message_retained_bytes(idx);
-                self.invalidate_layout(InvalidationLevel::MessagesFrom(idx));
+                self.request_chat_repaint();
             }
             return;
         }
@@ -530,7 +494,7 @@ impl super::App {
             if !drop_candidates.is_empty() {
                 self.apply_history_retention_drop(&drop_candidates, active_turn_owner);
                 self.rebuild_tool_indices();
-                self.invalidate_layout(InvalidationLevel::MessagesFrom(0));
+                self.request_chat_repaint();
             }
         }
 

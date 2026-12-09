@@ -32,9 +32,7 @@ pub use autocomplete::AutocompleteKind;
 pub use block_cache::BlockCache;
 pub(crate) use btw::{BtwRequestState, BtwRequests};
 pub use cache_metrics::CacheMetrics;
-pub use chat_render::{
-    ChatRenderState, ComposerRenderState, LiveRegionRenderState, TerminalSize, TerminalSizeChange,
-};
+pub use chat_render::{ChatRenderState, TerminalSize, TerminalSizeChange};
 pub use messages::{
     BtwExchangeBlock, ChatMessage, ChatMessageId, HistoryOutputId, ImageAttachmentBlock,
     MessageBlock, MessageBlockId, MessageRole, NoticeBlock, NoticeDedupKey, RateLimitIncidentKey,
@@ -45,8 +43,6 @@ pub use paste::PasteState;
 pub(crate) use pending_messages::{
     PendingUserMessage, PendingUserMessageInsertError, PendingUserMessages,
 };
-pub use repaint::LayoutInvalidation as InvalidationLevel;
-pub use repaint::LayoutInvalidation;
 pub use sdk_inventory::SdkInventoryState;
 pub(crate) use session_identity::TranscriptUpdateSource;
 pub use session_runtime::SessionRuntimeState;
@@ -76,7 +72,6 @@ mod prelude {
     pub(super) use super::messages::{ChatMessage, MessageBlock, MessageRole, NoticeDedupKey};
     pub(super) use super::paste::PasteState;
     pub(super) use super::pending_messages::PendingUserMessages;
-    pub(super) use super::repaint::LayoutInvalidation as InvalidationLevel;
     pub(super) use super::sdk_inventory::SdkInventoryState;
     pub(super) use super::session_runtime::SessionRuntimeState;
     pub(super) use super::startup::StartupState;
@@ -113,7 +108,6 @@ mod prelude {
     pub(super) use crate::app::{
         ChatPurgeReplayOptions, SurfaceDirtyState, TerminalLifecycleState,
     };
-    pub(super) use std::collections::BTreeSet;
     pub(super) use std::path::{Path, PathBuf};
     pub(super) use std::sync::mpsc as std_mpsc;
     pub(super) use std::time::Instant;

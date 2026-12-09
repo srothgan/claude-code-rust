@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{
-    App, AppStatus, ChatMessage, FocusTarget, InlinePermission, InlineQuestion, InvalidationLevel,
-    MessageBlock, MessageRole, SubagentPermissionContext, SystemSeverity, TextBlock, ToolCallInfo,
-    ToolCallScope, UserDialogBlock,
+    App, AppStatus, ChatMessage, FocusTarget, InlinePermission, InlineQuestion, MessageBlock,
+    MessageRole, SubagentPermissionContext, SystemSeverity, TextBlock, ToolCallInfo, ToolCallScope,
+    UserDialogBlock,
 };
 use super::compaction;
 use crate::agent::error_handling::{TurnErrorClass, classify_turn_error, summarize_internal_error};
@@ -937,7 +937,7 @@ fn mark_turn_exit_assistant_layout_dirty(app: &mut App, idx: Option<usize>) {
         .get(idx)
         .is_some_and(|msg| matches!(msg.role, MessageRole::Assistant))
     {
-        app.invalidate_layout(InvalidationLevel::MessageChanged(idx));
+        app.request_chat_repaint();
     }
 }
 

@@ -304,8 +304,7 @@ fn execute_app_action(app: &mut App, action: AppAction) -> KeyOutcome {
             || handle_prompt_suggestion(app))
         .into(),
         AppAction::ScrollChatUp | AppAction::ScrollChatDown => {
-            let rows =
-                isize::try_from(app.chat_render.live_region.last_rendered_rows.max(3)).unwrap_or(3);
+            let rows = isize::try_from(app.chat_render.live_rows_visible.max(3)).unwrap_or(3);
             app.chat_render.viewport.scroll(if action == AppAction::ScrollChatUp {
                 -rows
             } else {

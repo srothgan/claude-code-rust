@@ -101,7 +101,7 @@ impl App {
     /// Complete content changes after the affected blocks invalidate their own caches.
     pub(crate) fn sync_after_message_blocks_changed(&mut self, msg_idx: usize) {
         self.recompute_message_retained_bytes(msg_idx);
-        self.invalidate_layout(InvalidationLevel::MessageChanged(msg_idx));
+        self.request_chat_repaint();
     }
 
     /// Force-finish any lingering in-progress tool calls.
@@ -182,7 +182,9 @@ impl App {
         }
 
         if changed > 0 || cleared_interaction {
-            self.invalidate_message_set(changed_message_indices.iter().copied());
+            if !changed_message_indices.is_empty() {
+                self.request_chat_repaint();
+            }
             self.pending_interaction_ids.retain(|id| background_tools.contains(id));
             crate::app::inline_interactions::normalize_pending_interaction_queue(self);
         }
@@ -234,8 +236,8 @@ impl App {
             self.recompute_message_retained_bytes(msg_idx);
         }
 
-        if changed > 0 {
-            self.invalidate_message_set(changed_message_indices.iter().copied());
+        if changed > 0 && !changed_message_indices.is_empty() {
+            self.request_chat_repaint();
         }
 
         if changed > 0 || !self.pending_interaction_ids.is_empty() {

@@ -156,7 +156,7 @@ impl<I: RuntimeIo> TerminalRuntime<I> {
                         return Err(anyhow!("chat session missing before fullscreen entry"));
                     }
                 };
-                chat_session.suspend_for_fullscreen(app);
+                chat_session.suspend_for_fullscreen();
 
                 if let Err(err) = self.modes.apply(enter_fullscreen_actions()) {
                     self.session = Some(SurfaceTerminalSession::Chat(chat_session));

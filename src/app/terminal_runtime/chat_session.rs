@@ -211,8 +211,8 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         self.terminal.park_cursor_at_viewport_end()
     }
 
-    pub(super) fn clear(&mut self, app: &mut App) {
-        self.reset_inline_terminal(app);
+    pub(super) fn clear(&mut self) {
+        self.reset_inline_terminal();
         self.history.reset();
         self.preparation = None;
     }
@@ -232,12 +232,11 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 error_message = %err,
             );
         }
-        app.chat_render.invalidate_live_anchor();
         self.history.reset_for_purge_replay();
         self.preparation = Some(Box::new(ReplayPreparation::new(app)));
     }
 
-    pub(super) fn clear_mutable_viewport(&mut self, app: &mut App) {
+    pub(super) fn clear_mutable_viewport(&mut self) {
         if let Err(err) = self.terminal.reset_mutable_viewport() {
             tracing::warn!(
                 target: crate::logging::targets::APP_RENDER,
@@ -247,11 +246,9 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 error_message = %err,
             );
         }
-        app.chat_render.invalidate_live_anchor();
     }
 
-    pub(super) fn suspend_for_fullscreen(&mut self, app: &mut App) {
-        app.chat_render.invalidate_live_anchor();
+    pub(super) fn suspend_for_fullscreen(&mut self) {
         tracing::debug!(
             target: crate::logging::targets::APP_RENDER,
             event_name = "inline_chat_fullscreen_suspended",
@@ -261,8 +258,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         );
     }
 
-    pub(super) fn reattach_after_fullscreen(&mut self, app: &mut App) {
-        app.chat_render.invalidate_live_anchor();
+    pub(super) fn reattach_after_fullscreen(&mut self) {
         tracing::debug!(
             target: crate::logging::targets::APP_RENDER,
             event_name = "inline_chat_fullscreen_reattached",
@@ -276,9 +272,9 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         use crate::app::ChatRebuildKind;
         match app.surface_dirty.chat.take_rebuild() {
             ChatRebuildKind::None => {}
-            ChatRebuildKind::MutableViewport => self.clear_mutable_viewport(app),
-            ChatRebuildKind::FullscreenReturn => self.reattach_after_fullscreen(app),
-            ChatRebuildKind::VisibleScreen => self.clear(app),
+            ChatRebuildKind::MutableViewport => self.clear_mutable_viewport(),
+            ChatRebuildKind::FullscreenReturn => self.reattach_after_fullscreen(),
+            ChatRebuildKind::VisibleScreen => self.clear(),
             ChatRebuildKind::PurgeReplay(options) => self.clear_for_purge_replay(app, options),
         }
     }
@@ -771,7 +767,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
     }
 
-    fn reset_inline_terminal(&mut self, app: &mut App) {
+    fn reset_inline_terminal(&mut self) {
         if let Err(err) = self.terminal.reset_visible() {
             tracing::warn!(
                 target: crate::logging::targets::APP_RENDER,
@@ -781,7 +777,19 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 error_message = %err,
             );
         }
-        app.chat_render.invalidate_live_anchor();
+    }
+
+    /// Rows each composer part takes at `width`, laid out as the next draw would.
+    #[cfg(test)]
+    pub(super) fn composer_row_counts(&mut self, app: &mut App, width: u16) -> ComposerRowCounts {
+        let surface = Self::build_composer_surface(app, &mut self.composer_cache, width);
+        let rows = |len: usize| u16::try_from(len).unwrap_or(u16::MAX);
+        ComposerRowCounts {
+            activity: rows(surface.activity_rows.len()),
+            hints: rows(surface.hint_rows.len()),
+            editor: surface.editor.total_len_u16(),
+            footer: rows(surface.footer_rows.len()),
+        }
     }
 
     fn build_composer_surface(
@@ -790,18 +798,14 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         width: u16,
     ) -> ComposerSurface {
         let activity_rows = cache.activity.rows(app, width, crate::app::activity::now());
-        let activity_row_count = u16::try_from(activity_rows.len()).unwrap_or(u16::MAX);
         let mut hint_lines = crate::ui::input_rows::build_composer_hint_rows(app);
         if app.chat_render.viewport.is_reading() {
             hint_lines.push(crate::ui::input_rows::reading_hint_line(app));
         }
         let hint_rows = cache.hints.wrap(hint_lines, width);
-        let hint_row_count = u16::try_from(hint_rows.len()).unwrap_or(u16::MAX);
         let btw_rows = build_btw_status_rows(app, width);
-        let btw_row_count = u16::try_from(btw_rows.len()).unwrap_or(u16::MAX);
         let footer = serialize_footer_rows(app, width);
         let footer_rows = Vec::from(footer.rows);
-        let footer_row_count = u16::try_from(footer_rows.len()).unwrap_or(u16::MAX);
 
         let status_rows = app
             .composer_access()
@@ -813,21 +817,6 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             let desired_height = input::editor_height(app, width);
             ComposerEditor::TextArea { desired_height }
         };
-        let editor_row_count = editor.total_len_u16();
-
-        app.chat_render.composer.width = width;
-        app.chat_render.composer.activity_rows = activity_row_count;
-        app.chat_render.composer.hint_rows = hint_row_count;
-        app.chat_render.composer.btw_rows = btw_row_count;
-        app.chat_render.composer.editor_rows = editor_row_count;
-        app.chat_render.composer.footer_rows = footer_row_count;
-        app.chat_render.composer.total_rows = activity_row_count
-            .saturating_add(hint_row_count)
-            .saturating_add(btw_row_count)
-            .saturating_add(editor_row_count)
-            .saturating_add(footer_row_count);
-        app.chat_render.composer.caret_row = 0;
-        app.chat_render.composer.caret_col = 0;
 
         ComposerSurface { activity_rows, hint_rows, btw_rows, editor, footer_rows }
     }
@@ -932,16 +921,8 @@ struct PreparedDrawLog<'a> {
 }
 
 fn complete_draw(app: &mut App, completion: DrawCompletion) {
-    app.chat_render.live_region.anchor_valid = true;
-    app.chat_render.live_region.total_rows =
-        u16::try_from(completion.live_rows_total).unwrap_or(u16::MAX);
-    app.chat_render.live_region.hidden_rows_above =
-        u16::try_from(completion.live_rows_hidden_above).unwrap_or(u16::MAX);
-    app.chat_render.live_region.viewport_height = completion.viewport_area.height;
-    app.chat_render.live_region.last_rendered_rows =
+    app.chat_render.live_rows_visible =
         u16::try_from(completion.live_rows_visible).unwrap_or(u16::MAX);
-    app.chat_render.composer.last_rendered_rows =
-        u16::try_from(completion.composer_rows_visible).unwrap_or(u16::MAX);
 
     log_inline_viewport_draw(&InlineViewportDrawMetrics {
         viewport_area: completion.viewport_area,
@@ -1237,6 +1218,14 @@ fn excluded_row_count(
             None => 0,
         })
         .sum()
+}
+
+#[cfg(test)]
+pub(super) struct ComposerRowCounts {
+    pub(super) activity: u16,
+    pub(super) hints: u16,
+    pub(super) editor: u16,
+    pub(super) footer: u16,
 }
 
 struct ComposerSurface {
@@ -1647,7 +1636,6 @@ fn log_inline_chat_draw(summary: &InlineChatDrawSummary<'_>) {
         mode = summary.app.session_runtime.mode.as_ref().map_or_else(|| "none".to_owned(), |mode| mode.current_mode_name.clone()),
         terminal_width = summary.app.chat_render.terminal_width,
         terminal_height = summary.app.chat_render.terminal_height,
-        anchor_valid = summary.app.chat_render.live_region.anchor_valid,
         live_rows_total = summary.live_rows_total.len(),
         live_rows_mutable = summary.live_rows_mutable,
         live_rows_visible = summary.live_rows_visible.len(),

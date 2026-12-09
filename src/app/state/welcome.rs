@@ -107,7 +107,7 @@ impl App {
         }
         if changed {
             self.recompute_message_retained_bytes(0);
-            self.invalidate_layout(InvalidationLevel::MessagesFrom(0));
+            self.request_chat_repaint();
         }
     }
 }
