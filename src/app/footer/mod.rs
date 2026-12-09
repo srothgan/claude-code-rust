@@ -279,5 +279,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "footer/layout_audit_tests.rs"]
+#[path = "layout_audit_tests.rs"]
 mod audit_tests;

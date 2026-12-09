@@ -673,7 +673,6 @@ fn live_turn_view_submissions_open_the_requested_pane_and_preserve_response_owne
     }
 }
 
-#[path = "tests/completion_audit.rs"]
 mod completion_audit;
 
 mod submission_audit;

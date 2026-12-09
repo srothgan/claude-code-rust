@@ -94,7 +94,7 @@ Times are mean microseconds per event. `growth` divides the frame mean of the la
 
 Absolute times depend on the machine and its load. Compare runs made back to back on the same machine, and rerun a scenario that moves without a related change. The benchmark does not cover the bridge or the real stdout path: frame times include the `TestIo` backend recording cells, not console writes. The [end-to-end benchmark](#end-to-end-performance) covers those. Check changes to terminal output manually in Windows Terminal, conhost and a Unix terminal.
 
-Caches that make frames cheaper must not change what is drawn. Pair each one with a test that compares cached and uncached output, as `cached_code_rows_match_uncached_layout_while_a_fence_streams` in [markdown.rs](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown.rs) does for streaming code fences.
+Caches that make frames cheaper must not change what is drawn. Pair each one with a test that compares cached and uncached output, as `cached_code_rows_match_uncached_layout_while_a_fence_streams` in [markdown.rs](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown/mod.rs) does for streaming code fences.
 
 ## End-to-end performance
 

@@ -28,7 +28,7 @@ The transcript survives changes in terminal width. Row layout and native scrollb
 
 ## Streaming render cost
 
-A frame's cost must not grow with the transcript or with the block being streamed. Work that would grow, such as laying out committed history or re-rendering the completed lines of a code block, is skipped or cached. A cache must draw exactly the rows a full layout draws, and must fall back to a full layout when its input changes in a way it does not track. [Render benchmark](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session_render_bench.rs) [Markdown layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown.rs) [Rendering performance](testing.md#rendering-performance)
+A frame's cost must not grow with the transcript or with the block being streamed. Work that would grow, such as laying out committed history or re-rendering the completed lines of a code block, is skipped or cached. A cache must draw exactly the rows a full layout draws, and must fall back to a full layout when its input changes in a way it does not track. [Render benchmark](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session_render_bench.rs) [Markdown layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown/mod.rs) [Rendering performance](testing.md#rendering-performance)
 
 ## Resize replay
 
