@@ -412,7 +412,7 @@ fn deliver(app: &mut crate::app::App, payload: Value) {
 }
 fn tool<'a>(app: &'a crate::app::App, id: &str) -> &'a crate::app::ToolCallInfo {
     let (mi, bi) = app.lookup_tool_call(id).expect("identified tool");
-    let crate::app::MessageBlock::ToolCall(tool) = &app.transcript.messages[mi].blocks[bi] else {
+    let crate::app::MessageBlock::ToolCall(tool) = &app.transcript.messages()[mi].blocks[bi] else {
         panic!("tool block")
     };
     tool
@@ -615,7 +615,7 @@ fn read_results_replace_warmed_target_cards_and_preserve_exact_source() {
     use crate::agent::events::ClientEvent;
     use crate::agent::wire::{BridgeEvent, EventEnvelope};
     use crate::app::{App, MessageBlock};
-    use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
+    use crate::ui::inline_chat_rows::serialize_live_rows_now;
 
     let mut app = App::test_default();
     app.session_runtime.activate_session("mapping-session".into());
@@ -655,12 +655,8 @@ fn read_results_replace_warmed_target_cards_and_preserve_exact_source() {
         );
         let (mi, bi) = app.lookup_tool_call("read-1").expect("Read card");
         for width in [24, 80] {
-            let rendered = serialize_live_rows_with_boundaries_excluding(
-                &mut app,
-                width,
-                &std::collections::BTreeSet::new(),
-                None,
-            );
+            let rendered =
+                serialize_live_rows_now(&mut app, width, &std::collections::BTreeSet::new());
             let segment = rendered
                 .segments()
                 .iter()
@@ -682,7 +678,7 @@ fn read_results_replace_warmed_target_cards_and_preserve_exact_source() {
                     line.split_whitespace().collect::<Vec<_>>().ends_with(&["60", "#", "Notes"]),
                     "line number belongs to source: {line}"
                 );
-                let MessageBlock::ToolCall(tc) = &app.transcript.messages[mi].blocks[bi] else {
+                let MessageBlock::ToolCall(tc) = &app.transcript.messages()[mi].blocks[bi] else {
                     panic!("expected Read card")
                 };
                 let [

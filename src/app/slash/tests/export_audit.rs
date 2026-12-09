@@ -67,7 +67,7 @@ fn disconnected_export_reports_the_cause_and_creates_no_output() {
     submit(&mut app, "/export");
     assert_eq!(app.status, AppStatus::Ready);
     assert!(app.history_export.is_none());
-    let message = app.transcript.messages.last().expect("connection feedback");
+    let message = app.transcript.messages().last().expect("connection feedback");
     assert_eq!(message.role, MessageRole::System(Some(SystemSeverity::Error)));
     assert!(message.blocks.iter().any(|b| matches!(b, MessageBlock::Text(t) if t.text.contains("export") && t.text.contains("not connected"))));
     assert!(std::fs::read_dir(home.path()).expect("output directory").next().is_none());
@@ -148,7 +148,7 @@ async fn only_the_matching_export_error_releases_input_and_failed_exports_can_be
         assert!(app.history_export.is_none());
         assert_eq!(app.status, AppStatus::Ready);
         assert!(!home.path().join("out.md").exists());
-        assert!(app.transcript.messages.iter().flat_map(|m| &m.blocks).any(|b| matches!(b, MessageBlock::Notice(n) if n.severity == SystemSeverity::Error && n.text.text.contains("saved-history read denied"))));
+        assert!(app.transcript.messages().iter().flat_map(|m| &m.blocks).any(|b| matches!(b, MessageBlock::Notice(n) if n.severity == SystemSeverity::Error && n.text.text.contains("saved-history read denied"))));
         submit(&mut app, "/export retry.md");
         let retry = request(&mut commands).await;
         assert_ne!(retry, id);

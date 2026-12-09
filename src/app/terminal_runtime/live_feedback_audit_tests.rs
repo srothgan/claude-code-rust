@@ -42,9 +42,9 @@ fn admit(f: &mut SessionFixture, rx: &mut crate::agent::client::CommandReceiver)
     verb
 }
 fn activity(f: &mut SessionFixture) -> Vec<String> {
-    let count = ChatTerminalSession::build_composer_surface(&mut f.app, 120).activity_rows.len();
+    let count = ChatTerminalSession::build_composer_surface(&mut f.app, &mut ComposerCache::default(), 120).activity_rows.len();
     let start = usize::from(
-        f.session.terminal.rendered_area().y + f.app.chat_render.live_region.last_rendered_rows,
+        f.session.terminal.rendered_area().y + f.app.chat_render.live_rows_visible,
     );
     f.io.screen_rows().into_iter().skip(start).take(count).collect()
 }
@@ -237,7 +237,7 @@ fn activity_content_recovers_across_widths_and_tip_preferences_without_duplicate
     let verb = admit(&mut f, &mut commands);
     event(&mut f, model::SessionUpdate::AgentActivityUpdate(model::AgentActivityPhase::Thinking));
     for width in [0, 1, 2, 12, 120, 12, 120] {
-        let rows = crate::ui::activity_rows::build_activity_rows(
+        let rows = crate::ui::activity_rows::ActivityRowsCache::default().rows(
             &f.app,
             width,
             crate::app::activity::now(),
@@ -276,7 +276,7 @@ fn compaction_guidance_and_admitted_cancellation_preserve_draft_and_history() {
     let _clock = Clock::at(Instant::now());
     let (mut f, mut commands) = fixture();
     f.app.input.set_text("UNSENT_DRAFT");
-    let ids: Vec<_> = f.app.transcript.messages.iter().map(|m| m.id).collect();
+    let ids: Vec<_> = f.app.transcript.messages().iter().map(|m| m.id).collect();
     event(&mut f, model::SessionUpdate::CompactionUpdate(model::CompactionUpdate::Started));
     f.settle();
     let heading = crate::ui::inline_chat_rows::assistant_role_label_line().to_string();
@@ -284,7 +284,7 @@ fn compaction_guidance_and_admitted_cancellation_preserve_draft_and_history() {
     assert_eq!(compacting[0].trim_end(), heading.trim_end());
     let rows = compacting.join(" ");
     assert!(rows.contains("Compacting") && rows.contains("drafting") && rows.contains("sending"));
-    assert_eq!(f.app.transcript.messages.iter().map(|m| m.id).collect::<Vec<_>>(), ids);
+    assert_eq!(f.app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>(), ids);
     event(
         &mut f,
         model::SessionUpdate::CompactionUpdate(model::CompactionUpdate::Finished {

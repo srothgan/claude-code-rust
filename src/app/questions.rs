@@ -539,13 +539,13 @@ mod tests {
         prompt: model::QuestionPrompt,
         focused: bool,
     ) -> oneshot::Receiver<model::RequestQuestionResponse> {
-        let msg_idx = app.transcript.messages.len();
-        app.transcript.messages.push(assistant_tool_msg(test_tool_call(tool_id)));
+        let msg_idx = app.transcript.messages().len();
+        app.push_message_tracked(assistant_tool_msg(test_tool_call(tool_id)));
         app.index_tool_call(tool_id.to_owned(), msg_idx, 0);
 
         let (tx, rx) = oneshot::channel();
         if let Some(MessageBlock::ToolCall(tc)) =
-            app.transcript.messages.get_mut(msg_idx).and_then(|m| m.blocks.get_mut(0))
+            app.transcript.messages_mut().get_mut(msg_idx).and_then(|m| m.blocks.get_mut(0))
         {
             tc.pending_question = Some(InlineQuestion {
                 idle_timeout: None,
@@ -590,8 +590,11 @@ mod tests {
             app.claim_focus_target(FocusTarget::Permission);
             let started = Instant::now();
             let (mi, bi) = app.lookup_tool_call("idle-question").expect("tool");
-            let Some(MessageBlock::ToolCall(tool)) =
-                app.transcript.messages.get_mut(mi).and_then(|message| message.blocks.get_mut(bi))
+            let Some(MessageBlock::ToolCall(tool)) = app
+                .transcript
+                .messages_mut()
+                .get_mut(mi)
+                .and_then(|message| message.blocks.get_mut(bi))
             else {
                 panic!("tool");
             };

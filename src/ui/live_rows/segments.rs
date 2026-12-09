@@ -10,11 +10,21 @@ use crate::app::HistoryOutputId;
 pub(crate) struct SerializedLiveRows {
     rows: Vec<Line<'static>>,
     segments: Vec<LiveRowSegment>,
+    /// The rows depend on the frame time, so the same inputs at a later time can differ.
+    reads_clock: bool,
 }
 
 impl SerializedLiveRows {
     pub(crate) fn new(rows: Vec<Line<'static>>, segments: Vec<LiveRowSegment>) -> Self {
-        Self { rows, segments }
+        Self { rows, segments, reads_clock: false }
+    }
+
+    pub(crate) fn mark_reads_clock(&mut self) {
+        self.reads_clock = true;
+    }
+
+    pub(crate) const fn reads_clock(&self) -> bool {
+        self.reads_clock
     }
 
     pub(crate) fn append(&mut self, mut next: Self) {
@@ -36,6 +46,7 @@ impl SerializedLiveRows {
         }
         self.rows.append(&mut next.rows);
         self.segments.append(&mut next.segments);
+        self.reads_clock |= next.reads_clock;
     }
 
     /// A preceding mutable segment prevents later chunks from entering scrollback.
@@ -50,7 +61,7 @@ impl SerializedLiveRows {
         rows: Vec<Line<'static>>,
         segments: Vec<LiveRowSegment>,
     ) -> Self {
-        Self { rows, segments }
+        Self::new(rows, segments)
     }
 
     pub(crate) fn rows(&self) -> &[Line<'static>] {

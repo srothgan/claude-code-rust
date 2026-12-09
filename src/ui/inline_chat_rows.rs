@@ -40,19 +40,19 @@ enum AssistantInlineItemKind {
     Tool,
 }
 
-pub(crate) fn serialize_live_rows_with_boundaries_excluding(
+/// Serializes the live rows at the current time without interruption.
+#[cfg(test)]
+pub(crate) fn serialize_live_rows_now(
     app: &mut App,
     width: u16,
     excluded_ids: &BTreeSet<HistoryOutputId>,
-    control: Option<&LayoutControl<'_>>,
 ) -> SerializedLiveRows {
-    let uninterrupted = LayoutControl::uninterrupted();
     serialize_live_rows_at(
         app,
         width,
         excluded_ids,
         Instant::now(),
-        control.unwrap_or(&uninterrupted),
+        &LayoutControl::uninterrupted(),
     )
 }
 
@@ -109,31 +109,20 @@ impl LiveRowsCursor {
         if self.detached_done || control.cancelled() {
             return None;
         }
+        if self.assistant.is_none() {
+            self.skip_committed_messages(app, width, excluded_ids, control);
+        }
         let current_mode_id =
             app.session_runtime.mode.as_ref().map(|mode| mode.current_mode_id.clone());
         let mut rows = Vec::new();
         let mut row_boundaries = Vec::new();
-        if self.next_message < app.transcript.messages.len() {
+        // The welcome hello animates and holds the welcome back by time; nothing else reads `now`.
+        let mut reads_clock = false;
+        if self.next_message < app.transcript.messages().len() {
             let msg_idx = self.next_message;
-            let role = app.transcript.messages[msg_idx].role.clone();
+            let role = app.transcript.messages()[msg_idx].role.clone();
             let block_kind = message_block_kind(&role);
             let rendered_message = match role {
-                MessageRole::Assistant
-                    if self.assistant.is_none()
-                        && assistant_message_is_committed(app, msg_idx, excluded_ids) =>
-                {
-                    #[cfg(all(test, debug_assertions))]
-                    assert_committed_assistant_renders_nothing(
-                        app,
-                        msg_idx,
-                        width,
-                        excluded_ids,
-                        self.previous_block_kind,
-                        control,
-                    );
-                    self.next_message += 1;
-                    RenderedMessageRows::skipped_transcript_content()
-                }
                 MessageRole::Assistant => {
                     let assistant = self.assistant.get_or_insert_with(|| {
                         Box::new(AssistantRowsCursor::new(
@@ -141,6 +130,7 @@ impl LiveRowsCursor {
                             msg_idx,
                             excluded_ids,
                             self.previous_block_kind,
+                            self.now,
                             control,
                         ))
                     });
@@ -153,6 +143,7 @@ impl LiveRowsCursor {
                 }
                 MessageRole::Welcome => {
                     self.next_message += 1;
+                    reads_clock = true;
                     render_welcome_live_rows(app, msg_idx, width, excluded_ids, self.now)
                 }
                 MessageRole::User | MessageRole::System(_) => {
@@ -189,7 +180,62 @@ impl LiveRowsCursor {
             return None;
         }
         let segments = live_boundaries_to_segments(row_boundaries, rows.len());
-        Some(SerializedLiveRows::new(rows, segments))
+        let mut serialized = SerializedLiveRows::new(rows, segments);
+        if reads_clock {
+            serialized.mark_reads_clock();
+        }
+        Some(serialized)
+    }
+}
+
+impl LiveRowsCursor {
+    /// Steps over messages whose rows are all in scrollback without building their rows, keeping
+    /// `previous_block_kind` as rendering them would. Every frame walks the whole transcript, so
+    /// this path only does set lookups.
+    #[cfg_attr(not(all(test, debug_assertions)), allow(unused_variables))]
+    fn skip_committed_messages(
+        &mut self,
+        app: &mut App,
+        width: u16,
+        excluded_ids: &BTreeSet<HistoryOutputId>,
+        control: &LayoutControl<'_>,
+    ) {
+        while let Some(message) = app.transcript.messages().get(self.next_message) {
+            let block_kind = message_block_kind(&message.role);
+            if !message_is_committed(app, self.next_message, excluded_ids) {
+                return;
+            }
+            #[cfg(all(test, debug_assertions))]
+            if block_kind == TopLevelInlineBlockKind::Assistant {
+                assert_committed_assistant_renders_nothing(
+                    app,
+                    self.next_message,
+                    width,
+                    excluded_ids,
+                    self.previous_block_kind,
+                    self.now,
+                    control,
+                );
+            }
+            self.previous_block_kind = Some(block_kind);
+            self.next_message += 1;
+        }
+    }
+}
+
+/// Whether the message would render nothing new because all its rows are in scrollback.
+fn message_is_committed(
+    app: &App,
+    msg_idx: usize,
+    excluded_ids: &BTreeSet<HistoryOutputId>,
+) -> bool {
+    let message = &app.transcript.messages()[msg_idx];
+    match message.role {
+        MessageRole::Assistant => assistant_message_is_committed(app, msg_idx, excluded_ids),
+        MessageRole::Welcome => excluded_ids.contains(&welcome_output_id(message)),
+        MessageRole::User | MessageRole::System(_) => {
+            excluded_ids.contains(&HistoryOutputId::Message(message.id))
+        }
     }
 }
 
@@ -200,12 +246,12 @@ fn render_welcome_live_rows(
     excluded_ids: &BTreeSet<HistoryOutputId>,
     now: Instant,
 ) -> RenderedMessageRows {
-    let ids = welcome_output_ids(&app.transcript.messages[msg_idx]);
+    let ids = welcome_output_ids(&app.transcript.messages()[msg_idx]);
     if ids_are_excluded(&ids, excluded_ids) {
         return RenderedMessageRows::skipped_transcript_content();
     }
 
-    let commit_ready = welcome::welcome_block(&app.transcript.messages[msg_idx])
+    let commit_ready = welcome::welcome_block(&app.transcript.messages()[msg_idx])
         .is_some_and(|welcome| welcome::welcome_commit_ready(app, welcome, width, now));
     RenderedMessageRows::message(
         serialize_welcome_message(app, msg_idx, width, now),
@@ -228,7 +274,7 @@ fn render_user_system_live_rows(
     excluded_ids: &BTreeSet<HistoryOutputId>,
     control: &LayoutControl<'_>,
 ) -> RenderedMessageRows {
-    let ids = vec![HistoryOutputId::Message(app.transcript.messages[msg_idx].id)];
+    let ids = vec![HistoryOutputId::Message(app.transcript.messages()[msg_idx].id)];
     if ids_are_excluded(&ids, excluded_ids) {
         return RenderedMessageRows::skipped_transcript_content();
     }
@@ -236,20 +282,20 @@ fn render_user_system_live_rows(
     // A message hosting an unanswered user dialog must stay in the live
     // (mutable) region so its chooser re-renders on focus/selection changes;
     // committing it would freeze it in immutable scrollback.
-    let commit_ready = !message_has_pending_user_dialog(&app.transcript.messages[msg_idx])
+    let commit_ready = !message_has_pending_user_dialog(&app.transcript.messages()[msg_idx])
         && (!app.config.show_message_timestamps_effective()
-            || app.transcript.messages[msg_idx]
+            || app.transcript.messages()[msg_idx]
                 .timing
                 .timestamp
                 .is_none_or(|timestamp| !timestamp.observed)
             || !matches!(app.status, AppStatus::Thinking | AppStatus::Running));
     let timestamp =
-        crate::app::presentation::timestamp_label(app, &app.transcript.messages[msg_idx]);
+        crate::app::presentation::timestamp_label(app, &app.transcript.messages()[msg_idx]);
     let mut rendered = build_user_system_message_rows(
-        &mut app.transcript.messages[msg_idx],
+        &mut app.transcript.layout_caches_mut()[msg_idx],
         MessageRenderContext::with_control(current_mode_id, width, control),
     );
-    let is_user = matches!(app.transcript.messages[msg_idx].role, MessageRole::User);
+    let is_user = matches!(app.transcript.messages()[msg_idx].role, MessageRole::User);
     if is_user {
         if let Some(timestamp) = timestamp
             && let Some(MessageRowSegment::Lines { lines }) = rendered.segments.first_mut()
@@ -298,7 +344,7 @@ fn assistant_message_is_committed(
     msg_idx: usize,
     excluded_ids: &BTreeSet<HistoryOutputId>,
 ) -> bool {
-    let message = &app.transcript.messages[msg_idx];
+    let message = &app.transcript.messages()[msg_idx];
     excluded_ids.contains(&HistoryOutputId::AssistantPadding(message.id))
         && message.blocks.iter().all(|block| match block {
             MessageBlock::Text(text) => {
@@ -331,11 +377,12 @@ fn assert_committed_assistant_renders_nothing(
     width: u16,
     excluded_ids: &BTreeSet<HistoryOutputId>,
     previous: Option<TopLevelInlineBlockKind>,
+    now: Instant,
     control: &LayoutControl<'_>,
 ) {
     let current_mode_id =
         app.session_runtime.mode.as_ref().map(|mode| mode.current_mode_id.clone());
-    let mut cursor = AssistantRowsCursor::new(app, msg_idx, excluded_ids, previous, control);
+    let mut cursor = AssistantRowsCursor::new(app, msg_idx, excluded_ids, previous, now, control);
     let mut had_transcript_content = false;
     while !cursor.finished {
         let rendered = cursor.next(app, width, current_mode_id.as_deref(), control);
@@ -375,10 +422,11 @@ impl AssistantRowsCursor {
         msg_idx: usize,
         excluded_ids: &BTreeSet<HistoryOutputId>,
         previous: Option<TopLevelInlineBlockKind>,
+        now: Instant,
         control: &LayoutControl<'_>,
     ) -> Self {
         let active_mutable = active_assistant_message_is_mutable(app, msg_idx);
-        let message = &app.transcript.messages[msg_idx];
+        let message = &app.transcript.messages()[msg_idx];
         let selection = select_unexcluded_assistant_items(
             assistant_render_items_from_message(
                 message,
@@ -408,7 +456,7 @@ impl AssistantRowsCursor {
             } else {
                 AssistantLabelVisibility::WithContent
             },
-            show_thinking: app.activity_presentation(Instant::now()).is_some_and(|p| {
+            show_thinking: app.activity_presentation(now).is_some_and(|p| {
                 p.thinking && p.heading == crate::app::activity::ActivityHeading::Assistant(msg_idx)
             }),
             active_mutable,
@@ -466,7 +514,7 @@ impl AssistantRowsCursor {
             );
         } else {
             self.finished = true;
-            let message_id = app.transcript.messages[self.msg_idx].id;
+            let message_id = app.transcript.messages()[self.msg_idx].id;
             if self.show_thinking {
                 append_assistant_thinking(
                     &mut rows,
@@ -484,7 +532,7 @@ impl AssistantRowsCursor {
                 && self.include_duration
                 && let Some(label) = crate::app::presentation::duration_label(
                     app,
-                    &app.transcript.messages[self.msg_idx],
+                    &app.transcript.messages()[self.msg_idx],
                 )
             {
                 boundaries.push(LiveRowBoundary {
@@ -513,7 +561,7 @@ impl AssistantRowsCursor {
         if self.finished && rendered.had_transcript_content && self.include_padding {
             append_assistant_bottom_padding(
                 &mut rendered,
-                app.transcript.messages[self.msg_idx].id,
+                app.transcript.messages()[self.msg_idx].id,
                 self.msg_idx,
                 width,
                 !self.active_mutable,
@@ -603,11 +651,15 @@ fn select_unexcluded_assistant_items(
 }
 
 fn welcome_output_ids(message: &ChatMessage) -> Vec<HistoryOutputId> {
+    vec![welcome_output_id(message)]
+}
+
+fn welcome_output_id(message: &ChatMessage) -> HistoryOutputId {
     message
         .blocks
         .iter()
         .find_map(|block| match block {
-            MessageBlock::Welcome(welcome) => Some(vec![HistoryOutputId::Block(welcome.id)]),
+            MessageBlock::Welcome(welcome) => Some(HistoryOutputId::Block(welcome.id)),
             MessageBlock::Text(_)
             | MessageBlock::BtwExchange(_)
             | MessageBlock::Notice(_)
@@ -616,7 +668,7 @@ fn welcome_output_ids(message: &ChatMessage) -> Vec<HistoryOutputId> {
             | MessageBlock::ImageAttachment(_)
             | MessageBlock::UserDialog(_) => None,
         })
-        .unwrap_or_else(|| vec![HistoryOutputId::Message(message.id)])
+        .unwrap_or(HistoryOutputId::Message(message.id))
 }
 
 fn serialize_welcome_message(
@@ -628,7 +680,7 @@ fn serialize_welcome_message(
     if !app.show_session_overview {
         return Vec::new();
     }
-    let Some(message) = app.transcript.messages.get(msg_idx) else {
+    let Some(message) = app.transcript.messages().get(msg_idx) else {
         return Vec::new();
     };
     let Some(MessageBlock::Welcome(welcome)) =
@@ -825,9 +877,11 @@ struct AssistantInlineLayoutState {
     pending_trailing_rows: Vec<PendingAssistantBlankRows>,
 }
 
+/// Blank rows held back until a visible row proves them internal. They keep their own
+/// styling, so a build that yields between chunks lays out the same rows as one that does not.
 struct PendingAssistantBlankRows {
     boundary: AssistantBoundaryMeta,
-    count: usize,
+    rows: Vec<Line<'static>>,
 }
 
 impl AssistantInlineLayoutState {
@@ -838,7 +892,7 @@ impl AssistantInlineLayoutState {
     ) {
         for pending in self.pending_trailing_rows.drain(..) {
             push_assistant_boundary(boundaries, pending.boundary, rows.len());
-            rows.extend(std::iter::repeat_with(Line::default).take(pending.count));
+            rows.extend(pending.rows);
         }
     }
 }
@@ -1040,7 +1094,7 @@ fn append_detached_tool_interactions(
         .iter()
         .filter_map(|id| {
             let (mi, bi) = app.lookup_tool_call(id)?;
-            match &app.transcript.messages[mi].blocks[bi] {
+            match &app.transcript.messages()[mi].blocks[bi] {
                 MessageBlock::ToolCall(tool) if tool.has_frozen_launch() => {
                     Some((id.clone(), mi, bi))
                 }
@@ -1491,9 +1545,9 @@ fn frame_assistant_rows(
         })
         .collect::<Vec<_>>();
     if show_marker {
-        let label_id = HistoryOutputId::AssistantLabel(app.transcript.messages[msg_idx].id);
+        let label_id = HistoryOutputId::AssistantLabel(app.transcript.messages()[msg_idx].id);
         let timestamp_ready = !app.config.show_message_timestamps_effective()
-            || app.transcript.messages[msg_idx]
+            || app.transcript.messages()[msg_idx]
                 .timing
                 .timestamp
                 .is_some_and(|timestamp| !timestamp.observed)
@@ -1520,7 +1574,7 @@ fn frame_assistant_rows(
     );
     if show_marker
         && let Some(timestamp) =
-            crate::app::presentation::timestamp_label(app, &app.transcript.messages[msg_idx])
+            crate::app::presentation::timestamp_label(app, &app.transcript.messages()[msg_idx])
         && let Some(padding) = rendered.rows.first_mut()
     {
         *padding = message_layout::timestamp_row(&timestamp, width, None);
@@ -1537,11 +1591,14 @@ fn append_rendered_assistant_item(
 ) {
     state.pending_blank_lines += leading_blank_lines;
     let trailing = rendered.iter().rev().take_while(|row| line_is_blank(row)).count();
-    rendered.truncate(rendered.len() - trailing);
+    let trailing_rows = rendered.split_off(rendered.len() - trailing);
     if rendered.is_empty() {
-        if trailing > 0 {
-            let count = std::mem::take(&mut state.pending_blank_lines) + trailing;
-            state.pending_trailing_rows.push(PendingAssistantBlankRows { boundary, count });
+        if !trailing_rows.is_empty() {
+            let mut rows: Vec<_> = std::iter::repeat_with(Line::default)
+                .take(std::mem::take(&mut state.pending_blank_lines))
+                .collect();
+            rows.extend(trailing_rows);
+            state.pending_trailing_rows.push(PendingAssistantBlankRows { boundary, rows });
         }
         return;
     }
@@ -1556,8 +1613,10 @@ fn append_rendered_assistant_item(
     state.has_body_content = true;
     state.has_visible_content = true;
     rows.extend(rendered);
-    if trailing > 0 {
-        state.pending_trailing_rows.push(PendingAssistantBlankRows { boundary, count: trailing });
+    if !trailing_rows.is_empty() {
+        state
+            .pending_trailing_rows
+            .push(PendingAssistantBlankRows { boundary, rows: trailing_rows });
     }
 }
 
@@ -1575,6 +1634,15 @@ fn push_assistant_boundary(
     boundary: AssistantBoundaryMeta,
     start_row: usize,
 ) {
+    // A build that yields lays one item out in several chunks; they stay one segment.
+    if boundaries.last().is_some_and(|last| {
+        last.ids == boundary.ids
+            && last.msg_idx == boundary.msg_idx
+            && last.block_idx == boundary.block_idx
+            && last.kind == boundary.kind
+    }) {
+        return;
+    }
     boundaries.push(LiveRowBoundary {
         ids: boundary.ids,
         msg_idx: boundary.msg_idx,
@@ -1631,7 +1699,7 @@ fn render_canonical_btw_rows(
 ) -> Vec<Line<'static>> {
     let Some(MessageBlock::BtwExchange(exchange)) = app
         .transcript
-        .messages
+        .layout_caches_mut()
         .get_mut(msg_idx)
         .and_then(|message| message.blocks.get_mut(block_idx))
     else {
@@ -1671,7 +1739,7 @@ fn render_canonical_tool_rows(
     let show_duration = app.config.show_turn_duration_effective();
     let Some(block) = app
         .transcript
-        .messages
+        .layout_caches_mut()
         .get_mut(msg_idx)
         .and_then(|message| message.blocks.get_mut(block_idx))
     else {
@@ -1707,7 +1775,7 @@ fn render_canonical_tool_rows(
         && let Some(timing) =
             tc.output_metadata.as_ref().and_then(|metadata| metadata.timing.as_ref())
     {
-        rows.push(Line::from(Span::styled(
+        let elapsed = Line::from(Span::styled(
             format!(
                 "  {}{}",
                 if timing.source == crate::agent::model::ToolTimingSource::Progress {
@@ -1720,17 +1788,19 @@ fn render_canonical_tool_rows(
                 ))
             ),
             Style::default().fg(theme::DIM),
-        )));
+        ));
+        let uninterrupted = LayoutControl::uninterrupted();
+        rows.extend(super::wrap::wrap_lines_with_control(
+            &[elapsed],
+            render_context.width,
+            render_context.tool_render_context.control.unwrap_or(&uninterrupted),
+        ));
     }
     if interaction && finished {
         tc.cache.evict_cached_render();
     }
-    let uninterrupted = LayoutControl::uninterrupted();
-    super::wrap::wrap_lines_with_control(
-        &rows,
-        render_context.width,
-        render_context.tool_render_context.control.unwrap_or(&uninterrupted),
-    )
+    // Tool rows arrive as final physical rows; only the elapsed line is laid out here.
+    rows
 }
 
 pub(crate) fn assistant_role_label_line() -> Line<'static> {
@@ -1777,13 +1847,13 @@ mod tests {
         let mut tool = tool_call_block("hidden-mid-replay", false);
         let MessageBlock::ToolCall(tc) = &mut tool else { unreachable!() };
         tc.content = vec![model::ToolCallContent::from("STALE BODY")];
-        app.transcript.messages.push(assistant_blocks_message(vec![tool]));
+        app.push_message_tracked(assistant_blocks_message(vec![tool]));
         let mut cursor = super::LiveRowsCursor::new(std::time::Instant::now());
         let control = super::LayoutControl::new(&|| false);
         let title = cursor.next(&mut app, 80, &BTreeSet::new(), &control).unwrap();
         assert!(!title.rows().is_empty());
         assert!(!title.rows().iter().any(|row| row.to_string().contains("STALE BODY")));
-        let MessageBlock::ToolCall(tc) = &mut app.transcript.messages[0].blocks[0] else {
+        let MessageBlock::ToolCall(tc) = &mut app.transcript.messages_mut()[0].blocks[0] else {
             unreachable!()
         };
         tc.parent_tool_use_id = Some("parent-agent".into());
@@ -1797,9 +1867,56 @@ mod tests {
         );
     }
 
-    use super::{
-        LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_with_boundaries_excluding,
-    };
+    use super::{LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_now};
+
+    /// A spinner frame changes only tool titles, so its layout work must not grow with
+    /// the card bodies: each body is wrapped once per source revision and width.
+    #[test]
+    fn spinner_frames_lay_out_tool_titles_without_rewrapping_unchanged_bodies() {
+        fn edit_cards(body_lines: usize) -> App {
+            let mut app = App::test_default();
+            let blocks = (0..5)
+                .map(|card| {
+                    let mut tool = crate::app::test_support::named_tool_call_info(
+                        &format!("edit-{card}"),
+                        "Edit",
+                        model::ToolCallStatus::InProgress,
+                    );
+                    let source = (0..body_lines)
+                        .map(|line| {
+                            format!(
+                                "    let value_{line} = compute({line});
+"
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .concat();
+                    tool.content = vec![model::ToolCallContent::Diff(model::Diff::new(
+                        format!("src/file_{card}.rs"),
+                        source,
+                    ))];
+                    MessageBlock::ToolCall(Box::new(tool))
+                })
+                .collect();
+            app.push_message_tracked(assistant_blocks_message(blocks));
+            app
+        }
+        fn spinner_frame_layouts(app: &mut App) -> (Vec<String>, usize) {
+            app.spinner_frame = 0;
+            let cold = line_texts(&serialize_live_rows(app, 80));
+            app.spinner_frame = 1;
+            let (warm, work) =
+                crate::ui::wrap::test_work::measure(|| line_texts(&serialize_live_rows(app, 80)));
+            assert_ne!(cold, warm, "the spinner frame must reach the tool titles");
+            assert_eq!(cold.len(), warm.len());
+            (warm, work.layouts)
+        }
+
+        let (short_rows, short) = spinner_frame_layouts(&mut edit_cards(2));
+        let (long_rows, long) = spinner_frame_layouts(&mut edit_cards(7));
+        assert_eq!(long_rows.len(), short_rows.len() + 5 * 5, "bodies differ in size");
+        assert_eq!(short, long, "spinner frames re-wrapped unchanged tool bodies");
+    }
 
     use crate::agent::model;
     use crate::app::{
@@ -1827,7 +1944,7 @@ mod tests {
     }
 
     fn serialize_all_rows_with_boundaries(app: &mut App, width: u16) -> SerializedLiveRows {
-        serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None)
+        serialize_live_rows_now(app, width, &BTreeSet::new())
     }
 
     fn user_text_message(text: &str) -> ChatMessage {
@@ -1853,8 +1970,8 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let mut app = App::test_default();
-        app.transcript.messages.push(user_text_message(&source));
-        app.transcript.messages.push(assistant_text_message("Reply"));
+        app.push_message_tracked(user_text_message(&source));
+        app.push_message_tracked(assistant_text_message("Reply"));
 
         for width in [80, 8, 12, 80] {
             let serialized = serialize_all_rows_with_boundaries(&mut app, width);
@@ -1889,7 +2006,7 @@ mod tests {
                         .all(|column| { buffer[(column, row)].bg == ratatui::style::Color::Reset })
                 );
             }
-            let MessageBlock::Text(text) = &app.transcript.messages[0].blocks[0] else {
+            let MessageBlock::Text(text) = &app.transcript.messages()[0].blocks[0] else {
                 panic!("user text");
             };
             assert_eq!(text.text, source);
@@ -1899,7 +2016,7 @@ mod tests {
     #[test]
     fn committed_agent_prefix_owns_its_marker_but_bottom_padding_waits_for_completion() {
         let mut app = App::test_default();
-        app.transcript.messages.push(assistant_blocks_message(vec![
+        app.push_message_tracked(assistant_blocks_message(vec![
             MessageBlock::Text(
                 TextBlock::from_complete("Stable prefix")
                     .with_trailing_spacing(TextBlockSpacing::ParagraphBreak),
@@ -1917,11 +2034,13 @@ mod tests {
             .filter(|segment| segment.commit_ready)
             .flat_map(|segment| segment.ids.iter().cloned())
             .collect::<BTreeSet<_>>();
-        assert!(excluded.contains(&HistoryOutputId::AssistantLabel(app.transcript.messages[0].id)));
         assert!(
-            !excluded.contains(&HistoryOutputId::AssistantPadding(app.transcript.messages[0].id))
+            excluded.contains(&HistoryOutputId::AssistantLabel(app.transcript.messages()[0].id))
         );
-        let tail = serialize_live_rows_with_boundaries_excluding(&mut app, 40, &excluded, None);
+        assert!(
+            !excluded.contains(&HistoryOutputId::AssistantPadding(app.transcript.messages()[0].id))
+        );
+        let tail = serialize_live_rows_now(&mut app, 40, &excluded);
         assert!(
             !line_texts(tail.rows())
                 .iter()
@@ -1929,7 +2048,7 @@ mod tests {
         );
         assert!(line_texts(tail.rows()).iter().any(|row| row == "   Streaming tail"));
         app.status = AppStatus::Ready;
-        let complete = serialize_live_rows_with_boundaries_excluding(&mut app, 40, &excluded, None);
+        let complete = serialize_live_rows_now(&mut app, 40, &excluded);
         assert_eq!(complete.stable_row_count(), complete.rows().len());
         let padding = complete
             .segments()
@@ -1937,7 +2056,7 @@ mod tests {
             .find(|segment| {
                 segment
                     .ids
-                    .contains(&HistoryOutputId::AssistantPadding(app.transcript.messages[0].id))
+                    .contains(&HistoryOutputId::AssistantPadding(app.transcript.messages()[0].id))
             })
             .unwrap();
         assert!(padding.commit_ready);
@@ -1985,7 +2104,7 @@ mod tests {
             "long query ".repeat(500),
             "```unsupported-title-language\nignored\n```\n".repeat(100)
         );
-        app.transcript.messages.push(assistant_blocks_message(vec![
+        app.push_message_tracked(assistant_blocks_message(vec![
             named_tool_call_block("shell-title", &command, "Bash"),
             named_tool_call_block("read-title", &read_title, "Read"),
             named_tool_call_block("mcp-title", &mcp_title, "mcp__docs__search"),
@@ -2018,7 +2137,8 @@ mod tests {
         assert_eq!(replay.rows(), rendered.rows());
 
         for (idx, source) in [(0, &command), (1, &read_title), (2, &mcp_title)] {
-            let MessageBlock::ToolCall(tool) = &mut app.transcript.messages[0].blocks[idx] else {
+            let MessageBlock::ToolCall(tool) = &mut app.transcript.messages_mut()[0].blocks[idx]
+            else {
                 unreachable!("seeded tool block")
             };
             assert_eq!(&tool.title, source);
@@ -2029,7 +2149,7 @@ mod tests {
         let restored = serialize_all_rows_with_boundaries(&mut app, 100);
         assert_eq!(restored.rows(), rendered.rows());
         for (idx, source) in [(0, &command), (1, &read_title), (2, &mcp_title)] {
-            let MessageBlock::ToolCall(tool) = &app.transcript.messages[0].blocks[idx] else {
+            let MessageBlock::ToolCall(tool) = &app.transcript.messages()[0].blocks[idx] else {
                 unreachable!("seeded tool block")
             };
             assert_eq!(
@@ -2040,7 +2160,7 @@ mod tests {
 
         let confirmed: BTreeSet<_> =
             restored.segments().iter().flat_map(|segment| segment.ids.iter().cloned()).collect();
-        let live = serialize_live_rows_with_boundaries_excluding(&mut app, 100, &confirmed, None);
+        let live = serialize_live_rows_now(&mut app, 100, &confirmed);
         assert!(live.rows().is_empty(), "confirmed tool titles must not reappear in live output");
     }
 
@@ -2099,7 +2219,7 @@ mod tests {
     fn user_paragraphs_stay_separate_from_the_streaming_reply_after_resize() {
         let mut app = App::test_default();
         app.push_message_tracked(user_text_message("hello hello hello hello\n\nhow are you"));
-        app.transcript.messages.push(assistant_text_message("live reply"));
+        app.push_message_tracked(assistant_text_message("live reply"));
         app.bind_active_turn_assistant(1);
         app.status = AppStatus::Running;
 
@@ -2136,7 +2256,7 @@ mod tests {
         let table = TextBlock::from_complete(">");
         let table_id = table.id;
         let mut app = App::test_default();
-        app.transcript.messages.push(assistant_blocks_message(vec![
+        app.push_message_tracked(assistant_blocks_message(vec![
             MessageBlock::Text(first),
             MessageBlock::Text(table),
         ]));
@@ -2151,13 +2271,13 @@ mod tests {
             .collect::<BTreeSet<_>>();
         assert!(committed.contains(&HistoryOutputId::Block(first_id)));
         assert!(!committed.contains(&HistoryOutputId::Block(table_id)));
-        let MessageBlock::Text(table) = &mut app.transcript.messages[0].blocks[1] else {
+        let MessageBlock::Text(table) = &mut app.transcript.messages_mut()[0].blocks[1] else {
             panic!("table block")
         };
         table.text = "> Name | Value\n> --- | ---\n> red | one\n".to_owned();
         table.cache.invalidate();
 
-        let live = serialize_live_rows_with_boundaries_excluding(&mut app, 36, &committed, None);
+        let live = serialize_live_rows_now(&mut app, 36, &committed);
         let table = live
             .segments()
             .iter()
@@ -2194,7 +2314,7 @@ mod tests {
         let message = assistant_blocks_message(vec![done, running]);
         let message_id = message.id;
         let mut app = App::test_default();
-        app.transcript.messages.push(message);
+        app.push_message_tracked(message);
         app.bind_active_turn_assistant(0);
         app.status = AppStatus::Running;
         let excluded_ids = BTreeSet::from([
@@ -2202,8 +2322,7 @@ mod tests {
             HistoryOutputId::ToolCall("done-tool".to_owned()),
         ]);
 
-        let serialized =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 120, &excluded_ids, None);
+        let serialized = serialize_live_rows_now(&mut app, 120, &excluded_ids);
         let text = line_texts(serialized.rows());
 
         assert!(!text.iter().any(|line| line.starts_with(" ●")));
@@ -2219,9 +2338,7 @@ mod tests {
     #[test]
     fn thinking_keeps_completed_body_committable_and_survives_committed_body_exclusion() {
         let mut app = App::test_default();
-        app.transcript
-            .messages
-            .push(assistant_blocks_message(vec![tool_call_block("done", false)]));
+        app.push_message_tracked(assistant_blocks_message(vec![tool_call_block("done", false)]));
         app.bind_active_turn_assistant(0);
         app.status = AppStatus::Thinking;
         let serialized = serialize_all_rows_with_boundaries(&mut app, 120);
@@ -2238,17 +2355,17 @@ mod tests {
             .filter(|segment| segment.commit_ready)
             .flat_map(|segment| segment.ids.iter().cloned())
             .collect();
-        let remaining =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 120, &excluded, None);
+        let remaining = serialize_live_rows_now(&mut app, 120, &excluded);
         assert_eq!(remaining.stable_row_count(), 0);
         assert!(line_texts(remaining.rows()).iter().any(|row| row.contains("Thinking…")));
         assert!(!line_texts(remaining.rows()).iter().any(|row| row.contains("Child Tool")));
         app.status = AppStatus::Running;
         assert!(
-            serialize_live_rows_with_boundaries_excluding(&mut app, 120, &excluded, None)
-                .rows()
-                .iter()
-                .all(|row| line_text(row).trim().is_empty())
+            serialize_live_rows_now(&mut app, 120, &excluded).rows().iter().all(|row| line_text(
+                row
+            )
+            .trim()
+            .is_empty())
         );
         app.status = AppStatus::Ready;
         let completed = serialize_all_rows_with_boundaries(&mut app, 120);

@@ -42,7 +42,6 @@ pub fn set_surface_mode(app: &mut App, next: SurfaceMode) {
     clear_transient_view_state(app);
     app.surface_mode = next;
     app.surface_dirty.mark_view_transition(previous_surface, next);
-    app.chat_render.invalidate_live_anchor();
     if let TerminalLifecycleState::Running(_) = app.terminal_lifecycle {
         app.terminal_lifecycle = TerminalLifecycleState::Running(next);
     }

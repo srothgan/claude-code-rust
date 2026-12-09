@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_with_boundaries_excluding,
-};
+use super::{LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_now};
 use crate::agent::{events::ClientEvent, model};
 use crate::app::test_support::{app_with_connection, deliver_update};
 use crate::app::{App, AppStatus, HistoryOutputId, MessageBlock, ToolCallScope};
@@ -11,7 +9,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 fn rows(app: &mut App) -> SerializedLiveRows {
-    serialize_live_rows_with_boundaries_excluding(app, 100, &BTreeSet::new(), None)
+    serialize_live_rows_now(app, 100, &BTreeSet::new())
 }
 fn card(app: &mut App, id: &str) -> Vec<Line<'static>> {
     let rendered = rows(app);
@@ -355,7 +353,7 @@ fn interleaved_tool_results_keep_their_source_order_through_turn_completion() {
     chunk(&mut app, "Earlier committed history");
     complete(&mut app);
     let history = rows(&mut app);
-    let old_id = app.transcript.messages[0].id;
+    let old_id = app.transcript.messages()[0].id;
     deliver_update(&mut app, model::SessionUpdate::AgentResponseStarted);
     chunk(&mut app, "Before ");
     chunk(&mut app, "alpha");
@@ -364,7 +362,7 @@ fn interleaved_tool_results_keep_their_source_order_through_turn_completion() {
     admit(&mut app, "beta", "UnknownTool", "Beta tool title", "Beta pending body");
     chunk(&mut app, "After beta");
     let owner = app.active_turn_assistant_idx().unwrap();
-    let reply_id = app.transcript.messages[owner].id;
+    let reply_id = app.transcript.messages()[owner].id;
     let _ = rows(&mut app);
     patch(
         &mut app,
@@ -381,9 +379,9 @@ fn interleaved_tool_results_keep_their_source_order_through_turn_completion() {
             .content(vec!["Alpha completed sentinel".into()]),
     );
     complete(&mut app);
-    assert_eq!(app.transcript.messages[0].id, old_id);
-    assert_eq!(app.transcript.messages[owner].id, reply_id);
-    let sequence: Vec<_> = app.transcript.messages[owner]
+    assert_eq!(app.transcript.messages()[0].id, old_id);
+    assert_eq!(app.transcript.messages()[owner].id, reply_id);
+    let sequence: Vec<_> = app.transcript.messages()[owner]
         .blocks
         .iter()
         .filter_map(|block| match block {
@@ -465,8 +463,11 @@ fn terminal_tool_results_do_not_infer_a_new_activity_phase() {
             );
             assert_eq!(app.status, AppStatus::Running);
         }
-        let activity =
-            crate::ui::activity_rows::build_activity_rows(&app, 100, std::time::Instant::now());
+        let activity = crate::ui::activity_rows::ActivityRowsCache::default().rows(
+            &app,
+            100,
+            std::time::Instant::now(),
+        );
         assert!(!activity.is_empty());
         deliver_update(
             &mut app,

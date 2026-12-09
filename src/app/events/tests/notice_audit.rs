@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::{ChatMessageId, NoticeDedupKey};
-use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
+use crate::ui::inline_chat_rows::serialize_live_rows_now;
 use pretty_assertions::assert_eq;
 
 fn retry(app: &mut App, attempt: u64) {
@@ -28,7 +28,7 @@ fn chunk(app: &mut App, text: &str) {
 }
 
 fn owner(app: &App, id: ChatMessageId) -> &ChatMessage {
-    app.transcript.messages.iter().find(|message| message.id == id).expect("same message owner")
+    app.transcript.messages().iter().find(|message| message.id == id).expect("same message owner")
 }
 
 fn notice<'a>(
@@ -47,24 +47,22 @@ fn notice<'a>(
 }
 
 fn rendered_notice(app: &mut App, owner_id: ChatMessageId, key: &NoticeDedupKey) -> String {
-    let mi = app.transcript.messages.iter().position(|m| m.id == owner_id).unwrap();
-    let bi = app.transcript.messages[mi]
+    let mi = app.transcript.messages().iter().position(|m| m.id == owner_id).unwrap();
+    let bi = app.transcript.messages()[mi]
         .blocks
         .iter()
         .position(|b| matches!(b, MessageBlock::Notice(n) if n.dedup_key.as_ref() == Some(key)))
         .unwrap();
-    let boundary = if matches!(app.transcript.messages[mi].role, MessageRole::System(_)) {
-        assert!(matches!(app.transcript.messages[mi].blocks.as_slice(), [MessageBlock::Notice(_)]));
+    let boundary = if matches!(app.transcript.messages()[mi].role, MessageRole::System(_)) {
+        assert!(matches!(
+            app.transcript.messages()[mi].blocks.as_slice(),
+            [MessageBlock::Notice(_)]
+        ));
         None
     } else {
         Some(bi)
     };
-    let rendered = serialize_live_rows_with_boundaries_excluding(
-        app,
-        120,
-        &std::collections::BTreeSet::new(),
-        None,
-    );
+    let rendered = serialize_live_rows_now(app, 120, &std::collections::BTreeSet::new());
     let segment = rendered
         .segments()
         .iter()
@@ -96,7 +94,7 @@ fn rate_key(window: &str, scope: &str, reset: u64) -> NoticeDedupKey {
 fn retry_migrates_to_the_stream_owner_and_remains_updatable() {
     let mut app = make_test_app();
     retry(&mut app, 1);
-    let standalone = app.transcript.messages.last().unwrap().id;
+    let standalone = app.transcript.messages().last().unwrap().id;
     assert!(rendered_notice(&mut app, standalone, &NoticeDedupKey::ApiRetry).contains("1/7"));
     handle_client_event(
         &mut app,
@@ -105,14 +103,14 @@ fn retry_migrates_to_the_stream_owner_and_remains_updatable() {
             message: "unrelated notice sentinel".into(),
         }),
     );
-    let neighbor = app.transcript.messages.last().unwrap().id;
+    let neighbor = app.transcript.messages().last().unwrap().id;
     handle_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
     chunk(&mut app, "Active response source");
-    let active = app.transcript.messages[app.active_turn_assistant_idx().unwrap()].id;
+    let active = app.transcript.messages()[app.active_turn_assistant_idx().unwrap()].id;
     for attempt in [2, 3] {
         retry(&mut app, attempt);
-        assert!(!app.transcript.messages.iter().any(|m| m.id == standalone));
-        assert_eq!(app.transcript.messages[app.active_turn_assistant_idx().unwrap()].id, active);
+        assert!(!app.transcript.messages().iter().any(|m| m.id == standalone));
+        assert_eq!(app.transcript.messages()[app.active_turn_assistant_idx().unwrap()].id, active);
         assert!(
             notice(&app, active, &NoticeDedupKey::ApiRetry)
                 .text
@@ -140,7 +138,7 @@ fn rate_limit_incidents_remain_distinct_within_one_assistant_turn() {
     let mut app = make_test_app();
     handle_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
     chunk(&mut app, "source survives incident updates");
-    let active = app.transcript.messages[app.active_turn_assistant_idx().unwrap()].id;
+    let active = app.transcript.messages()[app.active_turn_assistant_idx().unwrap()].id;
     let incidents = [
         ("five_hour", "personal", 1_700_000_100),
         ("seven_day", "personal", 1_700_000_100),
@@ -170,7 +168,7 @@ fn rate_limit_incidents_remain_distinct_within_one_assistant_turn() {
             assert_eq!(n.text.text, before[index].1);
         }
     }
-    assert_eq!(app.transcript.messages[app.active_turn_assistant_idx().unwrap()].id, active);
+    assert_eq!(app.transcript.messages()[app.active_turn_assistant_idx().unwrap()].id, active);
     assert_eq!(first_block_text(owner(&app, active)), "source survives incident updates");
 }
 
@@ -178,14 +176,14 @@ fn rate_limit_incidents_remain_distinct_within_one_assistant_turn() {
 fn retry_updates_the_retained_owner_after_real_history_pruning() {
     let mut app = make_test_app();
     app.push_message_tracked(user_msg(&"old user sentinel ".repeat(1000)));
-    let old_user = app.transcript.messages.last().unwrap().id;
+    let old_user = app.transcript.messages().last().unwrap().id;
     app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(TextBlock::from_complete(
         &"old assistant sentinel ".repeat(1000),
     ))]));
-    let old_assistant = app.transcript.messages.last().unwrap().id;
+    let old_assistant = app.transcript.messages().last().unwrap().id;
     handle_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
     chunk(&mut app, "retained active source");
-    let active = app.transcript.messages[app.active_turn_assistant_idx().unwrap()].id;
+    let active = app.transcript.messages()[app.active_turn_assistant_idx().unwrap()].id;
     retry(&mut app, 1);
     warning(&mut app, "five_hour", "personal", 1_700_000_100, 0.92);
     let allowance_key = rate_key("five_hour", "personal", 1_700_000_100);
@@ -196,13 +194,13 @@ fn retry_updates_the_retained_owner_after_real_history_pruning() {
     assert!(rendered_notice(&mut app, active, &NoticeDedupKey::ApiRetry).contains("1/7"));
     app.history_retention.max_bytes = 1;
     app.enforce_history_retention_tracked();
-    assert!(!app.transcript.messages.iter().any(|m| m.id == old_user || m.id == old_assistant));
+    assert!(!app.transcript.messages().iter().any(|m| m.id == old_user || m.id == old_assistant));
     assert!(
-        app.transcript.messages.iter().any(
+        app.transcript.messages().iter().any(
             |m| first_block_text(m).starts_with("Older messages hidden to keep memory bounded")
         )
     );
-    assert_eq!(app.transcript.messages[app.active_turn_assistant_idx().unwrap()].id, active);
+    assert_eq!(app.transcript.messages()[app.active_turn_assistant_idx().unwrap()].id, active);
     retry(&mut app, 2);
     assert!(notice(&app, active, &NoticeDedupKey::ApiRetry).text.text.contains("2/7"));
     assert_eq!(

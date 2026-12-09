@@ -4,7 +4,7 @@
 //! handoff checks between text blocks. These tests stream real agent output through the event
 //! handler and require every frame to match a layout of the same transcript with empty caches.
 
-use super::{SerializedLiveRows, serialize_live_rows_with_boundaries_excluding};
+use super::{SerializedLiveRows, serialize_live_rows_now};
 use crate::agent::model;
 use crate::app::test_support::{app_with_connection, deliver_update};
 use crate::app::{App, AppStatus, MessageBlock};
@@ -21,7 +21,7 @@ fn chunk(app: &mut App, source: &str) {
 }
 
 fn rows(app: &mut App, width: u16) -> SerializedLiveRows {
-    serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None)
+    serialize_live_rows_now(app, width, &BTreeSet::new())
 }
 
 fn rows_with_empty_caches(app: &mut App, width: u16) -> SerializedLiveRows {
@@ -87,7 +87,7 @@ fn streamed_frames_match_layout_without_render_caches() {
         for &width in widths {
             assert_eq!(rows(&mut app, width), rows_with_empty_caches(&mut app, width));
         }
-        let message = app.transcript.messages.last().unwrap();
+        let message = app.transcript.messages().last().unwrap();
         let text_blocks =
             message.blocks.iter().filter(|block| matches!(block, MessageBlock::Text(_))).count();
         assert!(text_blocks > 4, "the stream must split into blocks, got {text_blocks}");

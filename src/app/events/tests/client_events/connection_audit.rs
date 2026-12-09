@@ -53,7 +53,7 @@ fn account(session: &str, subscription: &str) -> ClientEvent {
 
 fn welcome_ids(app: &App) -> Vec<HistoryOutputId> {
     app.transcript
-        .messages
+        .messages()
         .iter()
         .flat_map(|m| &m.blocks)
         .filter_map(|b| match b {
@@ -291,7 +291,7 @@ fn update_check_event_persists_result_and_preserves_unrelated_settings_without_c
     app.global_settings = serde_json::from_value(original).unwrap();
     app.global_settings_path = Some(path.clone());
     app.push_message_tracked(user_msg("retained question"));
-    let existing = app.transcript.messages.iter().map(|m| m.id).collect::<Vec<_>>();
+    let existing = app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>();
     handle_client_event(
         &mut app,
         ClientEvent::UpdateCheckCompleted {
@@ -313,9 +313,9 @@ fn update_check_event_persists_result_and_preserves_unrelated_settings_without_c
     assert_eq!(saved["updates"]["autoInstall"], true);
     assert_eq!(saved["updates"]["skipped_version"], "9.9.9");
     assert_eq!(saved["unrelated"]["keep"], 17);
-    assert_eq!(app.transcript.messages.iter().map(|m| m.id).collect::<Vec<_>>(), existing);
+    assert_eq!(app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>(), existing);
     let saved_message =
-        app.transcript.messages.iter().find(|message| message.id == existing[0]).unwrap();
+        app.transcript.messages().iter().find(|message| message.id == existing[0]).unwrap();
     assert_eq!(saved_message.role, MessageRole::User);
     assert!(
         matches!(saved_message.blocks.as_slice(), [MessageBlock::Text(text)] if text.text == "retained question")

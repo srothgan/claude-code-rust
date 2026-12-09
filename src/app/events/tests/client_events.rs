@@ -12,12 +12,7 @@ mod picker_audit;
 #[test]
 fn connected_updates_cwd_and_clears_resuming_marker() {
     let mut app = make_test_app();
-    app.transcript.messages.push(ChatMessage::welcome(
-        env!("CARGO_PKG_VERSION"),
-        "-",
-        "/test",
-        "-",
-    ));
+    app.push_message_tracked(ChatMessage::welcome(env!("CARGO_PKG_VERSION"), "-", "/test", "-"));
     app.set_pending_session_resume("resume-123".into(), Some("resume-at-1".into()));
 
     handle_client_event(
@@ -38,7 +33,7 @@ fn connected_updates_cwd_and_clears_resuming_marker() {
     assert_eq!(app.cwd_raw, "/changed");
     assert_eq!(app.cwd, "/changed");
     assert!(app.pending_session_resume.is_none());
-    let Some(first) = app.transcript.messages.first() else {
+    let Some(first) = app.transcript.messages().first() else {
         panic!("missing welcome message");
     };
     let Some(MessageBlock::Welcome(welcome)) = first.blocks.first() else {
@@ -155,7 +150,7 @@ fn reset_attachment(name: &str) -> Vec<crate::agent::types::SessionPlugin> {
 
 fn session_reset_fixture() -> (App, crate::agent::client::CommandReceiver) {
     let (mut app, commands) = app_with_bridge_connection();
-    app.transcript.messages.push(user_msg("hello"));
+    app.push_message_tracked(user_msg("hello"));
     app.status = AppStatus::Running;
     app.usage.snapshot = Some(UsageSnapshot {
         source: UsageSourceKind::Oauth,
@@ -254,7 +249,7 @@ fn service_status_warning_survives_status_snapshot_welcome_update() {
 
     let warning_count = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .filter(|message| {
             matches!(message.role, MessageRole::System(Some(SystemSeverity::Warning)))
@@ -352,7 +347,7 @@ fn slash_command_error_for_pending_session_rename_stays_in_config_feedback() {
     assert!(app.config.pending_session_title_change.is_none());
     assert_eq!(app.config.last_error.as_deref(), Some("failed to rename session: boom"));
     assert!(app.config.status_message.is_none());
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -540,7 +535,7 @@ fn expired_reload_releases_input_even_while_a_title_change_is_pending() {
             session_id: "test-session".into(),
             kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });
-    let before = app.transcript.messages.len();
+    let before = app.transcript.messages().len();
 
     handle_client_event(
         &mut app,
@@ -553,9 +548,9 @@ fn expired_reload_releases_input_even_while_a_title_change_is_pending() {
     assert!(matches!(app.status, AppStatus::Ready), "the composer is released");
     assert!(app.turn.pending_command_ack.is_none());
     assert!(app.config.pending_session_title_change.is_some(), "the title request is untouched");
-    assert_eq!(app.transcript.messages.len(), before + 1, "exactly one notice");
+    assert_eq!(app.transcript.messages().len(), before + 1, "exactly one notice");
     let Some(MessageBlock::Notice(notice)) =
-        app.transcript.messages.last().and_then(|message| message.blocks.first())
+        app.transcript.messages().last().and_then(|message| message.blocks.first())
     else {
         panic!("expected a notice block");
     };
@@ -755,7 +750,7 @@ fn replacement_isolates_pending_source_and_releases_old_mcp_removal_guards() {
         for text in ["New historical user", "New historical answer"] {
             let index = app
                 .transcript
-                .messages
+                .messages()
                 .iter()
                 .position(|m| {
                     m.blocks.iter().any(|b| matches!(b,MessageBlock::Text(t) if t.text==text))
@@ -1234,7 +1229,7 @@ fn lifecycle_reconnection_keeps_the_welcome_settled_after_the_first_hello() {
         ));
         let id = app
             .transcript
-            .messages
+            .messages()
             .iter()
             .flat_map(|message| &message.blocks)
             .find_map(|block| match block {

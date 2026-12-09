@@ -16,7 +16,7 @@ fn assert_no_command(rx: &mut CommandReceiver) {
 }
 
 fn error_text(app: &App) -> &str {
-    let message = app.transcript.messages.last().expect("error feedback");
+    let message = app.transcript.messages().last().expect("error feedback");
     assert_eq!(message.role, MessageRole::System(Some(SystemSeverity::Error)));
     let Some(MessageBlock::Text(text)) = message.blocks.first() else {
         panic!("expected text feedback")
@@ -80,7 +80,7 @@ fn invalid_submissions_preserve_history_and_reject_before_dispatch_or_navigation
             assert!(text.contains("Usage:") && text.contains(syntax), "{input}: {text}");
             let saved = app
                 .transcript
-                .messages
+                .messages()
                 .iter()
                 .find(|m| m.id == saved_id)
                 .expect("existing message must survive rejection");
@@ -265,15 +265,15 @@ fn new_session_submission_appends_the_user_command_without_replacing_history() {
         vec![MessageBlock::Text(TextBlock::from_complete("earlier question"))],
         None,
     ));
-    let existing = app.transcript.messages.iter().map(|m| m.id).collect::<Vec<_>>();
+    let existing = app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>();
 
     submit(&mut app, "/new-session");
 
-    assert!(app.transcript.messages.iter().filter(|m| !existing.contains(&m.id)).any(|m|
+    assert!(app.transcript.messages().iter().filter(|m| !existing.contains(&m.id)).any(|m|
         m.role == MessageRole::User && matches!(m.blocks.as_slice(), [MessageBlock::Text(t)] if t.text == "/new-session")
     ));
     let saved =
-        app.transcript.messages.iter().find(|m| m.id == existing[0]).expect("existing history");
+        app.transcript.messages().iter().find(|m| m.id == existing[0]).expect("existing history");
     assert!(
         matches!(saved.blocks.as_slice(), [MessageBlock::Text(t)] if t.text == "earlier question")
     );

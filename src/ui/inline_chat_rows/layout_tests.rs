@@ -14,7 +14,7 @@ fn assistant(blocks: Vec<MessageBlock>) -> ChatMessage {
 }
 
 fn render(app: &mut App, width: u16, excluded: &BTreeSet<HistoryOutputId>) -> SerializedLiveRows {
-    serialize_live_rows_with_boundaries_excluding(app, width, excluded, None)
+    serialize_live_rows_now(app, width, excluded)
 }
 
 fn region(rows: &SerializedLiveRows, id: &HistoryOutputId) -> Vec<Line<'static>> {
@@ -85,7 +85,7 @@ fn replay_exposes_a_proper_prefix_and_cancelled_layout_restarts_from_canonical_s
         }
         assert!(fresh.is_finished(), "resumed replay must finish");
         assert_source(&complete, &id, 31);
-        let MessageBlock::Text(block) = &app.transcript.messages[0].blocks[0] else {
+        let MessageBlock::Text(block) = &app.transcript.messages()[0].blocks[0] else {
             panic!("source")
         };
         assert_eq!(HistoryOutputId::Block(block.id), id);
@@ -312,7 +312,7 @@ fn detached_launch_stays_frozen_after_exclusion_and_completion_owns_a_new_result
     );
     let result_id = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .flat_map(|m| &m.blocks)
         .find_map(|b| match b {

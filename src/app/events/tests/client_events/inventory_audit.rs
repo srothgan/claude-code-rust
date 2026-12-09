@@ -128,7 +128,7 @@ fn mcp_operation_error_keeps_target_and_cause_on_its_surface_without_changing_ch
     app.mcp.in_flight = true;
     app.mcp.servers = vec![server("calendar", "user")];
     app.push_message_tracked(user_msg("existing chat"));
-    let original = app.transcript.messages.iter().map(|message| message.id).collect::<Vec<_>>();
+    let original = app.transcript.messages().iter().map(|message| message.id).collect::<Vec<_>>();
     handle_client_event(
         &mut app,
         ClientEvent::McpOperationError {
@@ -149,11 +149,11 @@ fn mcp_operation_error_keeps_target_and_cause_on_its_surface_without_changing_ch
     assert!(app.config.status_message.is_none());
     assert!(!app.mcp.in_flight);
     assert_eq!(
-        app.transcript.messages.iter().map(|message| message.id).collect::<Vec<_>>(),
+        app.transcript.messages().iter().map(|message| message.id).collect::<Vec<_>>(),
         original
     );
     assert!(
-        matches!(app.transcript.messages[0].blocks.as_slice(), [MessageBlock::Text(text)] if text.text == "existing chat")
+        matches!(app.transcript.messages()[0].blocks.as_slice(), [MessageBlock::Text(text)] if text.text == "existing chat")
     );
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(180, 36)).unwrap();
     terminal.draw(|frame| crate::ui::render_fullscreen_surface(frame, &mut app)).unwrap();

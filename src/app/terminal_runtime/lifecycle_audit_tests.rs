@@ -219,7 +219,7 @@ fn fixture_app() -> App {
 }
 fn source_preserved(app: &App) {
     assert_eq!(app.input.text(), "UNCHANGED_DRAFT");
-    assert!(app.transcript.messages.iter().any(|m| {
+    assert!(app.transcript.messages().iter().any(|m| {
         m.blocks
             .iter()
             .any(|b| matches!(b,crate::app::MessageBlock::Text(t) if t.text == "CANONICAL_HISTORY"))

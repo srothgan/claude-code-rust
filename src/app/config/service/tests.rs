@@ -12,7 +12,7 @@ mod audit;
 async fn acknowledged_spinner_tip_setting_only_controls_tips() {
     let mut app = App::test_default();
     app.session_runtime.session_id = Some("session-1".into());
-    app.transcript.messages.push(crate::app::ChatMessage::new(
+    app.push_message_tracked(crate::app::ChatMessage::new(
         crate::app::MessageRole::Assistant,
         Vec::new(),
         None,

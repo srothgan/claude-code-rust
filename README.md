@@ -17,7 +17,7 @@ Claude Code Rust (`claude-rs`) is a terminal UI for Claude Code built on [Ratatu
 
 ## Prerequisite
 
-Install the Claude Code CLI and keep `claude` on `PATH` for some functionality not yet supported by the Anthropic SDK. See the [dependency and feature overview](https://srothgan.github.io/claude-code-rust/about.html#claude-cli-dependencies) for details.
+Install the Claude Code CLI and keep `claude` on `PATH`. A few features the Agent SDK does not support yet still call it. See the [dependency and feature overview](https://srothgan.github.io/claude-code-rust/about.html#claude-cli-dependencies) for details.
 
 ## Install
 
@@ -79,7 +79,7 @@ That makes it a good fit if you:
 - resize windows or split panes while Claude is working;
 - prefer a keyboard-driven interface with a single native binary.
 
-It is not a feature-for-feature copy of Claude Code. Some stock features are unavailable, and a few account and plugin operations still call the `claude` CLI. The [feature overview](https://srothgan.github.io/claude-code-rust/about.html#feature-overview) lists both. It stays light while you work: when idle, the Rust interface uses under 1% of one CPU core, and file watching skips gitignored paths such as build output, so a running build does not keep it busy. While Claude streams, drawing a frame takes well under a millisecond for prose and stays under 3 ms even 50 KB into a code block, and each frame reaches the terminal in a single write. There are no benchmarks against the stock interface yet; the comparison above describes how each renderer works, not measured speed or memory.
+It stays light while you work: when idle, the Rust interface uses under 1% of one CPU core, and file watching skips gitignored paths such as build output, so a running build does not keep it busy. There are no benchmarks against the stock interface yet; the comparison above describes how each renderer works, not measured speed or memory.
 
 ## What you get
 
@@ -108,6 +108,10 @@ Development follows new Agent SDK releases and problems found in daily use. The 
 
 ## Limitations
 
+It is not a feature-for-feature copy of Claude Code. Some stock features are unavailable, and a few account and plugin operations still call the `claude` CLI. The [feature overview](https://srothgan.github.io/claude-code-rust/about.html#feature-overview) lists both. The app has no mouse controls; scrolling and selection are left to your terminal.
+
+Long streamed replies and large pastes are slower than they should be. This is being worked on.
+
 Startup time is mostly set by the upstream Claude Agent SDK runtime that this TUI wraps. A session is typically ready in about 1.5 seconds, even with MCP servers configured: they connect in the background and their tools appear once ready.
 
 ## Billing
@@ -122,10 +126,10 @@ This project is licensed under the [Apache License 2.0](LICENSE). Apache-2.0 was
 
 This project is not affiliated with, endorsed by, or supported by Anthropic.
 
-A quick note on where this project stands, since I know people worry about this kind of thing: claude-code-rust is a terminal UI that I wrote from scratch in Rust. It is not a fork, copy or port of the latest Claude Code source leak. It talks to Anthropic's official [Agent SDK](https://docs.anthropic.com/en/docs/agents-and-tools/claude-code/agent-sdk) as a runtime dependency instead, the same way any other third-party tool would. No Anthropic source code was read or used as reference at any point during development.
+A quick note on where this project stands, since I know people worry about this kind of thing: claude-code-rust is a terminal UI that I wrote from scratch in Rust. It is not a fork, copy or port of the leaked Claude Code source. It talks to Anthropic's official [Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) as a runtime dependency instead, the same way any other third-party tool would. No Anthropic source code was read or used as reference at any point during development.
 
 The project authenticates through your existing Claude Code account via the Agent SDK, and the Agent SDK's terms allow building on top of it. Billing, credits, limits, and overage behavior are controlled by Anthropic, including any future changes Anthropic may make to how Agent SDK usage is metered. Other community projects do the same. As far as I can tell, using this project is fine, but I am a single maintainer, not a lawyer. If anything changes on Anthropic's end, I will update this section and adjust the project accordingly.
 
 This project's source code is licensed under [Apache-2.0](LICENSE). The Agent SDK itself is proprietary and governed by [Anthropic's Commercial Terms of Service](https://www.anthropic.com/legal/commercial-terms).
 
-For official Claude documentation, see [https://claude.ai/docs](https://claude.ai/docs).
+For official Claude Code documentation, see [code.claude.com/docs](https://code.claude.com/docs).

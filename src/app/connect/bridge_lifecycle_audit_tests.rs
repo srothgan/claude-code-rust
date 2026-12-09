@@ -153,7 +153,7 @@ async fn process_side_questions_wait_for_host_finalization_and_keep_the_main_rep
     stream(&mut app, before);
     let owner = app
         .transcript
-        .messages
+        .messages()
         .iter()
         .find(|m| m.blocks.iter().any(|b| matches!(b, MessageBlock::Text(t) if t.text == before)))
         .unwrap()
@@ -193,7 +193,7 @@ async fn process_side_questions_wait_for_host_finalization_and_keep_the_main_rep
         if index == 0 {
             assert!(
                 app.transcript
-                    .messages
+                    .messages()
                     .iter()
                     .all(|m| m.blocks.iter().all(|b| !matches!(b, MessageBlock::BtwExchange(_))))
             );
@@ -201,7 +201,7 @@ async fn process_side_questions_wait_for_host_finalization_and_keep_the_main_rep
         }
     }
     stream(&mut app, after);
-    let message = app.transcript.messages.iter().find(|m| m.id == owner).unwrap();
+    let message = app.transcript.messages().iter().find(|m| m.id == owner).unwrap();
     let before_position = message
         .blocks
         .iter()

@@ -10,7 +10,7 @@ pub(crate) enum TranscriptUpdateSource {
 
 impl App {
     pub(super) fn reserve_assistant_output_owner(&mut self) -> usize {
-        let index = self.transcript.messages.len();
+        let index = self.transcript.messages().len();
         self.push_message_tracked(ChatMessage::new(MessageRole::Assistant, Vec::new(), None));
         self.bind_active_turn_assistant(index);
         index
@@ -25,8 +25,8 @@ impl App {
             return index;
         }
         if source == TranscriptUpdateSource::HistoryReplay
-            && let Some(index) = self.transcript.messages.len().checked_sub(1)
-            && matches!(self.transcript.messages[index].role, MessageRole::Assistant)
+            && let Some(index) = self.transcript.messages().len().checked_sub(1)
+            && matches!(self.transcript.messages()[index].role, MessageRole::Assistant)
         {
             self.bind_active_turn_assistant(index);
             return index;
@@ -49,7 +49,7 @@ impl App {
     pub fn active_turn_assistant_idx(&self) -> Option<usize> {
         self.turn.assistant_message_idx.filter(|&idx| {
             self.transcript
-                .messages
+                .messages()
                 .get(idx)
                 .is_some_and(|msg| matches!(msg.role, MessageRole::Assistant))
         })
@@ -58,14 +58,14 @@ impl App {
     pub fn bind_active_turn_assistant(&mut self, idx: usize) {
         self.turn.assistant_message_idx = self
             .transcript
-            .messages
+            .messages()
             .get(idx)
             .is_some_and(|msg| matches!(msg.role, MessageRole::Assistant))
             .then_some(idx);
     }
 
     pub fn bind_active_turn_assistant_to_tail(&mut self) {
-        if let Some(idx) = self.transcript.messages.len().checked_sub(1) {
+        if let Some(idx) = self.transcript.messages().len().checked_sub(1) {
             self.bind_active_turn_assistant(idx);
         } else {
             self.clear_active_turn_assistant();

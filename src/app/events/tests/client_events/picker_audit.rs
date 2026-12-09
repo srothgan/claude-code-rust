@@ -98,7 +98,7 @@ fn title_results_associate_requested_and_unrelated_sessions_and_never_report_mis
                     "absent target must not report success"
                 );
             }
-            assert!(app.transcript.messages.is_empty(), "title completion stays out of chat");
+            assert!(app.transcript.messages().is_empty(), "title completion stays out of chat");
         }
     }
 }
@@ -193,8 +193,8 @@ fn an_empty_startup_history_starts_one_session_and_explains_why() {
     let (mut app, mut commands) = startup_picker(home.path());
     listed(&mut app, &[]);
     assert_eq!(app.surface_mode, SurfaceMode::Chat);
-    let info = app.transcript.messages.iter().find(|message| message.role == MessageRole::System(Some(SystemSeverity::Info)) && message.blocks.iter().any(|block| matches!(block, MessageBlock::Text(text) if text.text.to_lowercase().contains("no recent sessions")))).expect("empty-list explanation");
-    let index = app.transcript.messages.iter().position(|message| message.id == info.id).unwrap();
+    let info = app.transcript.messages().iter().find(|message| message.role == MessageRole::System(Some(SystemSeverity::Info)) && message.blocks.iter().any(|block| matches!(block, MessageBlock::Text(text) if text.text.to_lowercase().contains("no recent sessions")))).expect("empty-list explanation");
+    let index = app.transcript.messages().iter().position(|message| message.id == info.id).unwrap();
     assert!(transcript_region(&mut app, index).to_lowercase().contains("no recent sessions"));
     assert_first_session(&mut commands);
     connect(&mut app, &mut commands, "first-session", home.path());
@@ -382,7 +382,7 @@ fn assert_restored_history(app: &mut App) {
     ] {
         let index = app
             .transcript
-            .messages
+            .messages()
             .iter()
             .position(|message| {
                 message.role == role
@@ -395,7 +395,7 @@ fn assert_restored_history(app: &mut App) {
     }
     assert!(
         !app.transcript
-            .messages
+            .messages()
             .iter()
             .any(|message| matches!(message.role, MessageRole::System(_))),
         "resume must not add a confirmation notice"

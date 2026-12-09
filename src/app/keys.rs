@@ -304,8 +304,7 @@ fn execute_app_action(app: &mut App, action: AppAction) -> KeyOutcome {
             || handle_prompt_suggestion(app))
         .into(),
         AppAction::ScrollChatUp | AppAction::ScrollChatDown => {
-            let rows =
-                isize::try_from(app.chat_render.live_region.last_rendered_rows.max(3)).unwrap_or(3);
+            let rows = isize::try_from(app.chat_render.live_rows_visible.max(3)).unwrap_or(3);
             app.chat_render.viewport.scroll(if action == AppAction::ScrollChatUp {
                 -rows
             } else {
@@ -1169,11 +1168,11 @@ mod tests {
             let (mut app, mut commands) = app_with_connection();
             app.status = AppStatus::Ready;
             if let Some(text) = history {
-                app.transcript.messages.push(user_message("older prompt"));
-                app.transcript.messages.push(user_message(text));
+                app.push_message_tracked(user_message("older prompt"));
+                app.push_message_tracked(user_message(text));
             }
             for role in [MessageRole::Assistant, MessageRole::System(None)] {
-                app.transcript.messages.push(ChatMessage::new(
+                app.push_message_tracked(ChatMessage::new(
                     role,
                     vec![MessageBlock::Text(TextBlock::from_complete("newer non-user text"))],
                     None,

@@ -202,7 +202,7 @@ fn enter_preserves_the_draft_until_one_exact_correlated_submission() {
         assert!(app.input.is_empty());
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
         let message_uuid = assert_complete_prompt(&mut rx, source);
-        assert!(app.transcript.messages.iter().any(|m| m.role == MessageRole::User
+        assert!(app.transcript.messages().iter().any(|m| m.role == MessageRole::User
             && matches!(m.blocks.as_slice(), [MessageBlock::Text(t)] if t.text == source && t.source_message_uuids == [message_uuid.clone()])));
         finalize_deferred_submit(&mut app);
         assert!(rx.try_recv().is_err());
@@ -236,7 +236,7 @@ fn compaction_allows_drafting_but_blocks_submit() {
     finalize_deferred_submit(&mut app);
     assert_eq!(app.input.text(), "draft! pasted?\u{754c}");
     assert!(rx.try_recv().is_err());
-    assert!(app.transcript.messages.iter().any(|m| m.blocks.iter().any(
+    assert!(app.transcript.messages().iter().any(|m| m.blocks.iter().any(
         |b| matches!(b, MessageBlock::Notice(n) if n.text.text.contains("between agent turns"))
     )));
     handle_client_event(
@@ -256,7 +256,7 @@ fn compaction_allows_drafting_but_blocks_submit() {
     press(&mut app, KeyCode::Enter);
     finalize_deferred_submit(&mut app);
     assert_complete_prompt(&mut rx, "draft! pasted?\u{754c}");
-    assert!(app.transcript.messages.iter().any(
+    assert!(app.transcript.messages().iter().any(
         |m| matches!(m.blocks.as_slice(), [MessageBlock::Text(t)] if t.text == "prior question")
     ));
 }
@@ -273,7 +273,7 @@ fn docs_name_waits_for_a_topic_then_topic_enter_submits() {
             press(&mut app, KeyCode::Enter);
             finalize_deferred_submit(&mut app);
             assert_eq!(app.input.text(), "/docs ");
-            assert!(app.transcript.messages.is_empty());
+            assert!(app.transcript.messages().is_empty());
             assert!(rx.try_recv().is_err());
         }
         let limit = app.slash.visible().expect("topics").candidates.len();
@@ -289,7 +289,7 @@ fn docs_name_waits_for_a_topic_then_topic_enter_submits() {
         press(&mut app, KeyCode::Enter);
         finalize_deferred_submit(&mut app);
         assert!(rx.try_recv().is_err());
-        assert!(app.transcript.messages.iter().any(|m| matches!(m.blocks.as_slice(), [MessageBlock::Text(t)] if t.text.contains("/model") && t.text.contains("/new-session") && t.text.contains("/docs"))));
+        assert!(app.transcript.messages().iter().any(|m| matches!(m.blocks.as_slice(), [MessageBlock::Text(t)] if t.text.contains("/model") && t.text.contains("/new-session") && t.text.contains("/docs"))));
         assert!(app.input.is_empty());
     }
 }
@@ -306,7 +306,7 @@ fn paste_event_cancels_deferred_submit_snapshot() {
     finalize_pending_paste_event(&mut app);
     finalize_deferred_submit(&mut app);
     assert!(rx.try_recv().is_err());
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
     assert_eq!(app.input.text(), "draftpasted\u{754c}|tail");
     assert_eq!(app.input.cursor(), (0, 12));
     press(&mut app, KeyCode::Enter);
@@ -333,7 +333,7 @@ fn esc_cancels_deferred_submit_snapshot_before_finalize() {
     assert!(app.pending_submit.is_none());
     finalize_deferred_submit(&mut app);
     assert_eq!(app.input.text(), "draft");
-    assert!(app.transcript.messages.is_empty());
+    assert!(app.transcript.messages().is_empty());
     assert!(rx.try_recv().is_err(), "Esc should prevent deferred submit dispatch");
 }
 

@@ -10,12 +10,16 @@
 // Set RENDER_BENCH_BYTES=<n> to change the streamed size of the prose and code
 // scenarios (default 50000). Frame cost of the code fence scenario grows with the
 // size of the fence, so 50000 bytes can take minutes; 15000 is a quick check.
+// Set RENDER_BENCH_ONLY=live to run only the live area scenarios.
 //
 // Each scenario feeds bridge stdout lines through the same stages the app uses:
 //   decode: JSON parse into wire types and mapping into model types (reader task)
 //   ingest: handle_client_event (main loop, phase 1 and 2)
 //   frame:  schedule_animation_frame, apply_rebuild and ChatTerminalSession::update
 //           against the in-memory TestIo terminal (main loop, update_pending_surface)
+// The frame stage is broken down further into the stages of ChatTerminalSession::update
+// that are wrapped in stage_profile::time (a plain call outside test builds); "other"
+// is the rest of the frame.
 // One frame is drawn after every event. That is the worst case of the real loop,
 // which draws after each drain of ready events.
 //
@@ -24,6 +28,7 @@
 // are not measured here; "cells" is the number of cells the backend was asked to draw.
 
 use crate::app::terminal_runtime::chat_terminal::test_io::Operation;
+use crate::app::terminal_runtime::stage_profile;
 use std::time::{Duration, Instant};
 
 const BENCH_WIDTH: u16 = 120;
@@ -80,6 +85,8 @@ struct ScenarioResult {
     decode: StageSamples,
     ingest: StageSamples,
     frame: StageSamples,
+    /// Total time of each `stage_profile` stage over all frames, in first-seen order.
+    frame_stages: Vec<(&'static str, Duration)>,
     cells: usize,
     frames: usize,
     wall: Duration,
@@ -98,7 +105,22 @@ impl ScenarioResult {
             "decode": self.decode.summary(),
             "ingest": self.ingest.summary(),
             "frame": self.frame.summary(),
+            "frame_stages": self.frame_stages_json(),
         })
+    }
+
+    /// Mean microseconds per frame of each stage, plus `other` for the rest of the frame.
+    fn frame_stages_json(&self) -> serde_json::Value {
+        let frames = self.frames.max(1) as f64;
+        let mean = |total: Duration| total.as_secs_f64() * 1_000_000.0 / frames;
+        let staged: Duration = self.frame_stages.iter().map(|(_, total)| *total).sum();
+        let other = self.frame.0.iter().sum::<Duration>().saturating_sub(staged);
+        self.frame_stages
+            .iter()
+            .copied()
+            .chain([("other", other)])
+            .map(|(stage, total)| serde_json::json!({"stage": stage, "mean_us": mean(total)}))
+            .collect()
     }
 }
 
@@ -243,8 +265,13 @@ fn bench_frame(f: &mut SessionFixture, result: &mut ScenarioResult) {
     let start = Instant::now();
     crate::app::schedule_animation_frame(&mut f.app, start);
     f.session.apply_rebuild(&mut f.app);
+    stage_profile::enable(true);
     f.session.update(&mut f.app).unwrap();
     result.frame.push(start.elapsed());
+    for (name, elapsed) in stage_profile::take() {
+        stage_profile::add(&mut result.frame_stages, name, elapsed);
+    }
+    stage_profile::enable(false);
     result.frames += 1;
     result.cells +=
         f.io.take_operations()
@@ -278,6 +305,205 @@ fn bench_run(f: &mut SessionFixture, lines: &[String]) -> ScenarioResult {
     bench_frame(f, &mut result);
     result.wall = wall.elapsed();
     result
+}
+
+// Live area scenarios: frames driven by the composer rather than the transcript.
+// "ingest" is the key handler; "frame" is the same frame stage as above.
+
+const LIVE_KEYS: usize = 200;
+const LIVE_FRAMES: usize = 200;
+const EDIT_CARDS: usize = 5;
+
+/// Types `LIVE_KEYS` characters at a human cadence (100 ms apart on the input clock,
+/// above the paste burst threshold) and draws one frame after each key.
+fn bench_keys(f: &mut SessionFixture) -> ScenarioResult {
+    let mut result = ScenarioResult::default();
+    f.io.take_operations();
+    let wall = Instant::now();
+    let mut clock = Instant::now();
+    for index in 0..LIVE_KEYS {
+        clock += Duration::from_millis(100);
+        crate::app::input_clock::EventTime::set(clock);
+        let ch = if index % 7 == 6 { ' ' } else { char::from(b'a' + (index % 26) as u8) };
+        let start = Instant::now();
+        press_composer_key(
+            &mut f.app,
+            crossterm::event::KeyCode::Char(ch),
+            crossterm::event::KeyModifiers::NONE,
+        );
+        result.ingest.push(start.elapsed());
+        bench_frame(f, &mut result);
+    }
+    result.wall = wall.elapsed();
+    assert!(f.app.input.text().len() >= LIVE_KEYS, "bench keys were not typed");
+    result
+}
+
+/// Draws `LIVE_FRAMES` frames that change only the spinner.
+fn bench_spinner_frames(f: &mut SessionFixture) -> ScenarioResult {
+    let mut result = ScenarioResult::default();
+    f.io.take_operations();
+    let wall = Instant::now();
+    for _ in 0..LIVE_FRAMES {
+        f.app.spinner_last_advance_at = None;
+        bench_frame(f, &mut result);
+    }
+    result.wall = wall.elapsed();
+    result
+}
+
+/// Starts a turn with `EDIT_CARDS` in-progress Edit cards, as when the model edits
+/// several files in parallel. Spinner frames then animate every card title.
+fn bench_start_parallel_edits(f: &mut SessionFixture) {
+    crate::app::events::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::SessionUpdate {
+            session_id: "test-session".into(),
+            update: crate::agent::model::SessionUpdate::AgentResponseStarted,
+        },
+    );
+    for card in 0..EDIT_CARDS {
+        let path = format!("src/bench/module_{card}.rs");
+        let new_text = (0..6)
+            .map(|line| format!("    let value_{line} = compute_{card}(input, {line});
+"))
+            .collect::<Vec<_>>()
+            .concat();
+        let id = format!("bench-edit-{card}");
+        let start = bench_line(&serde_json::json!({"type": "tool_call", "tool_call": {
+            "tool_call_id": id, "title": "Edit", "kind": "edit", "status": "in_progress",
+            "content": [], "locations": [],
+        }}));
+        let input = bench_line(
+            &serde_json::json!({"type": "tool_call_update", "tool_call_update": {
+                "tool_call_id": id, "fields": {
+                    "title": format!("Edit {path}"),
+                    "raw_input": {"file_path": path, "old_string": "todo!()", "new_string": new_text},
+                    "content": [{"type": "diff", "old_path": path, "new_path": path,
+                        "old": "todo!()", "new": new_text}],
+                },
+            }}),
+        );
+        for line in [start, input] {
+            let event =
+                crate::app::connect::decode_session_update_line(&line).expect("bench line");
+            crate::app::events::handle_client_event(&mut f.app, event);
+        }
+        let (mi, bi) = f.app.lookup_tool_call(&id).expect("bench edit card");
+        let tool = f.app.tool_call_at_mut(mi, bi).expect("bench edit card");
+        assert!(
+            tool.status == crate::agent::model::ToolCallStatus::InProgress
+                && !tool.content.is_empty(),
+            "bench edit card has no in-progress diff body"
+        );
+    }
+    f.settle();
+}
+
+/// Draws `LIVE_FRAMES` repaint requests with nothing changed, as the 16 ms loop does
+/// while a mention dropdown keeps it awake.
+fn bench_repaint_frames(f: &mut SessionFixture) -> ScenarioResult {
+    let mut result = ScenarioResult::default();
+    f.io.take_operations();
+    let wall = Instant::now();
+    for _ in 0..LIVE_FRAMES {
+        f.app.request_chat_repaint();
+        bench_frame(f, &mut result);
+    }
+    result.wall = wall.elapsed();
+    result
+}
+
+/// Starts a turn with a mutable assistant reply, queued messages and BTW questions,
+/// so every composer section above the editor has rows.
+fn bench_start_busy_turn(f: &mut SessionFixture) {
+    crate::app::events::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::SessionUpdate {
+            session_id: "test-session".into(),
+            update: crate::agent::model::SessionUpdate::AgentResponseStarted,
+        },
+    );
+    for line in bench_deltas(&bench_prose(2_000)) {
+        let event = crate::app::connect::decode_session_update_line(&line).expect("bench line");
+        crate::app::events::handle_client_event(&mut f.app, event);
+    }
+    for index in 0..3 {
+        let _ = f.app.pending_user_messages.try_push_sending(
+            crate::app::PendingUserMessage::sending(
+                format!("bench-queued-{index}"),
+                format!("Queued follow up {index}: also check the release notes"),
+                Vec::new(),
+            ),
+        );
+        let _ = f.app.btw.try_push(
+            format!("bench-btw-{index}"),
+            format!("Side question {index} about the renderer"),
+        );
+    }
+    assert!(f.app.btw.take_next().is_some(), "bench BTW question did not start");
+    f.settle();
+}
+
+fn transcript_scenarios(results: &mut Vec<serde_json::Value>, stream_bytes: usize) {
+    let prose = bench_prose(stream_bytes);
+    let lines = bench_deltas(&prose);
+    let result = bench_run(&mut bench_fixture(), &lines);
+    results.push(result.json("prose", lines.len(), prose.len()));
+
+    let code = bench_code_fence(stream_bytes);
+    let lines = bench_deltas(&code);
+    let result = bench_run(&mut bench_fixture(), &lines);
+    results.push(result.json("code_fence", lines.len(), code.len()));
+
+    let lines = bench_tool_turn_lines(40, 600);
+    let result = bench_run(&mut bench_fixture(), &lines);
+    results.push(result.json("tools", lines.len(), 40 * 600));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    let lines = bench_tool_turn_lines(40, 600);
+    let result = bench_run(&mut f, &lines);
+    results.push(result.json("tools_history", lines.len(), 40 * 600));
+}
+
+fn live_area_scenarios(results: &mut Vec<serde_json::Value>) {
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    let result = bench_keys(&mut f);
+    results.push(result.json("type_idle", LIVE_KEYS, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS * 6);
+    let result = bench_keys(&mut f);
+    results.push(result.json("type_idle_900", LIVE_KEYS, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    bench_start_busy_turn(&mut f);
+    let result = bench_keys(&mut f);
+    results.push(result.json("type_busy", LIVE_KEYS, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    bench_start_busy_turn(&mut f);
+    let result = bench_spinner_frames(&mut f);
+    results.push(result.json("spinner_busy", LIVE_FRAMES, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    bench_start_parallel_edits(&mut f);
+    let result = bench_spinner_frames(&mut f);
+    results.push(result.json("spinner_edits", LIVE_FRAMES, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    f.app.input.set_text("look at @src");
+    crate::app::mention::activate(&mut f.app);
+    assert!(f.app.mention.is_some(), "bench mention did not open");
+    f.settle();
+    let result = bench_repaint_frames(&mut f);
+    results.push(result.json("mention_idle", LIVE_FRAMES, 0));
 }
 
 fn bench_fixture() -> SessionFixture {
@@ -324,6 +550,21 @@ fn bench_print(results: &[serde_json::Value]) {
     println!(
         "(decode, ingest and frame columns are mean microseconds per event; growth = last 10% / first 10% frame mean)"
     );
+    println!();
+    println!("frame stages, mean microseconds per frame:");
+    for r in results {
+        let stages = r["frame_stages"].as_array().map_or_else(String::new, |stages| {
+            stages
+                .iter()
+                .map(|stage| {
+                    let name = stage["stage"].as_str().unwrap_or_default();
+                    format!("{name} {:.1}", stage["mean_us"].as_f64().unwrap_or(0.0))
+                })
+                .collect::<Vec<_>>()
+                .join("  ")
+        });
+        println!("{:<14} {stages}", r["scenario"].as_str().unwrap_or_default());
+    }
 }
 
 fn bench_compare(path: &str, results: &[serde_json::Value]) {
@@ -378,25 +619,13 @@ fn render_bench() {
         .unwrap_or(50_000);
     let mut results = Vec::new();
 
-    let prose = bench_prose(stream_bytes);
-    let lines = bench_deltas(&prose);
-    let result = bench_run(&mut bench_fixture(), &lines);
-    results.push(result.json("prose", lines.len(), prose.len()));
-
-    let code = bench_code_fence(stream_bytes);
-    let lines = bench_deltas(&code);
-    let result = bench_run(&mut bench_fixture(), &lines);
-    results.push(result.json("code_fence", lines.len(), code.len()));
-
-    let lines = bench_tool_turn_lines(40, 600);
-    let result = bench_run(&mut bench_fixture(), &lines);
-    results.push(result.json("tools", lines.len(), 40 * 600));
-
-    let mut f = bench_fixture();
-    bench_seed_history(&mut f, HISTORY_TURNS);
-    let lines = bench_tool_turn_lines(40, 600);
-    let result = bench_run(&mut f, &lines);
-    results.push(result.json("tools_history", lines.len(), 40 * 600));
+    // RENDER_BENCH_ONLY=live runs only the live area scenarios.
+    if std::env::var("RENDER_BENCH_ONLY").is_ok_and(|value| value == "live") {
+        live_area_scenarios(&mut results);
+    } else {
+        transcript_scenarios(&mut results, stream_bytes);
+        live_area_scenarios(&mut results);
+    }
 
     bench_print(&results);
     if let Ok(path) = std::env::var("RENDER_BENCH_BASELINE") {

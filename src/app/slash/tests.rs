@@ -314,7 +314,7 @@ fn resume_without_id_opens_fullscreen_picker() {
         app.surface_mode,
         crate::app::SurfaceMode::Fullscreen(crate::app::FullscreenView::SessionPicker)
     ));
-    let last = app.transcript.messages.last().expect("resume command message");
+    let last = app.transcript.messages().last().expect("resume command message");
     assert!(matches!(last.role, MessageRole::User));
     let MessageBlock::Text(block) = last.blocks.first().expect("text block") else {
         panic!("expected text block");
@@ -464,7 +464,7 @@ async fn export_to_an_existing_file_is_refused_without_asking_the_bridge() {
                 "original"
             );
             let MessageBlock::Text(block) =
-                &app.transcript.messages.last().expect("refusal").blocks[0]
+                &app.transcript.messages().last().expect("refusal").blocks[0]
             else {
                 panic!("expected text block");
             };
@@ -482,18 +482,18 @@ fn invalid_login_submission_preserves_conversation_without_starting_authenticati
         vec![MessageBlock::Text(crate::app::TextBlock::from_complete("earlier user message"))],
         None,
     ));
-    let previous_id = app.transcript.messages[0].id;
+    let previous_id = app.transcript.messages()[0].id;
     app.input.set_text("/login extra");
     submit_input(&mut app);
     assert!(app.input.is_empty());
     assert_eq!(app.surface_mode, crate::app::SurfaceMode::Chat);
     assert!(matches!(app.status, AppStatus::Ready));
     assert_eq!(app.session_runtime.session_id.as_ref().unwrap().to_string(), "session-1");
-    assert_eq!(app.transcript.messages[0].id, previous_id);
+    assert_eq!(app.transcript.messages()[0].id, previous_id);
     assert!(
-        matches!(&app.transcript.messages[0].blocks[..], [MessageBlock::Text(t)] if t.text == "earlier user message")
+        matches!(&app.transcript.messages()[0].blocks[..], [MessageBlock::Text(t)] if t.text == "earlier user message")
     );
-    let last = app.transcript.messages.last().unwrap();
+    let last = app.transcript.messages().last().unwrap();
     assert!(matches!(last.role, MessageRole::System(Some(crate::app::SystemSeverity::Error))));
     assert!(matches!(&last.blocks[..], [MessageBlock::Text(t)] if t.text == "Usage: /login"));
     assert!(
@@ -521,7 +521,7 @@ fn advertised_command_and_alias_submit_exact_source_while_unknown_command_stays_
         if command == "/unknown-command" {
             assert!(rx.try_recv().is_err());
             assert!(matches!(app.status, AppStatus::Ready));
-            let last = app.transcript.messages.last().unwrap();
+            let last = app.transcript.messages().last().unwrap();
             assert!(last.blocks.iter().any(
                 |b| matches!(b, MessageBlock::Text(t) if t.text.contains("/unknown-command") && t.text.contains("not yet supported"))
             ));
@@ -544,7 +544,7 @@ fn advertised_command_and_alias_submit_exact_source_while_unknown_command_stays_
             assert!(app.session_runtime.prompt_suggestion.is_none());
             let user = app
                 .transcript
-                .messages
+                .messages()
                 .iter()
                 .find(|m| matches!(m.role, MessageRole::User))
                 .unwrap();
@@ -559,7 +559,7 @@ fn advertised_command_and_alias_submit_exact_source_while_unknown_command_stays_
                 )),
             );
             assert!(
-                matches!(&app.transcript.messages[owner].blocks[..], [MessageBlock::Text(t)] if t.text == "Advertised command result")
+                matches!(&app.transcript.messages()[owner].blocks[..], [MessageBlock::Text(t)] if t.text == "Advertised command result")
             );
             while let Ok(envelope) = rx.try_recv() {
                 assert!(
@@ -660,7 +660,7 @@ fn live_turn_view_submissions_open_the_requested_pane_and_preserve_response_owne
             )),
         );
         assert_eq!(app.active_turn_assistant_idx(), Some(owner));
-        let response: String = app.transcript.messages[owner]
+        let response: String = app.transcript.messages()[owner]
             .blocks
             .iter()
             .filter_map(|b| match b {

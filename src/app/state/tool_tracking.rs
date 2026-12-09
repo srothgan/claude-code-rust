@@ -5,14 +5,14 @@ use super::prelude::*;
 
 impl App {
     pub(crate) fn tool_call_at(&self, mi: usize, bi: usize) -> Option<&ToolCallInfo> {
-        match self.transcript.messages.get(mi)?.blocks.get(bi)? {
+        match self.transcript.messages().get(mi)?.blocks.get(bi)? {
             MessageBlock::ToolCall(tool) => Some(tool),
             _ => None,
         }
     }
 
     pub(crate) fn tool_call_at_mut(&mut self, mi: usize, bi: usize) -> Option<&mut ToolCallInfo> {
-        match self.transcript.messages.get_mut(mi)?.blocks.get_mut(bi)? {
+        match self.transcript.messages_mut().get_mut(mi)?.blocks.get_mut(bi)? {
             MessageBlock::ToolCall(tool) => Some(tool),
             _ => None,
         }
@@ -51,7 +51,7 @@ impl App {
         };
         let block = MessageBlock::ToolResult { id, tool };
         if let Some(owner) = self.active_turn_assistant_idx() {
-            self.transcript.messages[owner].blocks.push(block);
+            self.transcript.messages_mut()[owner].blocks.push(block);
             self.sync_after_message_blocks_changed(owner);
         } else {
             self.push_message_tracked(ChatMessage::new(MessageRole::Assistant, vec![block], None));
@@ -101,7 +101,7 @@ impl App {
     /// Complete content changes after the affected blocks invalidate their own caches.
     pub(crate) fn sync_after_message_blocks_changed(&mut self, msg_idx: usize) {
         self.recompute_message_retained_bytes(msg_idx);
-        self.invalidate_layout(InvalidationLevel::MessageChanged(msg_idx));
+        self.request_chat_repaint();
     }
 
     /// Force-finish any lingering in-progress tool calls.
@@ -150,7 +150,7 @@ impl App {
             self.background_tool_ids()
         };
 
-        for (msg_idx, msg) in self.transcript.messages.iter_mut().enumerate() {
+        for (msg_idx, msg) in self.transcript.messages_mut().iter_mut().enumerate() {
             for (block_idx, block) in msg.blocks.iter_mut().enumerate() {
                 if let MessageBlock::ToolCall(tc) = block {
                     let tc = tc.as_mut();
@@ -182,7 +182,9 @@ impl App {
         }
 
         if changed > 0 || cleared_interaction {
-            self.invalidate_message_set(changed_message_indices.iter().copied());
+            if !changed_message_indices.is_empty() {
+                self.request_chat_repaint();
+            }
             self.pending_interaction_ids.retain(|id| background_tools.contains(id));
             crate::app::inline_interactions::normalize_pending_interaction_queue(self);
         }
@@ -203,7 +205,7 @@ impl App {
         let mut changed = 0usize;
         let mut changed_message_indices = Vec::new();
 
-        for (msg_idx, msg) in self.transcript.messages.iter_mut().enumerate() {
+        for (msg_idx, msg) in self.transcript.messages_mut().iter_mut().enumerate() {
             for block in &mut msg.blocks {
                 let MessageBlock::ToolCall(tc) = block else {
                     continue;
@@ -234,8 +236,8 @@ impl App {
             self.recompute_message_retained_bytes(msg_idx);
         }
 
-        if changed > 0 {
-            self.invalidate_message_set(changed_message_indices.iter().copied());
+        if changed > 0 && !changed_message_indices.is_empty() {
+            self.request_chat_repaint();
         }
 
         if changed > 0 || !self.pending_interaction_ids.is_empty() {

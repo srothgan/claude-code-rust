@@ -339,11 +339,10 @@ pub(crate) fn source_chunk(source: &str, uuid: &str, user: bool) -> model::Sessi
 }
 
 pub(crate) fn transcript_region(app: &mut super::App, index: usize) -> String {
-    let rows = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+    let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
         app,
         100,
         &std::collections::BTreeSet::new(),
-        None,
     );
     rows.segments()
         .iter()

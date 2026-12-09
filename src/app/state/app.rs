@@ -44,7 +44,7 @@ pub struct App {
     pub turn: TurnState,
     pub(crate) event_tx: mpsc::Sender<ClientEvent>,
     pub(crate) event_rx: mpsc::Receiver<ClientEvent>,
-    pub(crate) file_index_event_tx: std_mpsc::SyncSender<file_index::FileIndexEvent>,
+    pub(crate) file_index_event_tx: file_index::FileIndexEventSender,
     pub(crate) file_index_event_rx: std_mpsc::Receiver<file_index::FileIndexEvent>,
     pub spinner_frame: usize,
     pub(crate) spinner_last_advance_at: Option<Instant>,
@@ -61,7 +61,7 @@ pub struct App {
     pub(crate) recent_sessions: Vec<RecentSessionInfo>,
     /// Selection state for the startup session picker screen.
     pub(crate) session_picker: SessionPickerState,
-    /// Deterministic measurement state for the future mutable chat region.
+    /// Terminal size, scroll viewport and resize replay state of the inline chat.
     pub(crate) chat_render: ChatRenderState,
     /// Layout of recently drawn code blocks, reused while a streaming fence grows.
     pub(crate) code_rows_cache: crate::ui::CodeRowsCache,

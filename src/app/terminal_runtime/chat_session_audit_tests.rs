@@ -70,18 +70,16 @@ fn alignment_position(buffer: &ratatui::buffer::Buffer, region: Rect, needle: &s
 #[test]
 fn submitted_and_assistant_regions_align_with_the_actual_composer_without_background_leaks() {
     use crate::app::HistoryOutputId;
-    use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
+    use crate::ui::inline_chat_rows::serialize_live_rows_now;
     for width in [38, 80] {
         for tool_first in [false, true] {
             let (mut app, user_id, assistant_id, neighbor_id) = alignment_fixture(tool_first);
-            let serialized = serialize_live_rows_with_boundaries_excluding(
+            let serialized = serialize_live_rows_now(
                 &mut app,
                 width,
-                &BTreeSet::new(),
-                None,
-            );
+                &BTreeSet::new());
             let live = serialized.rows();
-            let surface = ChatTerminalSession::build_composer_surface(&mut app, width);
+            let surface = ChatTerminalSession::build_composer_surface(&mut app, &mut ComposerCache::default(), width);
             let plan = MutableLayoutPlan::new(live, &surface, 64);
             let area = Rect::new(0, 0, width, 64);
             let (la, _, _, _, ea, _) = plan.areas(area);
@@ -167,6 +165,8 @@ impl SessionFixture {
                 terminal: ChatTerminal::with_io(0, io.clone()),
                 history: HistoryCommitState::default(),
                 preparation: None,
+                composer_cache: Box::default(),
+                live_rows_cache: None,
             },
             io,
             app,
@@ -209,7 +209,7 @@ impl SessionFixture {
     fn live(&self) -> Vec<String> {
         let area = self.session.terminal.rendered_area();
         self.io.screen_rows()[usize::from(area.y)
-            ..usize::from(area.y + self.app.chat_render.live_region.last_rendered_rows)]
+            ..usize::from(area.y + self.app.chat_render.live_rows_visible)]
             .to_vec()
     }
 
@@ -256,6 +256,8 @@ fn failed_session_draw_restores_canonical_history_only_after_resize_recovery() {
         f.app.bind_active_turn_assistant(1);
         f.app.status = AppStatus::Running;
         f.io.take_operations();
+        // A completed draw would record its live row count over this sentinel.
+        f.app.chat_render.live_rows_visible = u16::MAX;
         if resize {
             f.io.resize_after_draw(60, 20);
         } else {
@@ -268,7 +270,7 @@ fn failed_session_draw_restores_canonical_history_only_after_resize_recovery() {
             1,
             "failure must happen after insertion starts"
         );
-        assert!(!f.app.chat_render.live_region.anchor_valid, "failed frame cannot complete");
+        assert_eq!(f.app.chat_render.live_rows_visible, u16::MAX, "failed frame cannot complete");
         assert_eq!(f.app.input.text(), "UNSENT_DRAFT");
         if resize {
             outcome.unwrap();
@@ -318,8 +320,9 @@ fn cooperative_read_preparation_keeps_input_usable_and_delivers_one_preview() {
     let mut edited = false;
     for _ in 0..1000 {
         let control = LayoutControl::with_budget(&|| false, std::time::Duration::ZERO);
-        let excluded = f.session.base_history_excluded_ids();
-        let prepared = f.session.prepare_rows(&mut f.app, 80, &excluded, &control).unwrap();
+        let (excluded, history) = f.session.base_history_excluded_ids();
+        let prepared =
+            f.session.prepare_rows(&mut f.app, 80, &excluded, history, &control).unwrap();
         if prepared.rows().is_empty() && !f.session.needs_draw(&f.app, &prepared) && !edited {
             crate::app::events::handle_terminal_event(
                 &mut f.app,
@@ -332,8 +335,9 @@ fn cooperative_read_preparation_keeps_input_usable_and_delivers_one_preview() {
                 .unwrap();
             assert_eq!(f.app.input.text(), "DRAFT_DURING_PREPARATION");
             let area = f.session.terminal.rendered_area();
-            let editor_bottom = area.bottom() - f.app.chat_render.composer.footer_rows;
-            let editor_top = editor_bottom - f.app.chat_render.composer.editor_rows;
+            let composer = f.session.composer_row_counts(&mut f.app, 80);
+            let editor_bottom = area.bottom() - composer.footer;
+            let editor_top = editor_bottom - composer.editor;
             assert!(
                 f.io.screen_rows()[usize::from(editor_top)..usize::from(editor_bottom)]
                     .iter()
@@ -391,9 +395,9 @@ fn replay_backpressure_delivers_same_id_continuations_in_source_order() {
     let mut seen_ids = BTreeSet::new();
     let mut continuation = false;
     for _ in 0..1000 {
-        let excluded = f.session.base_history_excluded_ids();
+        let (excluded, history) = f.session.base_history_excluded_ids();
         let control = LayoutControl::with_budget(&|| false, std::time::Duration::ZERO);
-        let rows = f.session.prepare_rows(&mut f.app, 80, &excluded, &control).unwrap();
+        let rows = f.session.prepare_rows(&mut f.app, 80, &excluded, history, &control).unwrap();
         for segment in rows.segments() {
             for id in &segment.ids {
                 if seen_ids.contains(id)
@@ -408,7 +412,7 @@ fn replay_backpressure_delivers_same_id_continuations_in_source_order() {
         let mut plan = f.session.prepare_history_flush(&rows, 80, excluded.clone());
         f.session.queue_history_plan(plan.take_action());
         if f.session.terminal.has_pending_history_rows() {
-            let blocked = f.session.prepare_rows(&mut f.app, 80, &excluded, &control).unwrap();
+            let blocked = f.session.prepare_rows(&mut f.app, 80, &excluded, history, &control).unwrap();
             assert!(blocked.rows().is_empty());
         }
         f.session.draw_incremental(&mut f.app, (80, 20), 80, 20, &rows, excluded).unwrap();
@@ -561,7 +565,7 @@ fn active_turn_activity_is_visible_but_never_enters_committed_history() {
             f.settle();
         }
         let area = f.session.terminal.rendered_area();
-        let activity_top = area.y + f.app.chat_render.live_region.last_rendered_rows;
+        let activity_top = area.y + f.app.chat_render.live_rows_visible;
         let screen = f.io.screen_rows();
         assert!(f.live().iter().any(|r| r.contains("Thinking")), "{screen:?}");
         assert_eq!(occurrences(&f.live(), "ACTIVE_TAIL"), 1);
@@ -600,7 +604,7 @@ fn composed_regions_keep_queue_btw_draft_and_selected_live_tail_visible() {
     let live = vec![Line::from("LIVE_FIRST"), Line::from("LIVE_MIDDLE"), Line::from("LIVE_LAST")];
     let mut observed = (false, false, false);
     for height in [4, 5, 6, 7, 8, 9, 12, 13, 14, 20] {
-        let surface = ChatTerminalSession::build_composer_surface(&mut app, 80);
+        let surface = ChatTerminalSession::build_composer_surface(&mut app, &mut ComposerCache::default(), 80);
         let plan = MutableLayoutPlan::new(&live, &surface, height);
         let area = Rect::new(0, 0, 80, height);
         let (la, aa, ha, ba, ea, fa) = plan.areas(area);
@@ -814,10 +818,9 @@ fn remapped_reading_hint_returns_the_rendered_reader_to_the_current_tail() {
     f.resize(18, 24);
     assert!(f.live()[0].contains("ANCHOR_界"));
     let area = f.session.terminal.rendered_area();
-    let start = area.y
-        + f.app.chat_render.live_region.last_rendered_rows
-        + f.app.chat_render.composer.activity_rows;
-    let end = start + f.app.chat_render.composer.hint_rows;
+    let composer = f.session.composer_row_counts(&mut f.app, 18);
+    let start = area.y + f.app.chat_render.live_rows_visible + composer.activity;
+    let end = start + composer.hints;
     let screen = f.io.screen_rows();
     let hint = screen[usize::from(start)..usize::from(end)].join(" ");
     assert!(hint.contains("F7 live"), "{hint}");
@@ -887,7 +890,7 @@ fn reading_retention_preserves_survivors_and_falls_back_to_available_history() {
         f.pin(marker);
         f.app.history_retention.max_bytes = if remove_anchor { 8_192 } else { 100_000 };
         f.app.enforce_history_retention_tracked();
-        assert!(!f.app.transcript.messages.iter().any(|m| {
+        assert!(!f.app.transcript.messages().iter().any(|m| {
             m.blocks
                 .iter()
                 .any(|b| matches!(b,MessageBlock::Text(t) if t.text.contains("OLD_ALLOCATION")))

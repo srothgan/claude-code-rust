@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{App, InvalidationLevel, MessageBlock, ToolCallInfo};
+use super::{App, MessageBlock, ToolCallInfo};
 use crate::agent::model;
 use std::collections::{BTreeSet, HashSet};
 
@@ -75,7 +75,7 @@ fn is_sdk_background_task(task: &model::TaskItem) -> bool {
 pub(super) fn refresh_task_tool_display_at(app: &mut App, mi: usize, bi: usize) -> bool {
     let current_tasks = &app.sdk_inventory.tasks;
     let Some(MessageBlock::ToolCall(tool_call)) =
-        app.transcript.messages.get_mut(mi).and_then(|message| message.blocks.get_mut(bi))
+        app.transcript.messages_mut().get_mut(mi).and_then(|message| message.blocks.get_mut(bi))
     else {
         return false;
     };
@@ -93,7 +93,7 @@ fn refresh_task_tool_displays_with_previous(
     let current_tasks = &app.sdk_inventory.tasks;
     let mut dirty_messages = BTreeSet::new();
 
-    for (message_idx, message) in app.transcript.messages.iter_mut().enumerate() {
+    for (message_idx, message) in app.transcript.messages_mut().iter_mut().enumerate() {
         for block in &mut message.blocks {
             let MessageBlock::ToolCall(tool_call) = block else {
                 continue;
@@ -111,7 +111,7 @@ fn refresh_task_tool_displays_with_previous(
 
     for message_idx in dirty_messages {
         app.recompute_message_retained_bytes(message_idx);
-        app.invalidate_layout(InvalidationLevel::MessageChanged(message_idx));
+        app.request_chat_repaint();
     }
     true
 }
@@ -277,11 +277,10 @@ mod tests {
     }
 
     fn transcript_rows(app: &mut App) -> crate::ui::inline_chat_rows::SerializedLiveRows {
-        crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+        crate::ui::inline_chat_rows::serialize_live_rows_now(
             app,
             100,
             &std::collections::BTreeSet::new(),
-            None,
         )
     }
 

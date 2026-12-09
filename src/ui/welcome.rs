@@ -134,7 +134,7 @@ fn hello_beat(app: &App, width: u16, now: Instant) -> Option<Duration> {
 
 /// Whether the transcript holds nothing but the welcome.
 pub(crate) fn welcome_is_whole_transcript(app: &App) -> bool {
-    matches!(app.transcript.messages.as_slice(), [message] if welcome_block(message).is_some())
+    matches!(app.transcript.messages(), [message] if welcome_block(message).is_some())
 }
 
 fn motion_allowed(app: &App) -> bool {

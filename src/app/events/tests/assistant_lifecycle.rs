@@ -4,9 +4,7 @@ use super::*;
 use crate::agent::client::CommandReceiver;
 use crate::agent::wire::BridgeCommand;
 use crate::app::HistoryOutputId;
-use crate::ui::inline_chat_rows::{
-    LiveRowBoundaryKind, serialize_live_rows_with_boundaries_excluding,
-};
+use crate::ui::inline_chat_rows::{LiveRowBoundaryKind, serialize_live_rows_now};
 use pretty_assertions::assert_eq;
 use std::collections::BTreeSet;
 
@@ -50,7 +48,7 @@ fn drain_refreshes(receiver: &mut CommandReceiver) {
 }
 
 fn owner_rows(app: &mut App, owner: usize, width: u16, kind: LiveRowBoundaryKind) -> Vec<String> {
-    let rows = serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None);
+    let rows = serialize_live_rows_now(app, width, &BTreeSet::new());
     rows.segments()
         .iter()
         .filter(|s| s.msg_idx == owner && s.kind == kind)
@@ -85,8 +83,7 @@ fn text(value: &str) -> model::SessionUpdate {
 
 pub(super) fn assert_owner_has_no_rows(app: &mut App, owner: usize) {
     for width in [80, 12, 80] {
-        let rendered =
-            serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None);
+        let rendered = serialize_live_rows_now(app, width, &BTreeSet::new());
         assert!(rendered.segments().iter().all(|segment| segment.msg_idx != owner));
         assert_eq!(
             rendered.rows().len(),
@@ -106,9 +103,9 @@ fn accepted_prompt_reserves_one_invisible_owner_until_the_first_visible_event() 
         let (mut app, mut receiver) = connected_app();
         let uuid = submit(&mut app, &mut receiver, "Question with stable identity");
         let owner = app.active_turn_assistant_idx().unwrap();
-        let owner_id = app.transcript.messages[owner].id;
+        let owner_id = app.transcript.messages()[owner].id;
         let user =
-            app.transcript.messages.iter().find(|m| matches!(m.role, MessageRole::User)).unwrap();
+            app.transcript.messages().iter().find(|m| matches!(m.role, MessageRole::User)).unwrap();
         assert!(
             matches!(&user.blocks[..],[MessageBlock::Text(t)] if t.text=="Question with stable identity" && t.source_message_uuids==[uuid])
         );
@@ -192,7 +189,7 @@ fn accepted_prompt_reserves_one_invisible_owner_until_the_first_visible_event() 
             assert!(activity.thinking);
             assert_eq!(activity.heading, crate::app::activity::ActivityHeading::Assistant(owner));
         }
-        assert_eq!(app.transcript.messages[owner].id, owner_id);
+        assert_eq!(app.transcript.messages()[owner].id, owner_id);
         assert!(receiver.try_recv().is_err());
     }
 }
@@ -228,10 +225,9 @@ fn a_complete_live_reply_without_a_stream_start_cannot_extend_committed_history(
         update(&mut app, text("Finished "));
         update(&mut app, text("answer"));
         let previous = app.active_turn_assistant_idx().unwrap();
-        let previous_id = app.transcript.messages[previous].id;
+        let previous_id = app.transcript.messages()[previous].id;
         handle_client_event(&mut app, turn_complete(None));
-        let history =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 80, &BTreeSet::new(), None);
+        let history = serialize_live_rows_now(&mut app, 80, &BTreeSet::new());
         let committed = history.segments().iter().flat_map(|s| s.ids.iter().cloned()).collect();
         if running {
             update(
@@ -245,13 +241,12 @@ fn a_complete_live_reply_without_a_stream_start_cannot_extend_committed_history(
             update(&mut app, result);
         }
         let owner = app.active_turn_assistant_idx().unwrap();
-        assert_ne!(app.transcript.messages[owner].id, previous_id);
-        let remaining =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 80, &committed, None);
+        assert_ne!(app.transcript.messages()[owner].id, previous_id);
+        let remaining = serialize_live_rows_now(&mut app, 80, &committed);
         assert!(remaining.segments().iter().all(|s| s.msg_idx != previous));
         assert!(remaining.segments().iter().any(|s| s.msg_idx == owner));
         if let Some(expected) = expected_text {
-            assert_eq!(first_block_text(&app.transcript.messages[owner]), expected);
+            assert_eq!(first_block_text(&app.transcript.messages()[owner]), expected);
             assert!(remaining.rows().iter().any(|r| r.to_string().contains(expected)));
         }
         if running || expected_text.is_none() {
@@ -275,14 +270,14 @@ fn a_complete_live_reply_without_a_stream_start_cannot_extend_committed_history(
                 );
             }
         }
-        assert_eq!(app.transcript.messages[previous].id, previous_id);
-        assert_eq!(first_block_text(&app.transcript.messages[previous]), "Finished answer");
-        assert_eq!(app.transcript.messages[previous].blocks.len(), 1);
+        assert_eq!(app.transcript.messages()[previous].id, previous_id);
+        assert_eq!(first_block_text(&app.transcript.messages()[previous]), "Finished answer");
+        assert_eq!(app.transcript.messages()[previous].blocks.len(), 1);
         assert_eq!(app.status, if running { AppStatus::Running } else { AppStatus::Ready });
         assert_eq!(app.turn.activity.is_some(), running);
         handle_client_event(&mut app, turn_complete(None));
         assert_eq!(app.status, AppStatus::Ready);
-        assert_eq!(first_block_text(&app.transcript.messages[previous]), "Finished answer");
+        assert_eq!(first_block_text(&app.transcript.messages()[previous]), "Finished answer");
         while let Ok(envelope) = receiver.try_recv() {
             assert!(
                 matches!(envelope.command,BridgeCommand::GetContextUsage{ref session_id} if session_id=="test-session"),
@@ -298,7 +293,7 @@ fn autonomous_start_after_a_running_signal_never_reopens_the_finished_response()
     submit(&mut app, &mut receiver, "Previous question");
     update(&mut app, text("Finished answer"));
     let previous = app.active_turn_assistant_idx().unwrap();
-    let previous_id = app.transcript.messages[previous].id;
+    let previous_id = app.transcript.messages()[previous].id;
     handle_client_event(&mut app, turn_complete(None));
     update(
         &mut app,
@@ -307,16 +302,16 @@ fn autonomous_start_after_a_running_signal_never_reopens_the_finished_response()
     assert_eq!(app.active_turn_assistant_idx(), None);
     update(&mut app, model::SessionUpdate::AgentResponseStarted);
     let owner = app.active_turn_assistant_idx().expect("autonomous response owns fresh output");
-    assert_ne!(app.transcript.messages[owner].id, previous_id);
+    assert_ne!(app.transcript.messages()[owner].id, previous_id);
     assert_owner_has_no_rows(&mut app, owner);
     update(&mut app, model::SessionUpdate::AgentResponseStarted);
     update(&mut app, text("Background answer"));
     assert_eq!(app.active_turn_assistant_idx(), Some(owner));
-    let MessageBlock::Text(old) = &app.transcript.messages[previous].blocks[0] else {
+    let MessageBlock::Text(old) = &app.transcript.messages()[previous].blocks[0] else {
         panic!("previous answer");
     };
     assert_eq!(old.text, "Finished answer");
-    let MessageBlock::Text(new) = &app.transcript.messages[owner].blocks[0] else {
+    let MessageBlock::Text(new) = &app.transcript.messages()[owner].blocks[0] else {
         panic!("background answer");
     };
     assert_eq!(new.text, "Background answer");
@@ -335,11 +330,11 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
         submit(&mut app, &mut receiver, "Prior question");
         update(&mut app, text("Prior preserved answer"));
         let previous = app.active_turn_assistant_idx().unwrap();
-        let previous_id = app.transcript.messages[previous].id;
+        let previous_id = app.transcript.messages()[previous].id;
         handle_client_event(&mut app, turn_complete(None));
         submit(&mut app, &mut receiver, "Empty admitted question");
         let owner = app.active_turn_assistant_idx().unwrap();
-        let owner_id = app.transcript.messages[owner].id;
+        let owner_id = app.transcript.messages()[owner].id;
         let next = queued.then(|| submit(&mut app, &mut receiver, "Queued continuation source"));
         next_draft(&mut app);
         let draft = app.input.snapshot();
@@ -355,14 +350,17 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
         } else {
             handle_client_event(&mut app, turn_complete(None));
         }
-        assert!(app.transcript.messages.iter().all(|m| m.id != owner_id));
+        assert!(app.transcript.messages().iter().all(|m| m.id != owner_id));
         assert!(app.active_turn_assistant_idx().is_none());
-        assert_eq!(app.transcript.messages[previous].id, previous_id);
-        assert_eq!(first_block_text(&app.transcript.messages[previous]), "Prior preserved answer");
+        assert_eq!(app.transcript.messages()[previous].id, previous_id);
+        assert_eq!(
+            first_block_text(&app.transcript.messages()[previous]),
+            "Prior preserved answer"
+        );
         assert_eq!(app.input.snapshot(), draft);
         let hints = app
             .transcript
-            .messages
+            .messages()
             .iter()
             .filter(|m| matches!(m.role, MessageRole::System(Some(SystemSeverity::Info))))
             .filter(|m| {
@@ -372,8 +370,7 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
             })
             .count();
         assert_eq!(hints, usize::from(outcome != "complete" && !queued));
-        let rows =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 80, &BTreeSet::new(), None);
+        let rows = serialize_live_rows_now(&mut app, 80, &BTreeSet::new());
         assert!(
             !rows
                 .segments()
@@ -390,13 +387,13 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
                     source: crate::agent::types::UserMessageStartSource::StreamEvent,
                 },
             );
-            assert!(app.transcript.messages.iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::Text(t) if t.text=="Queued continuation source" && t.source_message_uuids==[uuid.clone()]))));
+            assert!(app.transcript.messages().iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::Text(t) if t.text=="Queued continuation source" && t.source_message_uuids==[uuid.clone()]))));
         }
         update(&mut app, text("Later independently owned answer"));
         let later = app.active_turn_assistant_idx().unwrap();
-        assert_ne!(app.transcript.messages[later].id, owner_id);
+        assert_ne!(app.transcript.messages()[later].id, owner_id);
         assert_eq!(
-            first_block_text(&app.transcript.messages[later]),
+            first_block_text(&app.transcript.messages()[later]),
             "Later independently owned answer"
         );
         assert_eq!(app.input.snapshot(), draft);
@@ -440,10 +437,10 @@ fn repeated_rate_limit_failures_render_in_their_submitted_replies() {
             assert_eq!(app.status, AppStatus::Ready);
             assert!(app.composer_access().can_edit());
             assert!(app.composer_access().can_submit());
-            replies.push((owner, app.transcript.messages[owner].id, cause));
-            assert!(app.transcript.messages.iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::Text(t) if t.text=="same prompt" && t.source_message_uuids==[uuid.clone()]))));
+            replies.push((owner, app.transcript.messages()[owner].id, cause));
+            assert!(app.transcript.messages().iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::Text(t) if t.text=="same prompt" && t.source_message_uuids==[uuid.clone()]))));
             for &(index, id, expected) in &replies {
-                assert_eq!(app.transcript.messages[index].id, id);
+                assert_eq!(app.transcript.messages()[index].id, id);
                 for width in [40, 100] {
                     let rendered = compact_rows(&owner_rows(
                         &mut app,
@@ -471,12 +468,11 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
     submit(&mut app, &mut receiver, "Earlier prompt");
     update(&mut app, text("Earlier independent answer"));
     handle_client_event(&mut app, turn_complete(None));
-    let prior =
-        serialize_live_rows_with_boundaries_excluding(&mut app, 100, &BTreeSet::new(), None);
-    let prior_id = app.transcript.messages[1].id;
+    let prior = serialize_live_rows_now(&mut app, 100, &BTreeSet::new());
+    let prior_id = app.transcript.messages()[1].id;
     submit(&mut app, &mut receiver, "Failing prompt");
     let owner = app.active_turn_assistant_idx().unwrap();
-    let owner_id = app.transcript.messages[owner].id;
+    let owner_id = app.transcript.messages()[owner].id;
     update(&mut app, text("Exact partial source"));
     update(
         &mut app,
@@ -498,10 +494,10 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
         },
     );
     assert_eq!(app.status, AppStatus::Error);
-    assert_eq!(app.transcript.messages[owner].id, owner_id);
+    assert_eq!(app.transcript.messages()[owner].id, owner_id);
     assert_eq!(app.lookup_tool_call("timeout-tool").unwrap().0, owner);
     let [MessageBlock::Text(partial), MessageBlock::ToolCall(tool), MessageBlock::Notice(notice)] =
-        app.transcript.messages[owner].blocks.as_slice()
+        app.transcript.messages()[owner].blocks.as_slice()
     else {
         panic!("partial source then failed tool then its failure")
     };
@@ -510,8 +506,7 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
     assert_eq!(tool.status, model::ToolCallStatus::Failed);
     assert_eq!(tool.content, vec![model::ToolCallContent::from("Tool partial source")]);
     assert!(notice.text.text.contains("timeout fixture cause"));
-    let rendered =
-        serialize_live_rows_with_boundaries_excluding(&mut app, 100, &BTreeSet::new(), None);
+    let rendered = serialize_live_rows_now(&mut app, 100, &BTreeSet::new());
     let error = rendered
         .segments()
         .iter()
@@ -537,7 +532,7 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
         .flat_map(|s| rendered.segment_rows(s).unwrap().iter().cloned())
         .collect();
     assert_eq!(old, prior.rows());
-    assert_eq!(app.transcript.messages[1].id, prior_id);
+    assert_eq!(app.transcript.messages()[1].id, prior_id);
     update(
         &mut app,
         model::SessionUpdate::RuntimeSessionStateUpdate(model::RuntimeSessionState::Running),
@@ -569,9 +564,8 @@ fn assert_failure_regions(
         assert!(!earlier.contains("Distinctsuppliedfailurecause"));
         assert!(!rendered.contains("Earlierindependentwarning"));
         if partial {
-            assert_eq!(first_block_text(&app.transcript.messages[owner]), "Exact partial answer");
-            let rows =
-                serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None);
+            assert_eq!(first_block_text(&app.transcript.messages()[owner]), "Exact partial answer");
+            let rows = serialize_live_rows_now(app, width, &BTreeSet::new());
             let answer = rows
                 .segments()
                 .iter()
@@ -620,7 +614,7 @@ fn turn_failures_preserve_owned_output_draft_and_class_specific_recovery() {
                 "Earlier independent warning",
             );
             let previous = app.active_turn_assistant_idx().unwrap();
-            let previous_id = app.transcript.messages[previous].id;
+            let previous_id = app.transcript.messages()[previous].id;
             handle_client_event(&mut app, turn_complete(None));
             submit(&mut app, &mut receiver, "Failing question");
             let owner = app.active_turn_assistant_idx().unwrap();
@@ -634,9 +628,9 @@ fn turn_failures_preserve_owned_output_draft_and_class_specific_recovery() {
             assert_eq!(app.input.snapshot(), draft);
             assert_eq!(app.input.images(), images);
             assert!(app.active_turn_assistant_idx().is_none());
-            assert_eq!(app.transcript.messages[previous].id, previous_id);
+            assert_eq!(app.transcript.messages()[previous].id, previous_id);
             assert_eq!(
-                first_block_text(&app.transcript.messages[previous]),
+                first_block_text(&app.transcript.messages()[previous]),
                 "Prior source sentinel"
             );
             assert_failure_regions(&mut app, previous, owner, class, guidance, partial);
@@ -684,7 +678,7 @@ fn take_owner_text_rows(
     width: u16,
     stable_only: bool,
 ) -> Vec<String> {
-    let rendered = serialize_live_rows_with_boundaries_excluding(app, width, excluded, None);
+    let rendered = serialize_live_rows_now(app, width, excluded);
     let mut rows = Vec::new();
     for segment in rendered.segments().iter().filter(|segment| {
         segment.msg_idx == owner && segment.kind == LiveRowBoundaryKind::AssistantText
@@ -779,14 +773,14 @@ fn table_fixtures() -> [TableFixture; 4] {
 }
 
 fn assert_context_table_source(app: &App, owner: usize) {
-    for block in &app.transcript.messages[owner].blocks {
+    for block in &app.transcript.messages()[owner].blocks {
         let MessageBlock::Text(block) = block else { panic!("context source block") };
         assert!(
             block.has_source_message_uuid("context-assistant-1"),
             "context UUID survives heading/table splits"
         );
     }
-    let canonical = app.transcript.messages[owner]
+    let canonical = app.transcript.messages()[owner]
         .blocks
         .iter()
         .map(|block| {
@@ -805,7 +799,7 @@ fn assert_table_neighbor_is_unconsumed(
     neighbor: usize,
     excluded: &BTreeSet<HistoryOutputId>,
 ) {
-    let remaining = serialize_live_rows_with_boundaries_excluding(app, 36, excluded, None);
+    let remaining = serialize_live_rows_now(app, 36, excluded);
     let rows = remaining
         .segments()
         .iter()
@@ -852,11 +846,11 @@ fn tables_survive_sdk_chunks_cache_splits_and_scrollback_commits() {
                 ),
             );
             let neighbor = app.active_turn_assistant_idx().unwrap();
-            let neighbor_id = app.transcript.messages[neighbor].id;
+            let neighbor_id = app.transcript.messages()[neighbor].id;
             handle_client_event(&mut app, turn_complete(None));
             submit(&mut app, &mut receiver, "Show the requested table");
             let owner = app.active_turn_assistant_idx().unwrap();
-            let owner_id = app.transcript.messages[owner].id;
+            let owner_id = app.transcript.messages()[owner].id;
             let mut excluded = BTreeSet::new();
             let mut committed = Vec::new();
             for chunk in chars.chunks(chunk_size) {
@@ -879,14 +873,14 @@ fn tables_survive_sdk_chunks_cache_splits_and_scrollback_commits() {
                 );
             }
             assert_eq!(app.active_turn_assistant_idx(), Some(owner));
-            assert_eq!(app.transcript.messages[owner].id, owner_id);
+            assert_eq!(app.transcript.messages()[owner].id, owner_id);
             let heading = if context { "Context usage" } else { "Introduction." };
             assert_eq!(
                 committed.iter().filter(|row| row.contains(heading)).count(),
                 1,
                 "completed heading/prose progresses once while the table remains mutable"
             );
-            let live = serialize_live_rows_with_boundaries_excluding(&mut app, 36, &excluded, None);
+            let live = serialize_live_rows_now(&mut app, 36, &excluded);
             let live_rows = live
                 .segments()
                 .iter()
@@ -917,7 +911,7 @@ fn tables_survive_sdk_chunks_cache_splits_and_scrollback_commits() {
                 "consumed owner text is excluded"
             );
             assert_table_neighbor_is_unconsumed(&mut app, neighbor, &excluded);
-            assert_eq!(app.transcript.messages[neighbor].id, neighbor_id);
+            assert_eq!(app.transcript.messages()[neighbor].id, neighbor_id);
             let copied = crate::app::copy::choices(&app);
             assert_eq!(
                 copied.first().expect("completed response copy choice").text,
@@ -1009,11 +1003,10 @@ fn list_rendering_survives_sdk_chunks_cache_splits_and_scrollback_commits() {
                     take_owner_text_rows(&mut app, owner, &mut excluded, width, false).is_empty()
                 );
                 assert_eq!(
-                    first_block_text(&app.transcript.messages[neighbor]),
+                    first_block_text(&app.transcript.messages()[neighbor]),
                     "Neighbor unrelated source"
                 );
-                let remaining =
-                    serialize_live_rows_with_boundaries_excluding(&mut app, width, &excluded, None);
+                let remaining = serialize_live_rows_now(&mut app, width, &excluded);
                 assert!(
                     remaining
                         .segments()

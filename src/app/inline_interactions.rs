@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{App, FocusTarget, InvalidationLevel, MessageBlock, ToolCallInfo};
+use super::{App, FocusTarget, MessageBlock, ToolCallInfo};
 use crossterm::event::{KeyCode, KeyEvent};
 
 pub(super) fn focused_interaction_id(app: &App) -> Option<&str> {
@@ -11,7 +11,7 @@ fn interaction_id_is_valid(app: &App, tool_id: &str) -> bool {
     let Some((mi, bi)) = app.lookup_tool_call(tool_id) else {
         return false;
     };
-    match app.transcript.messages.get(mi).and_then(|msg| msg.blocks.get(bi)) {
+    match app.transcript.messages().get(mi).and_then(|msg| msg.blocks.get(bi)) {
         Some(MessageBlock::ToolCall(tc)) => {
             tc.pending_permission.is_some() || tc.pending_question.is_some()
         }
@@ -53,7 +53,7 @@ pub(super) fn set_interaction_focused(app: &mut App, queue_index: usize, focused
         return;
     };
     let mut invalidated = false;
-    if let Some(msg) = app.transcript.messages.get_mut(mi) {
+    if let Some(msg) = app.transcript.messages_mut().get_mut(mi) {
         match msg.blocks.get_mut(bi) {
             Some(MessageBlock::ToolCall(tc)) => {
                 let tc = tc.as_mut();
@@ -86,7 +86,7 @@ pub(super) fn set_interaction_focused(app: &mut App, queue_index: usize, focused
         }
     }
     if invalidated {
-        app.invalidate_layout(InvalidationLevel::MessageChanged(mi));
+        app.request_chat_repaint();
         app.request_chat_mutable_rebuild();
     }
 }
@@ -98,7 +98,7 @@ pub(super) fn focused_interaction_is_active(app: &App) -> bool {
     let Some((mi, bi)) = app.lookup_tool_call(tool_id) else {
         return false;
     };
-    match app.transcript.messages.get(mi).and_then(|msg| msg.blocks.get(bi)) {
+    match app.transcript.messages().get(mi).and_then(|msg| msg.blocks.get(bi)) {
         Some(MessageBlock::ToolCall(tc)) => {
             tc.pending_permission.as_ref().is_some_and(|permission| permission.focused)
                 || tc.pending_question.as_ref().is_some_and(|question| question.focused)
@@ -113,7 +113,7 @@ pub(crate) fn cancel_pending_interaction(app: &mut App, id: &str) {
         return;
     };
     let Some(block) =
-        app.transcript.messages.get_mut(mi).and_then(|message| message.blocks.get_mut(bi))
+        app.transcript.messages_mut().get_mut(mi).and_then(|message| message.blocks.get_mut(bi))
     else {
         return;
     };
@@ -145,7 +145,7 @@ pub(super) fn has_focused_user_dialog(app: &App) -> bool {
         return false;
     };
     matches!(
-        app.transcript.messages.get(mi).and_then(|msg| msg.blocks.get(bi)),
+        app.transcript.messages().get(mi).and_then(|msg| msg.blocks.get(bi)),
         Some(MessageBlock::UserDialog(dialog)) if dialog.focused && dialog.outcome.is_none()
     )
 }
@@ -159,7 +159,7 @@ pub(super) fn clear_inline_interaction_focus(app: &mut App) {
         let Some((mi, bi)) = app.lookup_tool_call(&tool_id) else {
             continue;
         };
-        if let Some(msg) = app.transcript.messages.get_mut(mi) {
+        if let Some(msg) = app.transcript.messages_mut().get_mut(mi) {
             let mut interaction_changed = false;
             match msg.blocks.get_mut(bi) {
                 Some(MessageBlock::ToolCall(tc)) => {

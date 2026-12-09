@@ -60,6 +60,27 @@ pub(crate) fn wrap_lines_to_physical_rows(
     wrap_lines_with_control(lines, width, &super::layout_control::LayoutControl::uninterrupted())
 }
 
+/// The last wrap of a small section that is rebuilt every frame but rarely changes. Wrapping
+/// rasterizes each line, which costs far more than building it, so the section rebuilds its
+/// lines and wraps them again only when they or the width differ.
+#[derive(Default)]
+pub(crate) struct WrapMemo {
+    width: u16,
+    lines: Vec<Line<'static>>,
+    rows: Vec<Line<'static>>,
+}
+
+impl WrapMemo {
+    pub(crate) fn wrap(&mut self, lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
+        if self.width != width || self.lines != lines {
+            self.rows = wrap_lines_to_physical_rows(&lines, width);
+            self.lines = lines;
+            self.width = width;
+        }
+        self.rows.clone()
+    }
+}
+
 pub(super) fn wrap_lines_with_control(
     lines: &[Line<'static>],
     width: u16,

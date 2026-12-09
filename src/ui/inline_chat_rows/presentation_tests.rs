@@ -8,7 +8,7 @@ use crate::app::test_support::{
 use crossterm::event::KeyCode;
 
 fn render(app: &mut App, width: u16, excluded: &BTreeSet<HistoryOutputId>) -> SerializedLiveRows {
-    serialize_live_rows_with_boundaries_excluding(app, width, excluded, None)
+    serialize_live_rows_now(app, width, excluded)
 }
 
 fn target_rows(rows: &SerializedLiveRows, id: &HistoryOutputId) -> Vec<Line<'static>> {
@@ -81,7 +81,7 @@ fn inline_emphasis_handoff_releases_only_closed_context_and_keeps_the_independen
     }
     let suffix = TextBlock::from_complete(" CORE** AFTER");
     let suffix_id = HistoryOutputId::Block(suffix.id);
-    app.transcript.messages[0].blocks.push(MessageBlock::Text(suffix));
+    app.transcript.messages_mut()[0].blocks.push(MessageBlock::Text(suffix));
     for width in [32, 80] {
         let closed = render(&mut app, width, &BTreeSet::new());
         for id in [&first_id, &suffix_id] {
@@ -93,7 +93,7 @@ fn inline_emphasis_handoff_releases_only_closed_context_and_keeps_the_independen
     }
     let tail = TextBlock::from_complete("TAIL_ORCHID");
     let tail_id = HistoryOutputId::Block(tail.id);
-    app.transcript.messages[0].blocks.push(MessageBlock::Text(tail));
+    app.transcript.messages_mut()[0].blocks.push(MessageBlock::Text(tail));
     for width in [32, 80] {
         let released = render(&mut app, width, &BTreeSet::new());
         for id in [&first_id, &suffix_id] {
@@ -245,7 +245,7 @@ fn thinking_follows_real_work_wait_compaction_completion_and_cancel_events() {
             serde_json::json!(tips),
         ));
         let owner = start_turn(&mut app, &mut commands, "THINKING_QUESTION");
-        let owner_id = app.transcript.messages[owner].id;
+        let owner_id = app.transcript.messages()[owner].id;
         for (event, expected) in [
             (model::AgentActivityPhase::Thinking, true),
             (model::AgentActivityPhase::Working, false),
@@ -301,7 +301,11 @@ fn thinking_follows_real_work_wait_compaction_completion_and_cancel_events() {
         phase(&mut app, model::AgentActivityPhase::Thinking);
         assert_thinking(&mut app, owner, false);
         assert_eq!(visible(render(&mut app, 80, &BTreeSet::new()).rows()), settled);
-        assert!(crate::ui::activity_rows::build_activity_rows(&app, 80, Instant::now()).is_empty());
+        assert!(
+            crate::ui::activity_rows::ActivityRowsCache::default()
+                .rows(&app, 80, Instant::now())
+                .is_empty()
+        );
         let next = start_turn(&mut app, &mut commands, "CANCEL_QUESTION");
         phase(&mut app, model::AgentActivityPhase::Thinking);
         assert_thinking(&mut app, next, true);
@@ -323,7 +327,7 @@ fn thinking_follows_real_work_wait_compaction_completion_and_cancel_events() {
 fn later_system_notice_cannot_steal_stream_chunks_or_advance_past_an_active_owner() {
     let (mut app, mut commands) = app_with_connection();
     let owner = start_turn(&mut app, &mut commands, "NOTICE_QUESTION");
-    let owner_id = app.transcript.messages[owner].id;
+    let owner_id = app.transcript.messages()[owner].id;
     chunk(&mut app, "PREFIX_ORCHID");
     let notice_message = ChatMessage::new(
         MessageRole::System(Some(SystemSeverity::Warning)),
@@ -338,10 +342,14 @@ fn later_system_notice_cannot_steal_stream_chunks_or_advance_past_an_active_owne
     chunk(&mut app, " SUFFIX_JASMINE");
     assert_eq!(app.active_turn_assistant_idx(), Some(owner));
     assert_eq!(
-        app.transcript.messages.iter().filter(|m| matches!(m.role, MessageRole::Assistant)).count(),
+        app.transcript
+            .messages()
+            .iter()
+            .filter(|m| matches!(m.role, MessageRole::Assistant))
+            .count(),
         1
     );
-    assert_eq!(app.transcript.messages[owner].id, owner_id);
+    assert_eq!(app.transcript.messages()[owner].id, owner_id);
     for width in [40, 80] {
         let rows = render(&mut app, width, &BTreeSet::new());
         let assistant = rows

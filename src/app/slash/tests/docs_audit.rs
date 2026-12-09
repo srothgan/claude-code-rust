@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 fn document(app: &mut App, input: &str) -> String {
     app.input.set_text(input);
     crate::app::input_submit::submit_input(app);
-    let message = app.transcript.messages.last().expect("documentation response");
+    let message = app.transcript.messages().last().expect("documentation response");
     let Some(MessageBlock::Text(text)) = message.blocks.first() else {
         panic!("documentation text")
     };

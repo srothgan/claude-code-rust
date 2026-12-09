@@ -66,7 +66,7 @@ fn a_partial_export_write_is_cleaned_up_and_releases_the_command_for_same_path_r
     assert!(app.turn.pending_command_ack.is_none());
     assert!(app.turn.pending_command_label.is_none());
     assert_eq!(app.status, AppStatus::Ready);
-    let notice = app.transcript.messages.last().expect("error feedback");
+    let notice = app.transcript.messages().last().expect("error feedback");
     assert!(notice.blocks.iter().any(|block| matches!(block, MessageBlock::Notice(notice)
         if notice.severity == SystemSeverity::Error && notice.text.text.contains("controlled partial write failure"))));
     crate::app::events::handle_terminal_event(

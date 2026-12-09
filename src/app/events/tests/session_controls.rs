@@ -415,7 +415,7 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
     );
     assert_eq!(app.status, AppStatus::Running);
     let owner = app.active_turn_assistant_idx().unwrap();
-    let id = app.transcript.messages[owner].id;
+    let id = app.transcript.messages()[owner].id;
     dispatch(&mut app, press_every_session_shortcut).await;
     assert_no_controls(&mut commands);
     assert_composer_intact(&app);
@@ -428,9 +428,9 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
         ))),
     );
     assert_eq!(app.active_turn_assistant_idx(), Some(owner));
-    assert_eq!(app.transcript.messages[owner].id, id);
+    assert_eq!(app.transcript.messages()[owner].id, id);
     assert!(
-        matches!(&app.transcript.messages[owner].blocks[0],MessageBlock::Text(t) if t.text=="control reply continued")
+        matches!(&app.transcript.messages()[owner].blocks[0],MessageBlock::Text(t) if t.text=="control reply continued")
     );
     handle_client_event(&mut app, turn_complete(None));
     assert_eq!(app.status, AppStatus::Ready);

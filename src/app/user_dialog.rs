@@ -67,7 +67,7 @@ fn move_dialog_selection(app: &mut App, delta: i32) {
     };
     let mut changed = false;
     if let Some(MessageBlock::UserDialog(dialog)) =
-        app.transcript.messages.get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
+        app.transcript.messages_mut().get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
     {
         if dialog.options.is_empty() {
             return;
@@ -104,7 +104,7 @@ fn respond_dialog(app: &mut App, resolution: DialogResolution) {
         return;
     };
     let Some(MessageBlock::UserDialog(dialog)) =
-        app.transcript.messages.get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
+        app.transcript.messages_mut().get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
     else {
         return;
     };
@@ -256,7 +256,7 @@ mod tests {
             assert_pending(&mut peer);
         }
         let (mi, bi) = app.lookup_tool_call("expired").expect("expired dialog");
-        let MessageBlock::UserDialog(dialog) = &app.transcript.messages[mi].blocks[bi] else {
+        let MessageBlock::UserDialog(dialog) = &app.transcript.messages()[mi].blocks[bi] else {
             panic!("dialog");
         };
         assert_eq!(dialog.outcome, Some(model::RequestUserDialogOutcome::Cancelled));
@@ -388,7 +388,7 @@ mod tests {
         assert_pending(&mut original);
         assert_pending(&mut peer);
         let (mi, bi) = app.lookup_tool_call("original").expect("original retained");
-        let MessageBlock::UserDialog(dialog) = &app.transcript.messages[mi].blocks[bi] else {
+        let MessageBlock::UserDialog(dialog) = &app.transcript.messages()[mi].blocks[bi] else {
             panic!("dialog");
         };
         assert_eq!(dialog.payload.original_model, "claude-opus-4-8");
@@ -404,11 +404,10 @@ mod tests {
 
     fn dialog_rows(app: &mut App, width: u16, pending: bool) -> Vec<ratatui::text::Line<'static>> {
         let (mi, _) = app.lookup_tool_call("visible-dialog").expect("dialog");
-        let live = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+        let live = crate::ui::inline_chat_rows::serialize_live_rows_now(
             app,
             width,
             &std::collections::BTreeSet::default(),
-            None,
         );
         let segments: Vec<_> =
             live.segments().iter().filter(|segment| segment.msg_idx == mi).collect();

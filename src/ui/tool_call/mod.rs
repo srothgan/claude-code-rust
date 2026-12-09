@@ -80,6 +80,11 @@ pub fn status_icon(
 
 /// One active tool traversal. Title and body can be delivered separately, while
 /// a large file preview keeps its syntax state across scheduling turns.
+///
+/// Every chunk is final physical rows: the title is truncated and the body laid out to
+/// `width` by the renderers, and the body is cached as those rows for its source revision
+/// and width. Callers must not lay the rows out again; an animating card then costs only
+/// its title per frame.
 #[derive(Default)]
 pub(crate) struct ToolRowsCursor {
     source_revision: Option<u64>,
@@ -111,7 +116,10 @@ impl ToolRowsCursor {
         if self.source_revision.is_none() {
             self.source_revision = Some(tc.cache.source_revision());
             self.finished = !standard::tool_call_has_body(tc);
-            return vec![standard::render_tool_call_title(tc, context, width, spinner)];
+            return physical_rows(
+                vec![standard::render_tool_call_title(tc, context, width, spinner)],
+                width,
+            );
         }
         if let Some(cached) = tc.cache.get_for_width(width) {
             self.finished = true;
@@ -139,9 +147,19 @@ impl ToolRowsCursor {
             return Vec::new();
         }
         self.finished = true;
+        let body = physical_rows(body, width);
         tc.cache.store_for_width(body.clone(), width);
         body
     }
+}
+
+/// The cursor's output contract, checked where rows leave the tool renderers.
+fn physical_rows(rows: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
+    debug_assert!(
+        rows.iter().all(|row| row.width() <= usize::from(width)),
+        "tool renderers must lay out every row within {width} columns"
+    );
+    rows
 }
 
 /// Synchronous consumers drain the same cursor used by incremental replay.

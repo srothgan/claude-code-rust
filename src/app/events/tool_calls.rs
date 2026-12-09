@@ -118,9 +118,9 @@ fn upsert_tool_call_into_assistant_message(
     }
 
     let msg_idx = app.ensure_assistant_output_owner(source);
-    let block_idx = app.transcript.messages[msg_idx].blocks.len();
+    let block_idx = app.transcript.messages()[msg_idx].blocks.len();
     let tc_id = tool_info.id.clone();
-    app.transcript.messages[msg_idx].blocks.push(MessageBlock::ToolCall(Box::new(tool_info)));
+    app.transcript.messages_mut()[msg_idx].blocks.push(MessageBlock::ToolCall(Box::new(tool_info)));
     app.sync_after_message_blocks_changed(msg_idx);
     app.index_tool_call(tc_id, msg_idx, block_idx);
     (msg_idx, block_idx, false)

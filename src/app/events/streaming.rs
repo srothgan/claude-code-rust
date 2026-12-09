@@ -36,7 +36,7 @@ pub(super) fn handle_agent_message_chunk(
     }
     let owner_idx = app.ensure_assistant_output_owner(source);
     append_agent_stream_text(
-        &mut app.transcript.messages[owner_idx].blocks,
+        &mut app.transcript.messages_mut()[owner_idx].blocks,
         &text.text,
         chunk.source_message_uuid.as_deref(),
     );
@@ -128,7 +128,7 @@ mod tests {
     fn streaming_text_chunk_appends_to_canonical_active_assistant_message() {
         let mut app = App::test_default();
         app.status = crate::app::AppStatus::Thinking;
-        app.transcript.messages.push(ChatMessage::new(MessageRole::Assistant, Vec::new(), None));
+        app.push_message_tracked(ChatMessage::new(MessageRole::Assistant, Vec::new(), None));
         app.bind_active_turn_assistant(0);
 
         handle_agent_message_chunk(
@@ -140,11 +140,11 @@ mod tests {
         );
 
         assert_eq!(app.active_turn_assistant_idx(), Some(0));
-        assert_eq!(app.transcript.messages[0].blocks.len(), 2);
-        let Some(MessageBlock::Text(first)) = app.transcript.messages[0].blocks.first() else {
+        assert_eq!(app.transcript.messages()[0].blocks.len(), 2);
+        let Some(MessageBlock::Text(first)) = app.transcript.messages()[0].blocks.first() else {
             panic!("expected first text block");
         };
-        let Some(MessageBlock::Text(second)) = app.transcript.messages[0].blocks.get(1) else {
+        let Some(MessageBlock::Text(second)) = app.transcript.messages()[0].blocks.get(1) else {
             panic!("expected second text block");
         };
         assert_eq!(first.text, "first\n\n");
@@ -181,7 +181,7 @@ xyz",
     fn streaming_text_keeps_contiguous_chunks_in_one_block_when_source_uuid_changes() {
         let mut app = App::test_default();
         app.status = crate::app::AppStatus::Thinking;
-        app.transcript.messages.push(ChatMessage::new(MessageRole::Assistant, Vec::new(), None));
+        app.push_message_tracked(ChatMessage::new(MessageRole::Assistant, Vec::new(), None));
         app.bind_active_turn_assistant(0);
 
         for (text, source_message_uuid) in
@@ -195,8 +195,8 @@ xyz",
             );
         }
 
-        assert_eq!(app.transcript.messages[0].blocks.len(), 1);
-        let Some(MessageBlock::Text(block)) = app.transcript.messages[0].blocks.first() else {
+        assert_eq!(app.transcript.messages()[0].blocks.len(), 1);
+        let Some(MessageBlock::Text(block)) = app.transcript.messages()[0].blocks.first() else {
             panic!("expected text block");
         };
         assert_eq!(block.text, "Hello!");
@@ -256,7 +256,7 @@ xyz",
     }
 
     fn owned_text(app: &App, owner: usize) -> Vec<(&str, TextBlockSpacing)> {
-        app.transcript.messages[owner]
+        app.transcript.messages()[owner]
             .blocks
             .iter()
             .map(|block| {
@@ -267,7 +267,7 @@ xyz",
     }
 
     fn assert_owned_source_uuid(app: &App, owner: usize, source_uuid: &str) {
-        for block in &app.transcript.messages[owner].blocks {
+        for block in &app.transcript.messages()[owner].blocks {
             let MessageBlock::Text(block) = block else { panic!("streamed text block") };
             let actual = block.source_message_uuids.iter().map(String::as_str).collect::<Vec<_>>();
             assert_eq!(

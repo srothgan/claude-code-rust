@@ -79,12 +79,11 @@ pub use settings::{AppSettings, UpdatePrompt};
 pub(crate) use state::TranscriptUpdateSource;
 pub use state::{
     ActiveCompaction, App, AppStatus, AutocompleteKind, BlockCache, BtwExchangeBlock, CacheMetrics,
-    ChatMessage, ChatMessageId, ChatRenderState, CompactionState, ComposerRenderState, ExtraUsage,
-    HistoryOutputId, ImageAttachmentBlock, InlinePermission, InlineQuestion, InvalidationLevel,
-    LayoutInvalidation, LiveRegionRenderState, LoginHint, McpState, MessageBlock, MessageBlockId,
-    MessageRole, MessageUsage, ModeInfo, ModeState, NoticeBlock, NoticeDedupKey, PasteSessionState,
-    PendingCommandAck, PostExitAction, RateLimitIncidentKey, RecentSessionInfo, SelectionPoint,
-    SessionPickerState, SessionUsageState, SessionUsageSummary, ShutdownState,
+    ChatMessage, ChatMessageId, ChatRenderState, CompactionState, ExtraUsage, HistoryOutputId,
+    ImageAttachmentBlock, InlinePermission, InlineQuestion, LoginHint, McpState, MessageBlock,
+    MessageBlockId, MessageRole, MessageUsage, ModeInfo, ModeState, NoticeBlock, NoticeDedupKey,
+    PasteSessionState, PendingCommandAck, PostExitAction, RateLimitIncidentKey, RecentSessionInfo,
+    SelectionPoint, SessionPickerState, SessionUsageState, SessionUsageSummary, ShutdownState,
     SubagentPermissionContext, SystemSeverity, TerminalSize, TerminalSizeChange, TextBlock,
     TextBlockSpacing, ToolCallInfo, ToolCallScope, TurnNoticeLocation, TurnNoticeRef,
     UpdatePromptAction, UpdatePromptState, UsageActivitySummary, UsageActivityWindow,
@@ -113,9 +112,9 @@ const SPINNER_FRAME_INTERVAL_NORMAL: Duration = Duration::from_millis(30);
 const EVENT_LOOP_TICK_INTERVAL: Duration = Duration::from_millis(16);
 /// Tick period while nothing is animating, pending, or timing out soon.
 ///
-/// Terminal input and bridge events still wake the loop immediately. The tick
-/// only services sources without a wakeup (git watcher, file index and diff
-/// worker channels, clock-based expiry), none of which need frame cadence.
+/// Terminal input, bridge and file index events still wake the loop immediately. The tick
+/// only services sources without a wakeup (git watcher, diff worker channel,
+/// clock-based expiry), none of which need frame cadence.
 const IDLE_EVENT_LOOP_TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// Maximum number of ready-event rounds handled between frames.
 ///
@@ -150,7 +149,6 @@ fn event_loop_is_idle(
         && !app.paste.burst.has_held_input()
         && !app.paste.has_pending_text()
         && app.pending_submit.is_none()
-        && app.mention.is_none()
         && app.diff_view.as_ref().is_none_or(|view| view.loading.is_none())
         && !events.is_some_and(TerminalInput::has_pending_input)
 }
@@ -233,6 +231,8 @@ async fn run_tui_loop(
                 }
                 app.request_shutdown();
             }
+            // File index workers run on threads; their events would otherwise wait for a tick.
+            () = app.file_index_event_tx.woken() => {}
             () = tokio::time::sleep_until(next_tick) => {}
             // Continue prepared history without adding an idle tick per layout step.
             // The next phase still drains input fairly before the next layout step.
@@ -538,7 +538,7 @@ fn prepare_app_shutdown(app: &mut App) {
     for tool_id in std::mem::take(&mut app.pending_interaction_ids) {
         if let Some((mi, bi)) = app.lookup_tool_call(&tool_id)
             && let Some(MessageBlock::ToolCall(tc)) =
-                app.transcript.messages.get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
+                app.transcript.messages_mut().get_mut(mi).and_then(|m| m.blocks.get_mut(bi))
         {
             let tc = tc.as_mut();
             if let Some(pending) = tc.pending_permission.take()
@@ -641,7 +641,7 @@ fn frame_is_animating(app: &App, now: Instant) -> bool {
             || matches!(app.status, AppStatus::Connecting | AppStatus::CommandPending)
             || app.btw.has_active()
             || crate::ui::ferris_hello_live(app, now)
-            || app.transcript.messages.iter().flat_map(|message| &message.blocks).any(|block| {
+            || app.transcript.messages().iter().flat_map(|message| &message.blocks).any(|block| {
                 matches!(block, MessageBlock::ToolCall(tool) if !tool.hidden_unless_focused_interaction() && matches!(tool.status, model::ToolCallStatus::InProgress | model::ToolCallStatus::Pending))
             }))
 }
