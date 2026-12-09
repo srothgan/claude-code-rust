@@ -161,7 +161,7 @@ fn reset_interaction_state_for_new_session(app: &mut App) {
 fn reset_render_state_for_new_session(app: &mut App) {
     app.chat_render.reset();
     app.mention = None;
-    crate::app::file_index::reset(app);
+    crate::app::input::file_index::reset(app);
     app.slash.clear();
     app.subagent = None;
 }
@@ -330,7 +330,7 @@ mod tests {
             assert_eq!(app.input.images(), std::slice::from_ref(&image));
             assert!(rx.try_recv().is_err());
             press(&mut app, crossterm::event::KeyCode::Char('!'));
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             let pastes = if pasted.lines().count() > 1 { vec![pasted.clone()] } else { vec![] };
             expect_session_prompt(
                 &mut rx,
@@ -379,7 +379,7 @@ mod tests {
             crate::app::finalize_pending_paste_event(&mut app);
             assert_eq!(app.input.text(), "restored source");
             press(&mut app, crossterm::event::KeyCode::Char('!'));
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             expect_session_prompt(&mut rx, "replacement", "restored source!", &[], &[]);
         }
     }

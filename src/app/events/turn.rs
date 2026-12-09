@@ -1067,7 +1067,7 @@ mod tests {
     ) -> String {
         app.input.set_text(text);
         app.input.image_payloads = images.to_vec();
-        crate::app::input_submit::submit_input(app);
+        crate::app::input::submit::submit_input(app);
         assert_prompt(rx, text, images)
     }
 
@@ -1301,7 +1301,7 @@ mod tests {
             } else {
                 assert!(app.pending_user_messages.is_empty());
                 deliver(&mut app, reset());
-                crate::app::input_submit::submit_input(&mut app);
+                crate::app::input::submit::submit_input(&mut app);
                 assert!(rx.try_recv().is_err(), "reset is not a usable connection");
                 // A new successful connection is required before the recovered composer can be sent.
                 reconnect_recovered_draft(&mut app, &mut rx, directory.path());
@@ -1310,7 +1310,7 @@ mod tests {
             assert_eq!(app.input.images(), images);
             crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Char('!'));
             assert_eq!(app.input.text(), format!("{expected}!"));
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             assert_prompt(&mut rx, &format!("{expected}!"), &images);
             assert!(app.input.is_empty());
         }
@@ -1532,7 +1532,7 @@ mod tests {
         assert_eq!(app.input.images(), images);
         crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Char('!'));
         assert_eq!(app.input.text(), format!("{restored}!"));
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         assert_prompt(&mut rx, &format!("{restored}!"), &images);
         assert!(app.input.is_empty());
     }

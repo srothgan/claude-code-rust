@@ -299,7 +299,7 @@ fn compaction_guidance_and_admitted_cancellation_preserve_draft_and_history() {
     event(&mut f, model::SessionUpdate::AgentActivityUpdate(model::AgentActivityPhase::Thinking));
     event(&mut f, model::SessionUpdate::CompactionUpdate(model::CompactionUpdate::Started));
     f.settle();
-    crate::app::input_submit::request_cancel(&mut f.app).unwrap();
+    crate::app::input::submit::request_cancel(&mut f.app).unwrap();
     assert!(
         std::iter::from_fn(|| commands.try_recv().ok())
             .any(|c| matches!(c.command, BridgeCommand::CancelTurn { .. }))

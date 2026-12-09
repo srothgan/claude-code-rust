@@ -13,8 +13,8 @@ use super::inline_interactions::{
 };
 use super::{App, MessageBlock};
 use crate::agent::model;
-use crate::app::keymap::InteractionAction;
-use crate::app::keys::KeyOutcome;
+use crate::app::input::keymap::InteractionAction;
+use crate::app::input::keys::KeyOutcome;
 use crossterm::event::KeyEvent;
 
 const EDIT_PROMPT_OPTION_ID: &str = "edit_prompt";

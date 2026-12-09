@@ -565,7 +565,7 @@ fn session_authority_rejects_stale_updates_and_accepts_current_outcomes() {
     for kind in 0..5 {
         let (mut app, mut rx) = app_with_connection();
         app.input.set_text("Current turn source");
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         expect_session_prompt(&mut rx, "session-1", "Current turn source", &[], &[]);
         deliver_update(&mut app, source_chunk("Current answer", "current-answer", false));
         app.session_runtime.account_info = Some(handoff_account("seed@example.test"));
@@ -678,7 +678,7 @@ fn initial_connection_preserves_editable_source_cursor_and_image_payload() {
     drain_session_refreshes(&mut rx, "connected");
     assert_eq!(app.input.snapshot(), draft);
     press(&mut app, KeyCode::Char('!'));
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
     expect_session_prompt(&mut rx, "connected", "before !|after [Image #1]", &[image], &[]);
 }
 
@@ -689,11 +689,11 @@ fn replacement_isolates_pending_source_and_releases_old_mcp_removal_guards() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, mut rx) = app_with_connection();
         app.input.set_text("Old active source");
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         let active = expect_session_prompt(&mut rx, "session-1", "Old active source", &[], &[]);
         deliver_update(&mut app, source_chunk("Old assistant answer", "old-answer", false));
         app.input.set_text("Old pending source");
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         let queued = expect_session_prompt(&mut rx, "session-1", "Old pending source", &[], &[]);
         app.input.set_text("Old unsent draft");
         app.mcp.servers = handoff_servers("old-server");
@@ -763,7 +763,7 @@ fn replacement_isolates_pending_source_and_releases_old_mcp_removal_guards() {
         handle_client_event(&mut app, handoff_mcp("replacement", "reusable-server"));
         assert_eq!(app.mcp.servers[0].name, "reusable-server");
         press(&mut app, KeyCode::Char('!'));
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         expect_session_prompt(
             &mut rx,
             "replacement",
@@ -919,7 +919,7 @@ fn resume_at_failure_settles_only_the_requested_source_and_operation() {
     assert!(app.pending_session_resume.is_none());
     assert!(app.composer_access().can_submit());
     assert_eq!(app.input.text(), "Next unsent source");
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
     expect_session_prompt(&mut rx, "session-1", "Next unsent source", &[], &[]);
 }
 
@@ -928,7 +928,7 @@ fn slash_target_failure_preserves_an_actual_running_turn() {
     use crate::app::test_support::*;
     let (mut app, mut rx) = app_with_connection();
     app.input.set_text("Running source");
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
     expect_session_prompt(&mut rx, "session-1", "Running source", &[], &[]);
     deliver_update(&mut app, source_chunk("Still working", "running-answer", false));
     let owner = app.active_turn_assistant_idx();
@@ -972,7 +972,7 @@ fn replacement_closes_old_permission_and_new_session_input_remains_usable() {
     );
     assert_eq!(app.session_runtime.conversation_id.as_deref(), Some("old-conversation"));
     app.input.set_text("Old permission turn");
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
     expect_session_prompt(&mut rx, "session-1", "Old permission turn", &[], &[]);
     admit_tool(
         &mut app,
@@ -1020,7 +1020,7 @@ fn replacement_closes_old_permission_and_new_session_input_remains_usable() {
     assert!(matches!(response.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)));
     assert!(app.lookup_tool_call("old-tool").is_none());
     press(&mut app, KeyCode::Char('x'));
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
     expect_session_prompt(&mut rx, "replacement", "x", &[], &[]);
 }
 
@@ -1068,7 +1068,7 @@ fn replacement_releases_old_rewind_requests_for_new_session_slash_completion() {
         assert!(rx.try_recv().is_err(), "completion alone must not execute a rewind");
         handle_terminal_event(&mut app, Event::Paste("code".into()));
         crate::app::finalize_pending_paste_event(&mut app);
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         assert!(
             matches!(rx.try_recv().expect("explicit new-session rewind").command, crate::agent::wire::BridgeCommand::Rewind { session_id, target_user_message_id, restore_mode:crate::agent::types::RewindRestoreMode::Code, .. } if session_id == "replacement" && target_user_message_id == "new-target")
         );

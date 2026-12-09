@@ -301,7 +301,7 @@ async fn config_can_edit_local_footer_preferences_after_auth_required_without_an
                 "authentication has no active agent session"
             );
             app.input.set_text("/config");
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             assert_eq!(
                 app.surface_mode,
                 crate::app::SurfaceMode::Fullscreen(crate::app::FullscreenView::Config)

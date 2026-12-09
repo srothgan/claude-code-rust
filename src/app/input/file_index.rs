@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::App;
+use crate::app::App;
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use nucleo::pattern::{CaseMatching, Normalization};
@@ -734,7 +734,7 @@ fn apply_event(app: &mut App, event: FileIndexEvent) -> EventApplyStats {
             run_pending_rescan(app)
         }
         FileIndexEvent::MatchResult(result) => {
-            let mention_changed = super::mention::apply_match_result(app, result);
+            let mention_changed = crate::app::input::mention::apply_match_result(app, result);
             EventApplyStats { mention_changed, match_results: 1, ..EventApplyStats::default() }
         }
     }
@@ -884,9 +884,9 @@ fn send_limited_status_to_matcher(app: &mut App, generation: u64, index_version:
 fn refresh_after_mutation(app: &mut App, stats: &EventApplyStats) {
     if app.mention.is_some() {
         if stats.scan_finished || stats.fs_changes > 0 || stats.rebuilds > 0 {
-            super::mention::refresh_from_file_index(app);
+            crate::app::input::mention::refresh_from_file_index(app);
         } else {
-            super::mention::refresh_from_file_index_after_scan_batch(app);
+            crate::app::input::mention::refresh_from_file_index_after_scan_batch(app);
         }
     }
 }
@@ -2113,7 +2113,7 @@ mod tests {
             .expect("a send made before the loop waits still wakes it");
         assert!(matches!(rx.try_recv(), Ok(FileIndexEvent::RebuildRequested { generation: 1 })));
     }
-    use crate::app::{App, mention};
+    use crate::app::{App, input::mention};
     use std::time::{Duration, Instant};
 
     fn app_with_temp_files(files: &[&str]) -> (App, tempfile::TempDir) {

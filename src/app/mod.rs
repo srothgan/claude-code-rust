@@ -16,21 +16,13 @@ mod dialog;
 pub(crate) mod diff_view;
 mod events;
 pub(crate) mod export;
-pub(crate) mod file_index;
 mod focus;
 pub(crate) mod footer;
 mod git_context;
 mod inline_interactions;
-pub(crate) mod input;
-pub(crate) mod input_atoms;
-mod input_clock;
-mod input_submit;
-pub mod keymap;
-mod keys;
+pub mod input;
 mod lifecycle;
-pub(crate) mod mention;
 mod notify;
-pub(crate) mod paste_burst;
 mod permissions;
 pub(crate) mod plugins;
 pub(crate) mod presentation;
@@ -270,9 +262,9 @@ async fn run_tui_loop(
         }
 
         if !app.shutdown_requested() {
-            file_index::drain_events(app);
+            input::file_index::drain_events(app);
             update::install::maybe_emit_failure_notice(app);
-            input_submit::maybe_submit_initial_prompt(app);
+            input::submit::maybe_submit_initial_prompt(app);
         }
 
         let now = Instant::now();
@@ -415,10 +407,12 @@ async fn finish_shutdown_render(
 fn handle_runtime_command(
     app: &mut App,
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
-    command: Option<keys::RuntimeCommand>,
+    command: Option<input::keys::RuntimeCommand>,
 ) -> anyhow::Result<()> {
     match command {
-        Some(keys::RuntimeCommand::SuspendProcess) => suspend_tui_process(app, terminal_runtime),
+        Some(input::keys::RuntimeCommand::SuspendProcess) => {
+            suspend_tui_process(app, terminal_runtime)
+        }
         None => Ok(()),
     }
 }
@@ -702,14 +696,14 @@ async fn wait_for_shutdown_signal() -> std::io::Result<()> {
 
 /// Read one monotonic time source for routed input and interaction activity.
 fn input_event_now() -> Instant {
-    input_clock::now()
+    input::clock::now()
 }
 
 fn handle_terminal_input(
     app: &mut App,
     captured: terminal_runtime::CapturedTerminalEvent,
 ) -> events::TerminalEventOutcome {
-    let _time = input_clock::EventTime::enter(captured.received_at, input_event_now());
+    let _time = input::clock::EventTime::enter(captured.received_at, input_event_now());
     if matches!(&captured.event, crossterm::event::Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press)
     {
         crate::perf_trace::key_input(captured.received_at);
@@ -728,13 +722,13 @@ fn flush_held_input(app: &mut App) -> bool {
 }
 
 /// Apply buffered input through the shared timer and non-character action owner.
-fn apply_paste_burst_flush(app: &mut App, action: paste_burst::FlushAction) {
+fn apply_paste_burst_flush(app: &mut App, action: input::paste_burst::FlushAction) {
     match action {
-        paste_burst::FlushAction::EmitChar(ch) => {
+        input::paste_burst::FlushAction::EmitChar(ch) => {
             let _ = app.input.textarea_insert_char(ch);
             slash::sync_with_cursor(app);
         }
-        paste_burst::FlushAction::EmitPaste(text) => app.queue_paste_text(&text),
+        input::paste_burst::FlushAction::EmitPaste(text) => app.queue_paste_text(&text),
     }
     app.request_active_surface_repaint();
 }
@@ -909,7 +903,7 @@ fn finalize_deferred_submit(app: &mut App) {
         return;
     };
     app.input.restore_snapshot(snapshot);
-    input_submit::submit_input(app);
+    input::submit::submit_input(app);
 }
 
 #[cfg(test)]

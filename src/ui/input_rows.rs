@@ -12,7 +12,7 @@ use unicode_width::UnicodeWidthStr;
 const MAX_PENDING_MESSAGE_PREVIEW_ROWS: usize = 3;
 
 pub(crate) fn reading_hint_line(app: &App) -> Line<'static> {
-    use crate::app::keymap::{AppAction, KeyAction, KeyContext};
+    use crate::app::input::keymap::{AppAction, KeyAction, KeyContext};
     let bindings = app.keymap.help_bindings_for_context(KeyContext::ChatInput);
     let mut parts = vec!["Reading output".to_owned()];
     for (action, label) in [

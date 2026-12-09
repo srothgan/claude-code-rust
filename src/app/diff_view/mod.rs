@@ -250,13 +250,13 @@ pub(crate) fn poll(app: &mut App) {
 }
 
 pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
-    if super::keys::is_ctrl_char_shortcut(key, 'q') {
+    if super::input::keys::is_ctrl_char_shortcut(key, 'q') {
         app.request_shutdown();
         return;
     }
     if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         && !(matches!(key.code, KeyCode::Char(_))
-            && super::keys::is_printable_text_modifiers(key.modifiers))
+            && super::input::keys::is_printable_text_modifiers(key.modifiers))
     {
         return;
     }

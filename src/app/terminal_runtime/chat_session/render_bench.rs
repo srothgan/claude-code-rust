@@ -323,7 +323,7 @@ fn bench_keys(f: &mut SessionFixture) -> ScenarioResult {
     let mut clock = Instant::now();
     for index in 0..LIVE_KEYS {
         clock += Duration::from_millis(100);
-        crate::app::input_clock::EventTime::set(clock);
+        crate::app::input::clock::EventTime::set(clock);
         let ch = if index % 7 == 6 { ' ' } else { char::from(b'a' + (index % 26) as u8) };
         let start = Instant::now();
         press_composer_key(
@@ -499,7 +499,7 @@ fn live_area_scenarios(results: &mut Vec<serde_json::Value>) {
     let mut f = bench_fixture();
     bench_seed_history(&mut f, HISTORY_TURNS);
     f.app.input.set_text("look at @src");
-    crate::app::mention::activate(&mut f.app);
+    crate::app::input::mention::activate(&mut f.app);
     assert!(f.app.mention.is_some(), "bench mention did not open");
     f.settle();
     let result = bench_repaint_frames(&mut f);

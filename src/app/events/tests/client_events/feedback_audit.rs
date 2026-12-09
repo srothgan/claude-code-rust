@@ -7,7 +7,7 @@ use serde_json::json;
 
 fn submit(app: &mut App, text: &str) {
     app.input.set_text(text);
-    crate::app::input_submit::submit_input(app);
+    crate::app::input::submit::submit_input(app);
 }
 
 async fn received(commands: &mut CommandReceiver) -> BridgeCommand {
@@ -176,7 +176,7 @@ async fn idle_and_pending_slash_errors_show_the_cause_and_release_only_the_faile
                 }
                 app.input.set_text("recoverable draft");
                 if kind != "idle" {
-                    crate::app::input_submit::submit_input(&mut app);
+                    crate::app::input::submit::submit_input(&mut app);
                     no_command(&mut commands);
                 }
                 let cause = format!("fixture {kind} request rejected");

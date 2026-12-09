@@ -17,7 +17,7 @@ fn fixture() -> (App, CommandReceiver) {
 
 fn submit(app: &mut App, text: &str) {
     app.input.set_text(text);
-    crate::app::input_submit::submit_input(app);
+    crate::app::input::submit::submit_input(app);
 }
 
 async fn received(commands: &mut CommandReceiver) -> CommandEnvelope {

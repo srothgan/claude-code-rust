@@ -179,7 +179,7 @@ async fn reopening_config_refreshes_values_and_discards_stale_feedback_and_brows
                 h.app.config.last_error = Some("STALE_CONFIG_ERROR".into());
                 h.app.config.status_message = Some("STALE_CONFIG_STATUS".into());
                 h.app.input.set_text("/config");
-                crate::app::input_submit::submit_input(&mut h.app);
+                crate::app::input::submit::submit_input(&mut h.app);
                 assert_eq!(
                     h.app.surface_mode,
                     SurfaceMode::Fullscreen(crate::app::FullscreenView::Config),

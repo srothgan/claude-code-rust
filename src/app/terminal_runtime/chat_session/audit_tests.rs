@@ -803,7 +803,7 @@ fn reading_navigation_reflows_the_recorded_source_and_follows_new_output() {
 
 #[test]
 fn remapped_reading_hint_returns_the_rendered_reader_to_the_current_tail() {
-    use crate::app::keymap::{
+    use crate::app::input::keymap::{
         AppAction, KeyAction, KeyBinding, KeyBindingSource, KeyContext, ResolvedKeymap,
     };
     let mut f = reading_fixture();

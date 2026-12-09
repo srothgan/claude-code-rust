@@ -301,10 +301,10 @@ async fn session_shortcuts_preserve_usable_file_and_slash_completion() {
             app.cwd_raw = fixture.path().to_string_lossy().into_owned();
             app.file_index.root = Some(fixture.path().to_path_buf());
             app.file_index.respect_gitignore = app.config.respect_gitignore_effective();
-            app.file_index.status = crate::app::file_index::FileIndexStatus::Complete;
+            app.file_index.status = crate::app::input::file_index::FileIndexStatus::Complete;
             app.file_index.entries.insert(
                 "fixture.txt".into(),
-                crate::app::file_index::FileCandidate {
+                crate::app::input::file_index::FileCandidate {
                     rel_path: "fixture.txt".into(),
                     rel_path_lower: "fixture.txt".into(),
                     basename_lower: "fixture.txt".into(),

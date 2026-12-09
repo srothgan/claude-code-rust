@@ -105,7 +105,7 @@ pub(crate) fn paste_search(app: &mut App, text: &str) -> bool {
 }
 
 pub fn handle_key(app: &mut App, key: KeyEvent) {
-    if super::keys::is_ctrl_char_shortcut(key, 'q') {
+    if super::input::keys::is_ctrl_char_shortcut(key, 'q') {
         app.request_shutdown();
         return;
     }
@@ -120,7 +120,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
     }
 
     if matches!(key.code, KeyCode::Char(ch) if !ch.is_control())
-        && super::keys::is_printable_text_modifiers(key.modifiers)
+        && super::input::keys::is_printable_text_modifiers(key.modifiers)
         || matches!((key.code, key.modifiers), (KeyCode::Backspace, KeyModifiers::NONE))
     {
         edit_query(app, |query| match key.code {

@@ -19,7 +19,7 @@ fn connected_app() -> (App, CommandReceiver) {
 
 fn submit(app: &mut App, receiver: &mut CommandReceiver, source: &str) -> String {
     app.input.set_text(source);
-    crate::app::input_submit::submit_input(app);
+    crate::app::input::submit::submit_input(app);
     let mut uuid = None;
     while let Ok(envelope) = receiver.try_recv() {
         match envelope.command {
@@ -339,7 +339,7 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
         next_draft(&mut app);
         let draft = app.input.snapshot();
         if outcome != "complete" {
-            crate::app::input_submit::request_cancel(&mut app).unwrap();
+            crate::app::input::submit::request_cancel(&mut app).unwrap();
             assert!(
                 matches!(receiver.try_recv().unwrap().command,BridgeCommand::CancelTurn { session_id } if session_id=="test-session")
             );
@@ -538,7 +538,7 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
         model::SessionUpdate::RuntimeSessionStateUpdate(model::RuntimeSessionState::Running),
     );
     assert_eq!(app.status, AppStatus::Error);
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
     assert_eq!(app.input.text(), "Unsent recovery draft");
     assert!(receiver.try_recv().is_err(), "ordinary timeout cannot fabricate a retry Prompt");
 }
@@ -635,7 +635,7 @@ fn turn_failures_preserve_owned_output_draft_and_class_specific_recovery() {
             );
             assert_failure_regions(&mut app, previous, owner, class, guidance, partial);
             drain_refreshes(&mut receiver);
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             if class == TurnErrorClass::PlanLimit {
                 let BridgeCommand::Prompt { session_id, chunks, inline_pastes, .. } =
                     receiver.try_recv().expect("explicit retry").command

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{App, AppStatus, ChatMessage, MessageBlock, MessageRole, TextBlock};
 use crate::agent::model;
 use crate::app::slash;
+use crate::app::{App, AppStatus, ChatMessage, MessageBlock, MessageRole, TextBlock};
 
-pub(super) fn submit_input(app: &mut App) {
+pub(in crate::app) fn submit_input(app: &mut App) {
     if !app.composer_access().can_submit() {
         return;
     }
@@ -47,10 +47,10 @@ pub(super) fn submit_input(app: &mut App) {
         if app.btw.is_full() {
             crate::app::events::push_submission_feedback(
                 app,
-                super::SystemSeverity::Error,
+                crate::app::SystemSeverity::Error,
                 &format!(
                     "Too many outstanding BTW questions (maximum {}). Wait for one to finish.",
-                    super::state::BtwRequests::CAPACITY
+                    crate::app::state::BtwRequests::CAPACITY
                 ),
             );
             return;
@@ -58,7 +58,7 @@ pub(super) fn submit_input(app: &mut App) {
         if !inline_pastes.is_empty() || !app.input.images().is_empty() {
             crate::app::events::push_submission_feedback(
                 app,
-                super::SystemSeverity::Error,
+                crate::app::SystemSeverity::Error,
                 "BTW questions are text-only. Remove paste and image attachments before submitting.",
             );
             return;
@@ -68,7 +68,7 @@ pub(super) fn submit_input(app: &mut App) {
     dispatch_submission(app, submission, inline_pastes);
 }
 
-pub(super) fn request_cancel(app: &mut App) -> Result<(), String> {
+pub(in crate::app) fn request_cancel(app: &mut App) -> Result<(), String> {
     if !matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
         return Ok(());
     }
@@ -117,8 +117,8 @@ fn dispatch_prompt_turn(app: &mut App, text: &str, inline_pastes: Vec<String>) {
 
 /// Send the launch prompt through normal queue admission while preserving a draft
 /// the user may already have typed during connection.
-pub(super) fn maybe_submit_initial_prompt(app: &mut App) {
-    if app.surface_mode != super::SurfaceMode::Chat
+pub(in crate::app) fn maybe_submit_initial_prompt(app: &mut App) {
+    if app.surface_mode != crate::app::SurfaceMode::Chat
         || app.update_prompt.is_some()
         || !matches!(app.status, AppStatus::Ready)
         || !app.composer_access().can_submit()
@@ -135,7 +135,7 @@ pub(super) fn maybe_submit_initial_prompt(app: &mut App) {
     } else {
         crate::app::events::push_submission_feedback(
             app,
-            super::SystemSeverity::Error,
+            crate::app::SystemSeverity::Error,
             &format!("Initial prompt could not be sent: {prompt}"),
         );
     }
@@ -144,7 +144,7 @@ pub(super) fn maybe_submit_initial_prompt(app: &mut App) {
 fn send_prompt_turn(
     app: &mut App,
     text: &str,
-    images: Vec<super::clipboard_image::ImageAttachment>,
+    images: Vec<crate::app::clipboard_image::ImageAttachment>,
     inline_pastes: Vec<String>,
 ) -> bool {
     let Some(conn) = app.session_runtime.conn.clone() else { return false };
@@ -204,11 +204,11 @@ fn dispatch_active_turn_prompt(app: &mut App, text: String, inline_pastes: Vec<S
     let message_uuid = uuid::Uuid::new_v4().to_string();
     let images = app.input.images();
     let pending =
-        super::PendingUserMessage::sending(message_uuid.clone(), text.clone(), images.clone());
+        crate::app::PendingUserMessage::sending(message_uuid.clone(), text.clone(), images.clone());
     match app.pending_user_messages.try_push_sending(pending) {
         Ok(()) => {}
-        Err(super::PendingUserMessageInsertError::AtCapacity(_)) => return,
-        Err(super::PendingUserMessageInsertError::DuplicateUuid(_)) => {
+        Err(crate::app::PendingUserMessageInsertError::AtCapacity(_)) => return,
+        Err(crate::app::PendingUserMessageInsertError::DuplicateUuid(_)) => {
             tracing::warn!(
                 target: crate::logging::targets::APP_INPUT,
                 event_name = "active_turn_prompt_duplicate_uuid",
@@ -246,7 +246,7 @@ fn dispatch_active_turn_prompt(app: &mut App, text: String, inline_pastes: Vec<S
             let _ = app.pending_user_messages.remove(&message_uuid);
             crate::app::events::push_submission_feedback(
                 app,
-                super::SystemSeverity::Error,
+                crate::app::SystemSeverity::Error,
                 &format!("Queued message could not be sent: {error}"),
             );
             tracing::warn!(
@@ -318,11 +318,11 @@ mod tests {
                 "no automatic retry"
             );
         }
-        crate::app::keys::dispatch_key_by_focus(
+        crate::app::input::keys::dispatch_key_by_focus(
             &mut app,
             KeyEvent::new(KeyCode::End, KeyModifiers::NONE),
         );
-        crate::app::keys::dispatch_key_by_focus(
+        crate::app::input::keys::dispatch_key_by_focus(
             &mut app,
             KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE),
         );
@@ -873,12 +873,12 @@ mod tests {
     #[test]
     fn btw_failure_frees_full_queue_capacity_while_error_row_is_still_visible() {
         let (mut app, mut rx) = app_with_connection();
-        for index in 0..super::super::BtwRequests::CAPACITY {
+        for index in 0..crate::app::BtwRequests::CAPACITY {
             app.input.set_text(&format!("/btw question {index}"));
             submit_input(&mut app);
         }
         let failed_id = expect_btw(&mut rx, "question 0");
-        let waiting: Vec<_> = (1..super::super::BtwRequests::CAPACITY)
+        let waiting: Vec<_> = (1..crate::app::BtwRequests::CAPACITY)
             .map(|index| {
                 let question = format!("question {index}");
                 let id = app
@@ -971,7 +971,7 @@ mod tests {
             assert_btw_failure(&app, question, "could not send");
         }
         let mut failed: Vec<_> = app.btw.status_items().into_iter().map(|i| {
-            assert!(matches!(&i.state, super::super::BtwRequestState::Failed { reason, .. } if reason.contains("could not send")));
+            assert!(matches!(&i.state, crate::app::BtwRequestState::Failed { reason, .. } if reason.contains("could not send")));
             i.question.as_str()
         }).collect();
         failed.sort_unstable();

@@ -21,8 +21,10 @@ use super::{
 };
 use crate::agent::model;
 #[cfg(test)]
-use crate::app::keys::WORD_NAV_MOD;
-use crate::app::keys::{KeyOutcome, RuntimeCommand, reclaim_input_from_inline_prompt_if_needed};
+use crate::app::input::keys::WORD_NAV_MOD;
+use crate::app::input::keys::{
+    KeyOutcome, RuntimeCommand, reclaim_input_from_inline_prompt_if_needed,
+};
 use crate::app::tasks::apply_task_state_update;
 #[cfg(test)]
 use crossterm::event::KeyEvent;
@@ -83,7 +85,7 @@ pub fn handle_terminal_event(app: &mut App, event: Event) -> TerminalEventOutcom
         match event {
             Event::Key(key)
                 if should_dispatch_key_event(app, key)
-                    && super::keys::is_ctrl_char_shortcut(key, 'c') =>
+                    && super::input::keys::is_ctrl_char_shortcut(key, 'c') =>
             {
                 app.force_shutdown();
                 return TerminalEventOutcome::handled(true);
@@ -145,14 +147,14 @@ pub fn reconcile_terminal_size(app: &mut App, width: u16, height: u16) {
 }
 
 fn should_dispatch_key_event(app: &App, key: crossterm::event::KeyEvent) -> bool {
-    if super::keys::is_ctrl_char_shortcut(key, 'v') {
-        return super::keys::is_clipboard_paste_trigger(app, key);
+    if super::input::keys::is_ctrl_char_shortcut(key, 'v') {
+        return super::input::keys::is_clipboard_paste_trigger(app, key);
     }
     // ConPTY delivers zero-width text (for example a combining accent) as a
     // release-only console event. Dropping it changes the user's input payload.
     let zero_width_text_release = cfg!(windows)
         && key.kind == KeyEventKind::Release
-        && super::keys::is_printable_text_modifiers(key.modifiers)
+        && super::input::keys::is_printable_text_modifiers(key.modifiers)
         && matches!(key.code, crossterm::event::KeyCode::Char(ch)
             if !ch.is_control() && unicode_width::UnicodeWidthChar::width(ch) == Some(0));
     key.kind == KeyEventKind::Press || zero_width_text_release
@@ -233,7 +235,7 @@ fn log_resize_classification(app: &App, size_change: TerminalSizeChange, action:
 
 fn dispatch_key_by_view(app: &mut App, key: crossterm::event::KeyEvent) -> TerminalEventOutcome {
     if matches!(app.surface_mode, SurfaceMode::Fullscreen(_))
-        && super::keys::is_ctrl_char_shortcut(key, 'c')
+        && super::input::keys::is_ctrl_char_shortcut(key, 'c')
     {
         super::view::dismiss_fullscreen_on_interrupt(app);
         return TerminalEventOutcome::handled(true);
@@ -241,10 +243,12 @@ fn dispatch_key_by_view(app: &mut App, key: crossterm::event::KeyEvent) -> Termi
 
     match app.surface_mode {
         SurfaceMode::Chat => {
-            if !super::keys::can_extend_paste_burst(key) {
+            if !super::input::keys::can_extend_paste_burst(key) {
                 app.paste.clear_active_session();
             }
-            TerminalEventOutcome::from_key_outcome(super::keys::dispatch_key_by_focus(app, key))
+            TerminalEventOutcome::from_key_outcome(super::input::keys::dispatch_key_by_focus(
+                app, key,
+            ))
         }
         SurfaceMode::Fullscreen(FullscreenView::Copy) => {
             super::copy::handle_key(app, key);
@@ -737,12 +741,12 @@ fn handle_config_option_update(app: &mut App, config: model::ConfigOptionUpdate)
 
 #[cfg(test)]
 fn handle_normal_key(app: &mut App, key: KeyEvent) {
-    super::keys::handle_normal_key(app, key);
+    super::input::keys::handle_normal_key(app, key);
 }
 
 #[cfg(test)]
 fn handle_mention_key(app: &mut App, key: KeyEvent) {
-    super::keys::handle_mention_key(app, key);
+    super::input::keys::handle_mention_key(app, key);
 }
 
 #[cfg(test)]

@@ -258,7 +258,7 @@ fn completion_delivery_follows_admitted_turn_outcomes_and_recovers_after_suppres
         set(&mut app, "notifications.turnComplete", json!(outcome != "disabled"));
         admit(&mut app, &mut commands, "RECEIVED_ORIGINAL");
         if outcome == "cancel" {
-            crate::app::input_submit::request_cancel(&mut app).unwrap();
+            crate::app::input::submit::request_cancel(&mut app).unwrap();
             assert!(
                 std::iter::from_fn(|| commands.try_recv().ok())
                     .any(|e| matches!(e.command, BridgeCommand::CancelTurn { .. }))

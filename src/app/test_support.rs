@@ -140,13 +140,13 @@ pub(crate) fn set_tool_scope(app: &mut super::App, id: &str, scope: super::ToolC
 
 pub(crate) struct EventClock {
     start: std::time::Instant,
-    _scope: super::input_clock::EventTime,
+    _scope: super::input::clock::EventTime,
 }
 
 impl EventClock {
     pub(crate) fn new() -> Self {
         let start = std::time::Instant::now();
-        let scope = super::input_clock::EventTime::enter(start, start);
+        let scope = super::input::clock::EventTime::enter(start, start);
         Self { start, _scope: scope }
     }
 
@@ -156,7 +156,7 @@ impl EventClock {
 
     pub(crate) fn at_millis(&self, millis: u64) -> std::time::Instant {
         let now = self.start + std::time::Duration::from_millis(millis);
-        super::input_clock::EventTime::set(now);
+        super::input::clock::EventTime::set(now);
         now
     }
 }

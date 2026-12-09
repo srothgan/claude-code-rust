@@ -8,7 +8,7 @@ use crate::app::{ConfigTab, FullscreenView, SurfaceMode};
 
 fn submit(app: &mut App, input: &str) {
     app.input.set_text(input);
-    crate::app::input_submit::submit_input(app);
+    crate::app::input::submit::submit_input(app);
 }
 
 fn assert_no_command(rx: &mut CommandReceiver) {

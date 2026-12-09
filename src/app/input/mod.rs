@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) mod atoms;
+pub(super) mod clock;
+pub(crate) mod file_index;
+pub mod keymap;
+pub(super) mod keys;
+pub(crate) mod mention;
+pub(crate) mod paste_burst;
+pub(super) mod submit;
+
 use tui_textarea::{AtomicRange, CursorMove, TextArea, WrapMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +145,7 @@ impl InputState {
 
     fn refresh_atomic_ranges(&mut self) {
         let lines = self.lines().to_vec();
-        let ranges = crate::app::input_atoms::atomic_ranges_for_textarea(&lines);
+        let ranges = crate::app::input::atoms::atomic_ranges_for_textarea(&lines);
         self.editor.set_atomic_ranges(ranges);
     }
 
@@ -167,13 +176,13 @@ impl InputState {
 
     #[must_use]
     pub fn inline_pastes(&self) -> Vec<String> {
-        crate::app::input_atoms::resolve_input_atoms(self.lines())
+        crate::app::input::atoms::resolve_input_atoms(self.lines())
             .into_iter()
             .filter_map(|atom| match atom.kind {
-                crate::app::input_atoms::InputAtomKind::PasteBlock { index, .. } => {
+                crate::app::input::atoms::InputAtomKind::PasteBlock { index, .. } => {
                     self.paste_blocks.get(index).cloned()
                 }
-                crate::app::input_atoms::InputAtomKind::ImageBadge { .. } => None,
+                crate::app::input::atoms::InputAtomKind::ImageBadge { .. } => None,
             })
             .collect()
     }
@@ -186,13 +195,13 @@ impl InputState {
     /// Visible badges select outgoing payloads; hidden images remain available to editor redo.
     pub(crate) fn images(&self) -> Vec<super::clipboard_image::ImageAttachment> {
         let ids: std::collections::BTreeSet<_> =
-            crate::app::input_atoms::resolve_input_atoms(self.lines())
+            crate::app::input::atoms::resolve_input_atoms(self.lines())
                 .into_iter()
                 .filter_map(|atom| match atom.kind {
-                    crate::app::input_atoms::InputAtomKind::ImageBadge { one_based_index } => {
+                    crate::app::input::atoms::InputAtomKind::ImageBadge { one_based_index } => {
                         Some(one_based_index)
                     }
-                    crate::app::input_atoms::InputAtomKind::PasteBlock { .. } => None,
+                    crate::app::input::atoms::InputAtomKind::PasteBlock { .. } => None,
                 })
                 .collect();
         self.image_payloads
@@ -204,13 +213,13 @@ impl InputState {
     }
 
     fn visible_image_extent(&self) -> usize {
-        crate::app::input_atoms::resolve_input_atoms(self.lines())
+        crate::app::input::atoms::resolve_input_atoms(self.lines())
             .into_iter()
             .filter_map(|atom| match atom.kind {
-                crate::app::input_atoms::InputAtomKind::ImageBadge { one_based_index } => {
+                crate::app::input::atoms::InputAtomKind::ImageBadge { one_based_index } => {
                     Some(one_based_index)
                 }
-                crate::app::input_atoms::InputAtomKind::PasteBlock { .. } => None,
+                crate::app::input::atoms::InputAtomKind::PasteBlock { .. } => None,
             })
             .max()
             .unwrap_or(0)
@@ -583,12 +592,13 @@ impl InputState {
         let mut new_cursor_col = cursor_col;
         let mut counter = 0usize;
         for (row_idx, line) in lines.iter_mut().enumerate() {
-            let atoms = crate::app::input_atoms::resolve_line_atoms(row_idx, line);
+            let atoms = crate::app::input::atoms::resolve_line_atoms(row_idx, line);
             let mut result = String::with_capacity(line.len());
             let mut search_from = 0usize;
             let mut col_delta: isize = 0;
             for atom in atoms {
-                if !matches!(atom.kind, crate::app::input_atoms::InputAtomKind::ImageBadge { .. }) {
+                if !matches!(atom.kind, crate::app::input::atoms::InputAtomKind::ImageBadge { .. })
+                {
                     continue;
                 }
                 counter += 1;
@@ -655,15 +665,15 @@ fn find_next_placeholder_with_suffix(
     line: &str,
     search_from: usize,
 ) -> Option<(usize, usize, usize)> {
-    crate::app::input_atoms::resolve_line_atoms(0, line).into_iter().find_map(|atom| {
+    crate::app::input::atoms::resolve_line_atoms(0, line).into_iter().find_map(|atom| {
         if atom.start_byte < search_from {
             return None;
         }
         match atom.kind {
-            crate::app::input_atoms::InputAtomKind::PasteBlock { index, .. } => {
+            crate::app::input::atoms::InputAtomKind::PasteBlock { index, .. } => {
                 Some((atom.start_byte, atom.end_byte, index))
             }
-            crate::app::input_atoms::InputAtomKind::ImageBadge { .. } => None,
+            crate::app::input::atoms::InputAtomKind::ImageBadge { .. } => None,
         }
     })
 }

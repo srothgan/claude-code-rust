@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::app::{AUTOCOMPLETE_VISIBLE_ROWS, App};
-use crate::app::{file_index, mention, slash, subagent};
+use crate::app::{input::file_index, input::mention, slash, subagent};
 use crate::ui::theme;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -336,7 +336,9 @@ fn push_highlighted_text(
 #[cfg(test)]
 mod tests {
     use super::composer_hint_rows;
-    use crate::app::{AUTOCOMPLETE_VISIBLE_ROWS, App, file_index, mention, slash, subagent};
+    use crate::app::{
+        AUTOCOMPLETE_VISIBLE_ROWS, App, input::file_index, input::mention, slash, subagent,
+    };
 
     fn line_text(line: &ratatui::text::Line<'_>) -> String {
         line.spans.iter().map(|span| span.content.as_ref()).collect()

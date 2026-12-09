@@ -382,7 +382,7 @@ mod tests {
     fn send(app: &mut App, rx: &mut crate::agent::client::CommandReceiver, source: &str) -> String {
         use crate::agent::wire::BridgeCommand;
         app.input.set_text(source);
-        crate::app::input_submit::submit_input(app);
+        crate::app::input::submit::submit_input(app);
         let mut uuid = None;
         while let Ok(envelope) = rx.try_recv() {
             match envelope.command {

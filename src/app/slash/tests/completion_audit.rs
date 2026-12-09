@@ -160,7 +160,7 @@ fn ultracode_validation_preserves_existing_content_and_never_dispatches_invalid_
             None,
         ));
         app.input.set_text(input);
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         assert_eq!(ResolvedSubmission::resolve(input.into()).class(), SubmissionClass::Invalid);
         assert!(app.transcript.messages().iter().any(|m| {
             matches!(m.role, MessageRole::User)
@@ -584,7 +584,7 @@ fn docs_topics_are_selected_from_real_menus_and_route_to_their_own_feedback() {
         );
         assert!(!app.slash.is_visible());
         assert_eq!(app.focus_owner(), crate::app::FocusOwner::Input);
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         let message = app.transcript.messages().last().expect("topic feedback");
         let body = message
             .blocks

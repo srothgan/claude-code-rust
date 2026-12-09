@@ -406,7 +406,7 @@ async fn authentication_loads_profiled_settings_beside_the_usable_local_footer()
                 },
             );
             h.app.input.set_text("/config");
-            crate::app::input_submit::submit_input(&mut h.app);
+            crate::app::input::submit::submit_input(&mut h.app);
             let rows = screen(&mut h.app, 100, 32);
             assert!(row(&rows, "Footer").contains("Default layout"));
             assert_eq!(h.app.config.selected_setting().unwrap().id, crate::app::footer::SETTING_ID);

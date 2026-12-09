@@ -94,7 +94,7 @@ pub fn last_frame_time(session: &mut Session) -> Result<u64> {
 }
 
 /// Pause between typing a prompt and pressing Enter. The app treats an Enter right after fast
-/// input as part of a paste (`src/app/paste_burst.rs`, up to 250 ms on Windows), as a person
+/// input as part of a paste (`src/app/input/paste_burst.rs`, up to 250 ms on Windows), as a person
 /// pausing before submitting would not trigger.
 const SUBMIT_PAUSE: Duration = Duration::from_millis(400);
 

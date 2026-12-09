@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{AUTOCOMPLETE_VISIBLE_ROWS, App, FocusTarget, dialog::DialogState, file_index};
+use crate::app::{
+    AUTOCOMPLETE_VISIBLE_ROWS, App, FocusTarget, dialog::DialogState, input::file_index,
+};
 use std::time::{Duration, Instant};
 
 /// Minimum query length before scanning the filesystem for matches.
@@ -1030,7 +1032,7 @@ mod tests {
     fn run_search(app: &mut App) {
         let deadline = Instant::now() + SEARCH_SETTLE_TIMEOUT;
         loop {
-            crate::app::file_index::drain_events(app);
+            crate::app::input::file_index::drain_events(app);
             let index_is_settled =
                 !matches!(app.file_index.status, file_index::FileIndexStatus::Scanning);
             let mention_is_settled = app.mention.as_ref().is_none_or(|mention| {

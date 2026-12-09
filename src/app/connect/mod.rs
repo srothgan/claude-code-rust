@@ -134,7 +134,7 @@ pub(in crate::app) fn create_app_with_settings_and_home(
 ) -> App {
     let cwd = cli.startup_cwd();
     let (event_tx, event_rx) = mpsc::channel(CLIENT_EVENT_QUEUE_CAPACITY);
-    let (file_index_event_tx, file_index_event_rx) = super::file_index::event_channel();
+    let (file_index_event_tx, file_index_event_rx) = super::input::file_index::event_channel();
     let (update_prompt, update_install_failure) =
         if super::update::check::update_check_disabled(cli.no_update_check) {
             (None, None)
@@ -194,7 +194,7 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         spinner_last_advance_at: None,
         pending_interaction_ids: Vec::new(),
         focus: FocusManager::default(),
-        keymap: super::keymap::ResolvedKeymap::defaults(),
+        keymap: super::input::keymap::ResolvedKeymap::defaults(),
         plugins: PluginsState::default(),
         recent_sessions: Vec::new(),
         session_picker: SessionPickerState::default(),
@@ -207,7 +207,7 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         agents: Box::default(),
         mention: None,
         committed_mentions: Vec::new(),
-        file_index: super::file_index::FileIndexState::default(),
+        file_index: super::input::file_index::FileIndexState::default(),
         slash: super::slash::SlashAutocomplete::default(),
         subagent: None,
         pending_submit: None,

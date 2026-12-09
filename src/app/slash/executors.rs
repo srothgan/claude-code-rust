@@ -117,7 +117,7 @@ fn handle_cancel_submit(app: &mut App) -> bool {
     if !matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
         return true;
     }
-    if let Err(message) = crate::app::input_submit::request_cancel(app) {
+    if let Err(message) = crate::app::input::submit::request_cancel(app) {
         push_system_message(app, format!("Failed to run /cancel: {message}"));
     }
     true

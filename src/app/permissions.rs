@@ -8,8 +8,8 @@ use super::inline_interactions::{
 };
 use crate::agent::model;
 use crate::agent::model::PermissionOptionKind;
-use crate::app::keymap::InteractionAction;
-use crate::app::keys::KeyOutcome;
+use crate::app::input::keymap::InteractionAction;
+use crate::app::input::keys::KeyOutcome;
 use crossterm::event::{KeyCode, KeyEvent};
 
 fn focused_permission(app: &App) -> Option<&crate::app::InlinePermission> {

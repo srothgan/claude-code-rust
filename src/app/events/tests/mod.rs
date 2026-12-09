@@ -3,14 +3,14 @@ use super::*;
 use crate::agent::error_handling::TurnErrorClass;
 use crate::agent::events::ClientEvent;
 use crate::agent::events::ServiceStatusSeverity;
-use crate::app::keymap::{
+use crate::app::input::keymap::{
     KeyAction, KeyBinding, KeyBindingSource, KeyContext, KeySpec, ResolvedKeymap, TerminalAction,
 };
 use crate::app::slash::{SlashCandidate, SlashContext, SlashState};
 use crate::app::{
     FocusOwner, FocusTarget, FullscreenView, InlinePermission, InlineQuestion, SurfaceMode,
     TerminalLifecycleState, TextBlockSpacing, ToolCallInfo, ToolCallScope, UsageSnapshot,
-    UsageSourceKind, mention,
+    UsageSourceKind, input::mention,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
@@ -2443,7 +2443,7 @@ fn await_file_completion(app: &mut App, query: &str, candidates: &[&str]) {
     let mut expected = candidates.to_vec();
     expected.sort_unstable();
     loop {
-        crate::app::file_index::drain_events(app);
+        crate::app::input::file_index::drain_events(app);
         if let Some(menu) = &app.mention {
             let mut actual =
                 menu.candidates.iter().map(|item| item.rel_path.as_str()).collect::<Vec<_>>();
@@ -2467,11 +2467,11 @@ fn file_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     app.cwd_raw = fixture.path().to_string_lossy().into_owned();
     app.file_index.root = Some(fixture.path().to_path_buf());
     app.file_index.respect_gitignore = app.config.respect_gitignore_effective();
-    app.file_index.status = crate::app::file_index::FileIndexStatus::Complete;
+    app.file_index.status = crate::app::input::file_index::FileIndexStatus::Complete;
     for path in ["review-a.rs", "review-b.rs", "refactor.rs", "other.txt"] {
         app.file_index.entries.insert(
             path.to_owned(),
-            crate::app::file_index::FileCandidate {
+            crate::app::input::file_index::FileCandidate {
                 rel_path: path.to_owned(),
                 rel_path_lower: path.to_owned(),
                 basename_lower: path.to_owned(),
@@ -3307,7 +3307,7 @@ fn connecting_state_allows_drafting_but_blocks_submission() {
     );
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     handle_terminal_event(&mut app, Event::Paste(" pasted".into()));
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
 
     assert_eq!(app.input.text(), "seedx");
     assert_eq!(app.paste.pending_text, " pasted");
@@ -3414,7 +3414,10 @@ fn terminal_event_outcome_carries_runtime_command() {
     );
 
     assert!(outcome.changed);
-    assert_eq!(outcome.runtime_command, Some(crate::app::keys::RuntimeCommand::SuspendProcess));
+    assert_eq!(
+        outcome.runtime_command,
+        Some(crate::app::input::keys::RuntimeCommand::SuspendProcess)
+    );
     #[cfg(unix)]
     {
         let mut app = make_test_app();
@@ -3429,7 +3432,10 @@ fn terminal_event_outcome_carries_runtime_command() {
             &mut app,
             Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL)),
         );
-        assert_eq!(outcome.runtime_command, Some(crate::app::keys::RuntimeCommand::SuspendProcess));
+        assert_eq!(
+            outcome.runtime_command,
+            Some(crate::app::input::keys::RuntimeCommand::SuspendProcess)
+        );
         assert_eq!(app.input.text(), "edited draf");
     }
 }
@@ -3531,7 +3537,7 @@ fn conpty_release_only_accent_survives_input_and_prompt_dispatch() {
     }
     assert_eq!(app.input.text(), "e\u{301}");
 
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
 
     let crate::agent::wire::BridgeCommand::Prompt { chunks, .. } =
         commands.try_recv().expect("prompt admitted").command
@@ -4114,7 +4120,7 @@ fn await_correlated_file_search(app: &mut App, query: &str, expected: &[&str]) {
             .file_index_event_rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .expect("correlated matcher result");
-        let crate::app::file_index::FileIndexEvent::MatchResult(result) = event else {
+        let crate::app::input::file_index::FileIndexEvent::MatchResult(result) = event else {
             panic!("the completed fixture index only emits matcher results");
         };
         // A matcher can answer before loading its initial index. The normal
@@ -4122,7 +4128,7 @@ fn await_correlated_file_search(app: &mut App, query: &str, expected: &[&str]) {
         let settled = result.query == query
             && result.generation == app.file_index.generation
             && result.index_version == app.file_index.index_version
-            && result.status == crate::app::file_index::FileIndexStatus::Complete;
+            && result.status == crate::app::input::file_index::FileIndexStatus::Complete;
         // Use the same consumer as file_index::drain_events, including its
         // sequence check. Requeueing could drain a newer result unseen here.
         if mention::apply_match_result(app, result) && settled {
@@ -4148,11 +4154,11 @@ fn spaced_file_completion_distinguishes_literal_paths_from_selected_matches() {
         app.cwd_raw = fixture.path().to_string_lossy().into_owned();
         app.file_index.root = Some(fixture.path().to_path_buf());
         app.file_index.respect_gitignore = app.config.respect_gitignore_effective();
-        app.file_index.status = crate::app::file_index::FileIndexStatus::Complete;
+        app.file_index.status = crate::app::input::file_index::FileIndexStatus::Complete;
         for path in ["docs/manual path.md", "docs/manual peer.md", "other.txt"] {
             app.file_index.entries.insert(
                 path.into(),
-                crate::app::file_index::FileCandidate {
+                crate::app::input::file_index::FileCandidate {
                     rel_path: path.into(),
                     rel_path_lower: path.into(),
                     basename_lower: path.rsplit('/').next().unwrap().into(),

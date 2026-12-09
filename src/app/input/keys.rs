@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::clipboard_image::{ClipboardRead, encode_clipboard_image};
-use super::input::InputYankPart;
-use super::paste_burst::CharAction;
-use super::{App, AppStatus, FocusOwner};
 use crate::app::SystemSeverity;
+use crate::app::clipboard_image::{ClipboardRead, encode_clipboard_image};
 use crate::app::inline_interactions::{
     clear_inline_interaction_focus, focus_next_inline_interaction,
     normalize_pending_interaction_queue,
 };
-use crate::app::keymap::{
+use crate::app::input::InputYankPart;
+use crate::app::input::keymap::{
     AppAction, AutocompleteAction, InputAction, InteractionAction, KeyAction, KeyContext,
     TerminalAction,
 };
+use crate::app::input::paste_burst::CharAction;
 use crate::app::state::AutocompleteKind;
-use crate::app::{input_atoms, input_atoms::InputAtomKind};
-use crate::app::{mention, permissions, questions, slash, subagent};
+use crate::app::{App, AppStatus, FocusOwner};
+use crate::app::{input::atoms, input::atoms::InputAtomKind};
+use crate::app::{input::mention, permissions, questions, slash, subagent};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,7 +73,7 @@ fn ctrl_char(expected: char) -> Option<char> {
     Some(char::from((upper as u8) & 0x1f))
 }
 
-pub(super) fn is_ctrl_char_shortcut(key: KeyEvent, expected: char) -> bool {
+pub(in crate::app) fn is_ctrl_char_shortcut(key: KeyEvent, expected: char) -> bool {
     match key.code {
         KeyCode::Char(c) if c.eq_ignore_ascii_case(&expected) => is_ctrl_shortcut(key.modifiers),
         KeyCode::Char(c) if Some(c) == ctrl_char(expected) => {
@@ -83,7 +83,7 @@ pub(super) fn is_ctrl_char_shortcut(key: KeyEvent, expected: char) -> bool {
     }
 }
 
-pub(super) fn dispatch_key_by_focus(app: &mut App, key: KeyEvent) -> KeyOutcome {
+pub(in crate::app) fn dispatch_key_by_focus(app: &mut App, key: KeyEvent) -> KeyOutcome {
     if !app.composer_access().can_edit() {
         return handle_keymap_context(app, KeyContext::ChatBlocked, key);
     }
@@ -160,7 +160,7 @@ fn resolve_key_action_for_context(
 }
 
 #[inline]
-pub(super) fn is_printable_text_modifiers(modifiers: KeyModifiers) -> bool {
+pub(in crate::app) fn is_printable_text_modifiers(modifiers: KeyModifiers) -> bool {
     let ctrl_alt =
         modifiers.contains(KeyModifiers::CONTROL) && modifiers.contains(KeyModifiers::ALT);
     !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) || ctrl_alt
@@ -168,7 +168,7 @@ pub(super) fn is_printable_text_modifiers(modifiers: KeyModifiers) -> bool {
 
 /// Raw character/Return records may still be one clipboard burst. Its cursor
 /// relationship decides continuation once the detector publishes the payload.
-pub(super) fn can_extend_paste_burst(key: KeyEvent) -> bool {
+pub(in crate::app) fn can_extend_paste_burst(key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Char(ch) => !ch.is_control() && is_printable_text_modifiers(key.modifiers),
         KeyCode::Enter => key.modifiers.is_empty(),
@@ -176,7 +176,7 @@ pub(super) fn can_extend_paste_burst(key: KeyEvent) -> bool {
     }
 }
 
-pub(super) fn handle_normal_key(app: &mut App, key: KeyEvent) -> KeyOutcome {
+pub(in crate::app) fn handle_normal_key(app: &mut App, key: KeyEvent) -> KeyOutcome {
     let input_version_before = app.input.version;
 
     let outcome = handle_chat_input_key(app, key);
@@ -359,7 +359,8 @@ fn clear_input_or_quit(app: &mut App) -> bool {
 
 fn execute_input_action(app: &mut App, action: InputAction) -> KeyOutcome {
     reclaim_input_from_inline_prompt_if_needed(app);
-    let flushed = !matches!(action, InputAction::InsertNewline) && super::flush_held_input(app);
+    let flushed =
+        !matches!(action, InputAction::InsertNewline) && crate::app::flush_held_input(app);
     let handled = match action {
         InputAction::MoveCharLeft => app.input.textarea_move_left(),
         InputAction::MoveCharRight => app.input.textarea_move_right(),
@@ -382,10 +383,10 @@ fn execute_input_action(app: &mut App, action: InputAction) -> KeyOutcome {
         InputAction::DeleteWordBefore => delete_input_word_before(app),
         InputAction::DeleteWordAfter => delete_input_word_after(app),
         InputAction::KillLineStart => {
-            delete_input_content(app, super::InputState::textarea_delete_line_before)
+            delete_input_content(app, crate::app::InputState::textarea_delete_line_before)
         }
         InputAction::KillLineEnd => {
-            delete_input_content(app, super::InputState::textarea_delete_line_after)
+            delete_input_content(app, crate::app::InputState::textarea_delete_line_after)
         }
         InputAction::Yank => yank_input_content(app),
         InputAction::Undo => {
@@ -402,19 +403,19 @@ fn execute_input_action(app: &mut App, action: InputAction) -> KeyOutcome {
 }
 
 fn delete_input_char_before(app: &mut App) -> bool {
-    delete_input_content(app, super::InputState::textarea_delete_char_before)
+    delete_input_content(app, crate::app::InputState::textarea_delete_char_before)
 }
 
 fn delete_input_char_after(app: &mut App) -> bool {
-    delete_input_content(app, super::InputState::textarea_delete_char_after)
+    delete_input_content(app, crate::app::InputState::textarea_delete_char_after)
 }
 
 fn delete_input_word_before(app: &mut App) -> bool {
-    delete_input_content(app, super::InputState::textarea_delete_word_before)
+    delete_input_content(app, crate::app::InputState::textarea_delete_word_before)
 }
 
 fn delete_input_word_after(app: &mut App) -> bool {
-    delete_input_content(app, super::InputState::textarea_delete_word_after)
+    delete_input_content(app, crate::app::InputState::textarea_delete_word_after)
 }
 
 fn capture_input_yank(app: &App, text: &str) -> Vec<InputYankPart> {
@@ -424,7 +425,7 @@ fn capture_input_yank(app: &App, text: &str) -> Vec<InputYankPart> {
             parts.push(InputYankPart::Text("\n".to_owned()));
         }
         let mut offset = 0;
-        for atom in input_atoms::resolve_line_atoms(row, line) {
+        for atom in atoms::resolve_line_atoms(row, line) {
             parts.push(InputYankPart::Text(line[offset..atom.start_byte].to_owned()));
             let part = match atom.kind {
                 InputAtomKind::ImageBadge { one_based_index } => app
@@ -447,8 +448,11 @@ fn capture_input_yank(app: &App, text: &str) -> Vec<InputYankPart> {
     parts
 }
 
-fn delete_input_content(app: &mut App, edit: impl FnOnce(&mut super::InputState) -> bool) -> bool {
-    let before = input_atoms::resolve_input_atoms(app.input.lines());
+fn delete_input_content(
+    app: &mut App,
+    edit: impl FnOnce(&mut crate::app::InputState) -> bool,
+) -> bool {
+    let before = atoms::resolve_input_atoms(app.input.lines());
     if !edit(&mut app.input) {
         return false;
     }
@@ -456,7 +460,7 @@ fn delete_input_content(app: &mut App, edit: impl FnOnce(&mut super::InputState)
     if !killed.is_empty() {
         app.input_yank = capture_input_yank(app, &killed);
     }
-    let after = input_atoms::resolve_input_atoms(app.input.lines());
+    let after = atoms::resolve_input_atoms(app.input.lines());
     let mut removed_image = false;
     for atom in before {
         if after.iter().any(|remaining| remaining.kind == atom.kind) {
@@ -495,7 +499,7 @@ fn yank_input_content(app: &mut App) -> bool {
 }
 
 fn insert_explicit_newline(app: &mut App) -> bool {
-    if app.paste.burst.on_enter(super::input_event_now()) {
+    if app.paste.burst.on_enter(crate::app::input_event_now()) {
         tracing::debug!(
             target: crate::logging::targets::APP_INPUT,
             event_name = "enter_routed_to_paste_buffer",
@@ -582,8 +586,8 @@ fn execute_interaction_action(
     action: InteractionAction,
     key: KeyEvent,
 ) -> KeyOutcome {
-    if super::inline_interactions::has_focused_user_dialog(app) {
-        super::user_dialog::execute_user_dialog_action(app, action, key)
+    if crate::app::inline_interactions::has_focused_user_dialog(app) {
+        crate::app::user_dialog::execute_user_dialog_action(app, action, key)
     } else if questions::has_focused_question(app) {
         questions::execute_question_action(app, action, key)
     } else {
@@ -605,7 +609,7 @@ fn handle_turn_control(app: &mut App) -> bool {
         app.request_chat_repaint();
     }
     if matches!(app.status, AppStatus::Thinking | AppStatus::Running)
-        && let Err(message) = super::input_submit::request_cancel(app)
+        && let Err(message) = crate::app::input::submit::request_cancel(app)
     {
         tracing::error!(
             target: crate::logging::targets::APP_INPUT,
@@ -623,7 +627,7 @@ fn handle_submit(app: &mut App) -> bool {
         app.pending_submit = None;
         return true;
     }
-    let now = super::input_event_now();
+    let now = crate::app::input_event_now();
 
     // During an active burst or the post-burst suppression window, Enter
     // becomes a newline to keep multi-line pastes grouped.
@@ -768,7 +772,7 @@ fn handle_clipboard_paste_key(app: &mut App, key: KeyEvent) -> bool {
     };
     match encode_clipboard_image(image) {
         Ok(attachment) => {
-            super::flush_held_input(app);
+            crate::app::flush_held_input(app);
             app.input.insert_parts([InputYankPart::Image(attachment)]);
             app.request_chat_repaint();
             tracing::debug!(
@@ -785,17 +789,21 @@ fn handle_clipboard_paste_key(app: &mut App, key: KeyEvent) -> bool {
 }
 
 fn warn_clipboard_paste(app: &mut App, message: &str) {
-    super::events::push_system_message_with_severity(app, Some(SystemSeverity::Warning), message);
+    crate::app::events::push_system_message_with_severity(
+        app,
+        Some(SystemSeverity::Warning),
+        message,
+    );
     app.request_chat_repaint();
 }
 
 /// The Ctrl+V event that reads an image from the clipboard. The terminal event
 /// filter uses the same rule to let that one release through on Windows.
-pub(super) fn is_clipboard_paste_trigger(app: &App, key: KeyEvent) -> bool {
+pub(in crate::app) fn is_clipboard_paste_trigger(app: &App, key: KeyEvent) -> bool {
     key.kind == app.clipboard_paste.trigger && is_ctrl_char_shortcut(key, 'v')
 }
 
-pub(super) fn reclaim_input_from_inline_prompt_if_needed(app: &mut App) {
+pub(in crate::app) fn reclaim_input_from_inline_prompt_if_needed(app: &mut App) {
     if app.focus_owner() == FocusOwner::Permission {
         clear_inline_interaction_focus(app);
     }
@@ -804,14 +812,14 @@ pub(super) fn reclaim_input_from_inline_prompt_if_needed(app: &mut App) {
 fn handle_printable_key(app: &mut App, key: KeyEvent) -> bool {
     let (KeyCode::Char(c), m) = (key.code, key.modifiers) else {
         // A non-character key ends the burst but must not consume its text.
-        return super::flush_held_input(app);
+        return crate::app::flush_held_input(app);
     };
     if c.is_control() || !is_printable_text_modifiers(m) {
         return false;
     }
     reclaim_input_from_inline_prompt_if_needed(app);
 
-    let now = super::input_clock::received_at();
+    let now = crate::app::input::clock::received_at();
     match app.paste.burst.on_char(c, now) {
         CharAction::Consumed => {
             // Character absorbed into burst buffer. Don't insert.
@@ -863,7 +871,7 @@ fn remove_recalled_image_badges(text: &str) -> String {
         .enumerate()
         .map(|(row, line)| {
             let mut recalled_line = line.to_owned();
-            for atom in input_atoms::resolve_line_atoms(row, line).into_iter().rev() {
+            for atom in atoms::resolve_line_atoms(row, line).into_iter().rev() {
                 if matches!(atom.kind, InputAtomKind::ImageBadge { .. }) {
                     recalled_line.replace_range(atom.start_byte..atom.end_byte, "");
                 }
@@ -881,7 +889,7 @@ fn try_move_input_cursor_down(app: &mut App) -> bool {
 }
 
 /// Handle keystrokes while mention/slash autocomplete dropdown is active.
-pub(super) fn handle_autocomplete_key(app: &mut App, key: KeyEvent) -> KeyOutcome {
+pub(in crate::app) fn handle_autocomplete_key(app: &mut App, key: KeyEvent) -> KeyOutcome {
     let Some(context) = autocomplete_key_context(app) else {
         return handle_normal_key(app, key);
     };
@@ -908,7 +916,7 @@ fn handle_autocomplete_fallback_key(app: &mut App, key: KeyEvent) -> KeyOutcome 
 }
 
 /// Handle keystrokes while the `@` mention autocomplete dropdown is active.
-pub(super) fn handle_mention_key(app: &mut App, key: KeyEvent) -> KeyOutcome {
+pub(in crate::app) fn handle_mention_key(app: &mut App, key: KeyEvent) -> KeyOutcome {
     match (key.code, key.modifiers) {
         (KeyCode::Up, _) => {
             mention::move_up(app);
@@ -1045,7 +1053,9 @@ fn handle_subagent_key(app: &mut App, key: KeyEvent) -> KeyOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::keymap::{KeyBinding, KeyBindingSource, KeyCodeSpec, KeySpec, ResolvedKeymap};
+    use crate::app::input::keymap::{
+        KeyBinding, KeyBindingSource, KeyCodeSpec, KeySpec, ResolvedKeymap,
+    };
     use crate::app::{ChatMessage, MessageBlock, MessageRole, TextBlock};
     use crossterm::event::{KeyCode, KeyModifiers};
 

@@ -161,7 +161,7 @@ async fn process_side_questions_wait_for_host_finalization_and_keep_the_main_rep
     let questions = ["Why  two spaces?\nAnd Unicode: 日本語?", "Next  question\nwith another line"];
     for question in questions {
         app.input.set_text(&format!("/btw   {question}  "));
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
     }
     let (tx, mut rx) = mpsc::channel(4);
     let mut connected = true;

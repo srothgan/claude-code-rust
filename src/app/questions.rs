@@ -6,8 +6,8 @@ use super::inline_interactions::{
     normalize_pending_interaction_queue, pop_next_valid_interaction_id,
 };
 use crate::agent::model;
-use crate::app::keymap::InteractionAction;
-use crate::app::keys::KeyOutcome;
+use crate::app::input::keymap::InteractionAction;
+use crate::app::input::keys::KeyOutcome;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
 

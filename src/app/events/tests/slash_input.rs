@@ -6,7 +6,7 @@ use super::{
 };
 use crate::agent::wire::BridgeCommand;
 use crate::agent::{events::ClientEvent, model};
-use crate::app::keymap::{
+use crate::app::input::keymap::{
     AppAction, AutocompleteAction, InputAction, KeyAction, KeyBinding, KeyBindingSource,
     KeyContext, ResolvedKeymap,
 };
@@ -433,7 +433,7 @@ fn finish_input_cycle(app: &mut App) {
 }
 
 fn remap_completion_keys(app: &mut App) {
-    let mut bindings = crate::app::keymap::default_bindings();
+    let mut bindings = crate::app::input::keymap::default_bindings();
     for (spec, action) in [
         ("f2", KeyAction::App(AppAction::SubmitInput)),
         ("f3", KeyAction::Autocomplete(AutocompleteAction::Confirm)),
@@ -553,7 +553,7 @@ fn type_text(app: &mut App, text: &str) {
     for ch in text.chars() {
         // Model ordinary keystrokes independently of machine-speed paste
         // detection; paste suppression is exercised separately above.
-        app.paste.burst = crate::app::paste_burst::PasteBurstDetector::new();
+        app.paste.burst = crate::app::input::paste_burst::PasteBurstDetector::new();
         key(app, KeyCode::Char(ch));
     }
 }

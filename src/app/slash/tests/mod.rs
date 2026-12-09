@@ -392,7 +392,7 @@ async fn effort_reset_and_thinking_wait_for_session_acknowledgement() {
             ] {
                 let previous = app.session_runtime.config_options.get(option).cloned();
                 app.input.set_text(input);
-                crate::app::input_submit::submit_input(&mut app);
+                crate::app::input::submit::submit_input(&mut app);
                 assert_eq!(app.status, AppStatus::CommandPending);
                 assert_eq!(app.session_runtime.config_options.get(option), previous.as_ref());
                 tokio::task::yield_now().await;
@@ -475,7 +475,7 @@ async fn export_to_an_existing_file_is_refused_without_asking_the_bridge() {
 
 #[test]
 fn invalid_login_submission_preserves_conversation_without_starting_authentication() {
-    use crate::app::input_submit::submit_input;
+    use crate::app::input::submit::submit_input;
     let (mut app, mut rx) = crate::app::test_support::app_with_connection();
     app.push_message_tracked(ChatMessage::new(
         MessageRole::User,
@@ -505,7 +505,7 @@ fn invalid_login_submission_preserves_conversation_without_starting_authenticati
 #[test]
 fn advertised_command_and_alias_submit_exact_source_while_unknown_command_stays_local() {
     use crate::agent::wire::BridgeCommand;
-    use crate::app::input_submit::submit_input;
+    use crate::app::input::submit::submit_input;
     for command in
         ["/remote-command exact arguments", "/remote alias arguments", "/unknown-command"]
     {
@@ -573,7 +573,7 @@ fn advertised_command_and_alias_submit_exact_source_while_unknown_command_stays_
 #[test]
 fn live_turn_view_submissions_open_the_requested_pane_and_preserve_response_ownership() {
     use crate::agent::{events::ClientEvent, wire::BridgeCommand};
-    use crate::app::{ConfigTab, FullscreenView, SurfaceMode, input_submit::submit_input};
+    use crate::app::{ConfigTab, FullscreenView, SurfaceMode, input::submit::submit_input};
     for (command, tab) in
         [("/status", ConfigTab::Status), ("/mcp", ConfigTab::Mcp), ("/plugins", ConfigTab::Plugins)]
     {
