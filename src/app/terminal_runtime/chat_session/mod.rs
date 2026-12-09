@@ -8,7 +8,7 @@ use super::history_insert::RenderedHistoryRows;
 use super::stage_profile;
 use crate::app::{App, ChatPurgeReplayOptions, HistoryOutputId};
 use crate::ui::input;
-use crate::ui::layout_control::LayoutControl;
+use crate::ui::layout_control::{LayoutControl, replay_row_budget};
 use crate::ui::rows::footer::serialize_footer_rows;
 use crate::ui::rows::inline_chat::LiveRowBoundaryKind;
 use crate::ui::rows::inline_chat::serialize_live_rows_at;
@@ -406,6 +406,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             }
             let started = Instant::now();
             let mut complete = false;
+            let row_budget = replay_row_budget(app.chat_render.terminal_size().height);
             while let Some(mut next) = preparation.cursor.next(app, width, excluded_ids, control) {
                 let has_mutable = next.stable_row_count() < next.rows().len();
                 if preparation.mutable_seen {
@@ -418,9 +419,9 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                     complete = true;
                     break;
                 }
-                // Insert the ready chunk before starting another semantic item.
-                // Producers also yield while a source block has no rows ready.
-                if !rows.rows().is_empty() || control.yield_due() {
+                // Fill one insertion budget per step so frame count follows replayed rows,
+                // not item count. Producers also yield while a source block has no rows ready.
+                if rows.rows().len() >= row_budget || control.yield_due() {
                     break;
                 }
             }
@@ -1781,13 +1782,14 @@ mod tests {
         history.reset_for_purge_replay();
         let mut session = session_with_history(history);
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
-        let _ = session.prepare_rows(
-            &mut app,
-            80,
-            &BTreeSet::new(),
-            ExcludedHistory::Nothing,
-            &control,
+        // An exhausted time slice stops preparation after the first item.
+        let sliced = crate::ui::layout_control::LayoutControl::with_budget(
+            &|| false,
+            std::time::Duration::ZERO,
         );
+        let _ =
+            session.prepare_rows(&mut app, 80, &BTreeSet::new(), ExcludedHistory::Nothing, &sliced);
+        assert!(session.preparation.as_ref().is_some_and(|preparation| !preparation.finished));
         app.chat_render.viewport.pause();
         assert!(
             session
