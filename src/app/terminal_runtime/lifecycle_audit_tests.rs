@@ -12,6 +12,7 @@ use std::sync::Mutex;
 struct ExternalState {
     raw: bool,
     focus: bool,
+    bracketed_paste: bool,
     wrap: bool,
     visible: bool,
     bar: bool,
@@ -23,6 +24,7 @@ impl Default for ExternalState {
         Self {
             raw: false,
             focus: false,
+            bracketed_paste: false,
             wrap: true,
             visible: true,
             bar: false,
@@ -66,6 +68,8 @@ impl ObservedIo {
             "raw:off" => state.raw = false,
             "\x1b[?1004h" => state.focus = true,
             "\x1b[?1004l" => state.focus = false,
+            "\x1b[?2004h" => state.bracketed_paste = true,
+            "\x1b[?2004l" => state.bracketed_paste = false,
             "\x1b[?7h" => state.wrap = true,
             "\x1b[?7l" => state.wrap = false,
             "\x1b[?25h" => state.visible = true,
@@ -96,6 +100,7 @@ impl ObservedIo {
             ExternalState {
                 raw: true,
                 focus: true,
+                bracketed_paste: cfg!(unix),
                 wrap: false,
                 visible: true,
                 bar: true,
