@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import test from "node:test";
 import { invalidConfigFileDetails, redactStartupDetail } from "./startup_failures.js";
 
-// Mirrors `redacts_credential_shapes` in src/cli/redaction.rs, the reference.
+// Mirrors `redacts_credential_shapes` in src/cli/redaction/mod.rs, the reference.
 const CASES: Array<[string, string]> = [
   ["raw Bearer ; retry Bearer later-secret", "raw Bearer ; retry Bearer [redacted]"],
   [
@@ -44,7 +44,7 @@ for (const [input, expected] of CASES) {
   });
 }
 
-// Mirrors `replaces_the_home_directory_prefix_with_a_tilde` in src/cli/redaction.rs.
+// Mirrors `replaces_the_home_directory_prefix_with_a_tilde` in src/cli/redaction/mod.rs.
 const HOME_CASES: Array<[string, string, string]> = [
   ["/Users/alice", "open '/Users/alice/x'", "open '~/x'"],
   ["/Users/alice/", "open '/Users/alice/x'", "open '~/x'"],
