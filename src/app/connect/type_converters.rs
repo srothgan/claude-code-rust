@@ -627,7 +627,7 @@ mod tests {
         };
         use crate::agent::wire::{BridgeEvent, EventEnvelope};
         use crate::app::{App, HistoryOutputId};
-        use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
+        use crate::ui::inline_chat_rows::serialize_live_rows_now;
         use serde_json::json;
 
         let fixtures: serde_json::Value =
@@ -663,12 +663,7 @@ mod tests {
                 },
             );
             // Seed the real body cache before the completed result and before each preference change.
-            let _ = serialize_live_rows_with_boundaries_excluding(
-                &mut app,
-                120,
-                &std::collections::BTreeSet::default(),
-                None,
-            );
+            let _ = serialize_live_rows_now(&mut app, 120, &std::collections::BTreeSet::default());
         }
         for (format, zone, expected) in [
             ("%F %T.%3f %z", "Europe/Berlin", "Next run: 2026-03-29 03:30:07.123 +0200"),
@@ -694,12 +689,8 @@ mod tests {
                     },
                 },
             );
-            let rendered = serialize_live_rows_with_boundaries_excluding(
-                &mut app,
-                120,
-                &std::collections::BTreeSet::default(),
-                None,
-            );
+            let rendered =
+                serialize_live_rows_now(&mut app, 120, &std::collections::BTreeSet::default());
             let segment = rendered
                 .segments()
                 .iter()

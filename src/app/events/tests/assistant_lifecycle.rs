@@ -4,9 +4,7 @@ use super::*;
 use crate::agent::client::CommandReceiver;
 use crate::agent::wire::BridgeCommand;
 use crate::app::HistoryOutputId;
-use crate::ui::inline_chat_rows::{
-    LiveRowBoundaryKind, serialize_live_rows_with_boundaries_excluding,
-};
+use crate::ui::inline_chat_rows::{LiveRowBoundaryKind, serialize_live_rows_now};
 use pretty_assertions::assert_eq;
 use std::collections::BTreeSet;
 
@@ -50,7 +48,7 @@ fn drain_refreshes(receiver: &mut CommandReceiver) {
 }
 
 fn owner_rows(app: &mut App, owner: usize, width: u16, kind: LiveRowBoundaryKind) -> Vec<String> {
-    let rows = serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None);
+    let rows = serialize_live_rows_now(app, width, &BTreeSet::new());
     rows.segments()
         .iter()
         .filter(|s| s.msg_idx == owner && s.kind == kind)
@@ -85,8 +83,7 @@ fn text(value: &str) -> model::SessionUpdate {
 
 pub(super) fn assert_owner_has_no_rows(app: &mut App, owner: usize) {
     for width in [80, 12, 80] {
-        let rendered =
-            serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None);
+        let rendered = serialize_live_rows_now(app, width, &BTreeSet::new());
         assert!(rendered.segments().iter().all(|segment| segment.msg_idx != owner));
         assert_eq!(
             rendered.rows().len(),
@@ -230,8 +227,7 @@ fn a_complete_live_reply_without_a_stream_start_cannot_extend_committed_history(
         let previous = app.active_turn_assistant_idx().unwrap();
         let previous_id = app.transcript.messages()[previous].id;
         handle_client_event(&mut app, turn_complete(None));
-        let history =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 80, &BTreeSet::new(), None);
+        let history = serialize_live_rows_now(&mut app, 80, &BTreeSet::new());
         let committed = history.segments().iter().flat_map(|s| s.ids.iter().cloned()).collect();
         if running {
             update(
@@ -246,8 +242,7 @@ fn a_complete_live_reply_without_a_stream_start_cannot_extend_committed_history(
         }
         let owner = app.active_turn_assistant_idx().unwrap();
         assert_ne!(app.transcript.messages()[owner].id, previous_id);
-        let remaining =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 80, &committed, None);
+        let remaining = serialize_live_rows_now(&mut app, 80, &committed);
         assert!(remaining.segments().iter().all(|s| s.msg_idx != previous));
         assert!(remaining.segments().iter().any(|s| s.msg_idx == owner));
         if let Some(expected) = expected_text {
@@ -375,8 +370,7 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
             })
             .count();
         assert_eq!(hints, usize::from(outcome != "complete" && !queued));
-        let rows =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 80, &BTreeSet::new(), None);
+        let rows = serialize_live_rows_now(&mut app, 80, &BTreeSet::new());
         assert!(
             !rows
                 .segments()
@@ -474,8 +468,7 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
     submit(&mut app, &mut receiver, "Earlier prompt");
     update(&mut app, text("Earlier independent answer"));
     handle_client_event(&mut app, turn_complete(None));
-    let prior =
-        serialize_live_rows_with_boundaries_excluding(&mut app, 100, &BTreeSet::new(), None);
+    let prior = serialize_live_rows_now(&mut app, 100, &BTreeSet::new());
     let prior_id = app.transcript.messages()[1].id;
     submit(&mut app, &mut receiver, "Failing prompt");
     let owner = app.active_turn_assistant_idx().unwrap();
@@ -513,8 +506,7 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
     assert_eq!(tool.status, model::ToolCallStatus::Failed);
     assert_eq!(tool.content, vec![model::ToolCallContent::from("Tool partial source")]);
     assert!(notice.text.text.contains("timeout fixture cause"));
-    let rendered =
-        serialize_live_rows_with_boundaries_excluding(&mut app, 100, &BTreeSet::new(), None);
+    let rendered = serialize_live_rows_now(&mut app, 100, &BTreeSet::new());
     let error = rendered
         .segments()
         .iter()
@@ -573,8 +565,7 @@ fn assert_failure_regions(
         assert!(!rendered.contains("Earlierindependentwarning"));
         if partial {
             assert_eq!(first_block_text(&app.transcript.messages()[owner]), "Exact partial answer");
-            let rows =
-                serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None);
+            let rows = serialize_live_rows_now(app, width, &BTreeSet::new());
             let answer = rows
                 .segments()
                 .iter()
@@ -687,7 +678,7 @@ fn take_owner_text_rows(
     width: u16,
     stable_only: bool,
 ) -> Vec<String> {
-    let rendered = serialize_live_rows_with_boundaries_excluding(app, width, excluded, None);
+    let rendered = serialize_live_rows_now(app, width, excluded);
     let mut rows = Vec::new();
     for segment in rendered.segments().iter().filter(|segment| {
         segment.msg_idx == owner && segment.kind == LiveRowBoundaryKind::AssistantText
@@ -808,7 +799,7 @@ fn assert_table_neighbor_is_unconsumed(
     neighbor: usize,
     excluded: &BTreeSet<HistoryOutputId>,
 ) {
-    let remaining = serialize_live_rows_with_boundaries_excluding(app, 36, excluded, None);
+    let remaining = serialize_live_rows_now(app, 36, excluded);
     let rows = remaining
         .segments()
         .iter()
@@ -889,7 +880,7 @@ fn tables_survive_sdk_chunks_cache_splits_and_scrollback_commits() {
                 1,
                 "completed heading/prose progresses once while the table remains mutable"
             );
-            let live = serialize_live_rows_with_boundaries_excluding(&mut app, 36, &excluded, None);
+            let live = serialize_live_rows_now(&mut app, 36, &excluded);
             let live_rows = live
                 .segments()
                 .iter()
@@ -1015,8 +1006,7 @@ fn list_rendering_survives_sdk_chunks_cache_splits_and_scrollback_commits() {
                     first_block_text(&app.transcript.messages()[neighbor]),
                     "Neighbor unrelated source"
                 );
-                let remaining =
-                    serialize_live_rows_with_boundaries_excluding(&mut app, width, &excluded, None);
+                let remaining = serialize_live_rows_now(&mut app, width, &excluded);
                 assert!(
                     remaining
                         .segments()

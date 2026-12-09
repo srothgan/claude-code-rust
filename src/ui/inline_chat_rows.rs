@@ -40,19 +40,19 @@ enum AssistantInlineItemKind {
     Tool,
 }
 
-pub(crate) fn serialize_live_rows_with_boundaries_excluding(
+/// Serializes the live rows at the current time without interruption.
+#[cfg(test)]
+pub(crate) fn serialize_live_rows_now(
     app: &mut App,
     width: u16,
     excluded_ids: &BTreeSet<HistoryOutputId>,
-    control: Option<&LayoutControl<'_>>,
 ) -> SerializedLiveRows {
-    let uninterrupted = LayoutControl::uninterrupted();
     serialize_live_rows_at(
         app,
         width,
         excluded_ids,
         Instant::now(),
-        control.unwrap_or(&uninterrupted),
+        &LayoutControl::uninterrupted(),
     )
 }
 
@@ -116,6 +116,8 @@ impl LiveRowsCursor {
             app.session_runtime.mode.as_ref().map(|mode| mode.current_mode_id.clone());
         let mut rows = Vec::new();
         let mut row_boundaries = Vec::new();
+        // The welcome hello animates and holds the welcome back by time; nothing else reads `now`.
+        let mut reads_clock = false;
         if self.next_message < app.transcript.messages().len() {
             let msg_idx = self.next_message;
             let role = app.transcript.messages()[msg_idx].role.clone();
@@ -128,6 +130,7 @@ impl LiveRowsCursor {
                             msg_idx,
                             excluded_ids,
                             self.previous_block_kind,
+                            self.now,
                             control,
                         ))
                     });
@@ -140,6 +143,7 @@ impl LiveRowsCursor {
                 }
                 MessageRole::Welcome => {
                     self.next_message += 1;
+                    reads_clock = true;
                     render_welcome_live_rows(app, msg_idx, width, excluded_ids, self.now)
                 }
                 MessageRole::User | MessageRole::System(_) => {
@@ -176,7 +180,11 @@ impl LiveRowsCursor {
             return None;
         }
         let segments = live_boundaries_to_segments(row_boundaries, rows.len());
-        Some(SerializedLiveRows::new(rows, segments))
+        let mut serialized = SerializedLiveRows::new(rows, segments);
+        if reads_clock {
+            serialized.mark_reads_clock();
+        }
+        Some(serialized)
     }
 }
 
@@ -205,6 +213,7 @@ impl LiveRowsCursor {
                     width,
                     excluded_ids,
                     self.previous_block_kind,
+                    self.now,
                     control,
                 );
             }
@@ -368,11 +377,12 @@ fn assert_committed_assistant_renders_nothing(
     width: u16,
     excluded_ids: &BTreeSet<HistoryOutputId>,
     previous: Option<TopLevelInlineBlockKind>,
+    now: Instant,
     control: &LayoutControl<'_>,
 ) {
     let current_mode_id =
         app.session_runtime.mode.as_ref().map(|mode| mode.current_mode_id.clone());
-    let mut cursor = AssistantRowsCursor::new(app, msg_idx, excluded_ids, previous, control);
+    let mut cursor = AssistantRowsCursor::new(app, msg_idx, excluded_ids, previous, now, control);
     let mut had_transcript_content = false;
     while !cursor.finished {
         let rendered = cursor.next(app, width, current_mode_id.as_deref(), control);
@@ -412,6 +422,7 @@ impl AssistantRowsCursor {
         msg_idx: usize,
         excluded_ids: &BTreeSet<HistoryOutputId>,
         previous: Option<TopLevelInlineBlockKind>,
+        now: Instant,
         control: &LayoutControl<'_>,
     ) -> Self {
         let active_mutable = active_assistant_message_is_mutable(app, msg_idx);
@@ -445,7 +456,7 @@ impl AssistantRowsCursor {
             } else {
                 AssistantLabelVisibility::WithContent
             },
-            show_thinking: app.activity_presentation(Instant::now()).is_some_and(|p| {
+            show_thinking: app.activity_presentation(now).is_some_and(|p| {
                 p.thinking && p.heading == crate::app::activity::ActivityHeading::Assistant(msg_idx)
             }),
             active_mutable,
@@ -866,9 +877,11 @@ struct AssistantInlineLayoutState {
     pending_trailing_rows: Vec<PendingAssistantBlankRows>,
 }
 
+/// Blank rows held back until a visible row proves them internal. They keep their own
+/// styling, so a build that yields between chunks lays out the same rows as one that does not.
 struct PendingAssistantBlankRows {
     boundary: AssistantBoundaryMeta,
-    count: usize,
+    rows: Vec<Line<'static>>,
 }
 
 impl AssistantInlineLayoutState {
@@ -879,7 +892,7 @@ impl AssistantInlineLayoutState {
     ) {
         for pending in self.pending_trailing_rows.drain(..) {
             push_assistant_boundary(boundaries, pending.boundary, rows.len());
-            rows.extend(std::iter::repeat_with(Line::default).take(pending.count));
+            rows.extend(pending.rows);
         }
     }
 }
@@ -1578,11 +1591,14 @@ fn append_rendered_assistant_item(
 ) {
     state.pending_blank_lines += leading_blank_lines;
     let trailing = rendered.iter().rev().take_while(|row| line_is_blank(row)).count();
-    rendered.truncate(rendered.len() - trailing);
+    let trailing_rows = rendered.split_off(rendered.len() - trailing);
     if rendered.is_empty() {
-        if trailing > 0 {
-            let count = std::mem::take(&mut state.pending_blank_lines) + trailing;
-            state.pending_trailing_rows.push(PendingAssistantBlankRows { boundary, count });
+        if !trailing_rows.is_empty() {
+            let mut rows: Vec<_> = std::iter::repeat_with(Line::default)
+                .take(std::mem::take(&mut state.pending_blank_lines))
+                .collect();
+            rows.extend(trailing_rows);
+            state.pending_trailing_rows.push(PendingAssistantBlankRows { boundary, rows });
         }
         return;
     }
@@ -1597,8 +1613,10 @@ fn append_rendered_assistant_item(
     state.has_body_content = true;
     state.has_visible_content = true;
     rows.extend(rendered);
-    if trailing > 0 {
-        state.pending_trailing_rows.push(PendingAssistantBlankRows { boundary, count: trailing });
+    if !trailing_rows.is_empty() {
+        state
+            .pending_trailing_rows
+            .push(PendingAssistantBlankRows { boundary, rows: trailing_rows });
     }
 }
 
@@ -1616,6 +1634,15 @@ fn push_assistant_boundary(
     boundary: AssistantBoundaryMeta,
     start_row: usize,
 ) {
+    // A build that yields lays one item out in several chunks; they stay one segment.
+    if boundaries.last().is_some_and(|last| {
+        last.ids == boundary.ids
+            && last.msg_idx == boundary.msg_idx
+            && last.block_idx == boundary.block_idx
+            && last.kind == boundary.kind
+    }) {
+        return;
+    }
     boundaries.push(LiveRowBoundary {
         ids: boundary.ids,
         msg_idx: boundary.msg_idx,
@@ -1838,9 +1865,7 @@ mod tests {
         );
     }
 
-    use super::{
-        LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_with_boundaries_excluding,
-    };
+    use super::{LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_now};
 
     use crate::agent::model;
     use crate::app::{
@@ -1868,7 +1893,7 @@ mod tests {
     }
 
     fn serialize_all_rows_with_boundaries(app: &mut App, width: u16) -> SerializedLiveRows {
-        serialize_live_rows_with_boundaries_excluding(app, width, &BTreeSet::new(), None)
+        serialize_live_rows_now(app, width, &BTreeSet::new())
     }
 
     fn user_text_message(text: &str) -> ChatMessage {
@@ -1964,7 +1989,7 @@ mod tests {
         assert!(
             !excluded.contains(&HistoryOutputId::AssistantPadding(app.transcript.messages()[0].id))
         );
-        let tail = serialize_live_rows_with_boundaries_excluding(&mut app, 40, &excluded, None);
+        let tail = serialize_live_rows_now(&mut app, 40, &excluded);
         assert!(
             !line_texts(tail.rows())
                 .iter()
@@ -1972,7 +1997,7 @@ mod tests {
         );
         assert!(line_texts(tail.rows()).iter().any(|row| row == "   Streaming tail"));
         app.status = AppStatus::Ready;
-        let complete = serialize_live_rows_with_boundaries_excluding(&mut app, 40, &excluded, None);
+        let complete = serialize_live_rows_now(&mut app, 40, &excluded);
         assert_eq!(complete.stable_row_count(), complete.rows().len());
         let padding = complete
             .segments()
@@ -2084,7 +2109,7 @@ mod tests {
 
         let confirmed: BTreeSet<_> =
             restored.segments().iter().flat_map(|segment| segment.ids.iter().cloned()).collect();
-        let live = serialize_live_rows_with_boundaries_excluding(&mut app, 100, &confirmed, None);
+        let live = serialize_live_rows_now(&mut app, 100, &confirmed);
         assert!(live.rows().is_empty(), "confirmed tool titles must not reappear in live output");
     }
 
@@ -2201,7 +2226,7 @@ mod tests {
         table.text = "> Name | Value\n> --- | ---\n> red | one\n".to_owned();
         table.cache.invalidate();
 
-        let live = serialize_live_rows_with_boundaries_excluding(&mut app, 36, &committed, None);
+        let live = serialize_live_rows_now(&mut app, 36, &committed);
         let table = live
             .segments()
             .iter()
@@ -2246,8 +2271,7 @@ mod tests {
             HistoryOutputId::ToolCall("done-tool".to_owned()),
         ]);
 
-        let serialized =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 120, &excluded_ids, None);
+        let serialized = serialize_live_rows_now(&mut app, 120, &excluded_ids);
         let text = line_texts(serialized.rows());
 
         assert!(!text.iter().any(|line| line.starts_with(" ●")));
@@ -2280,17 +2304,17 @@ mod tests {
             .filter(|segment| segment.commit_ready)
             .flat_map(|segment| segment.ids.iter().cloned())
             .collect();
-        let remaining =
-            serialize_live_rows_with_boundaries_excluding(&mut app, 120, &excluded, None);
+        let remaining = serialize_live_rows_now(&mut app, 120, &excluded);
         assert_eq!(remaining.stable_row_count(), 0);
         assert!(line_texts(remaining.rows()).iter().any(|row| row.contains("Thinking…")));
         assert!(!line_texts(remaining.rows()).iter().any(|row| row.contains("Child Tool")));
         app.status = AppStatus::Running;
         assert!(
-            serialize_live_rows_with_boundaries_excluding(&mut app, 120, &excluded, None)
-                .rows()
-                .iter()
-                .all(|row| line_text(row).trim().is_empty())
+            serialize_live_rows_now(&mut app, 120, &excluded).rows().iter().all(|row| line_text(
+                row
+            )
+            .trim()
+            .is_empty())
         );
         app.status = AppStatus::Ready;
         let completed = serialize_all_rows_with_boundaries(&mut app, 120);

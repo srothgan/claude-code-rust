@@ -9,11 +9,12 @@ use super::stage_profile;
 use crate::app::{App, ChatPurgeReplayOptions, HistoryOutputId};
 use crate::ui::footer_rows::serialize_footer_rows;
 use crate::ui::inline_chat_rows::LiveRowBoundaryKind;
-use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
+use crate::ui::inline_chat_rows::serialize_live_rows_at;
 use crate::ui::inline_chat_rows::{LiveRowsCursor, SerializedLiveRows};
 use crate::ui::input;
 use crate::ui::input_rows::{blocked_input_lines, build_btw_status_rows};
 use crate::ui::layout_control::LayoutControl;
+use crate::ui::live_rows::inputs::LiveRowsInputs;
 use crate::ui::theme;
 use anyhow::Context;
 use ratatui::layout::Rect;
@@ -31,6 +32,31 @@ pub(super) struct ChatTerminalSession<I: TerminalIo = NativeTerminalIo> {
     history: HistoryCommitState,
     preparation: Option<Box<ReplayPreparation>>,
     composer_cache: Box<ComposerCache>,
+    live_rows_cache: Option<Box<LiveRowsCache>>,
+}
+
+/// The last serialized live rows and what they were built from. A frame with equal inputs, such
+/// as a keystroke that only changes the composer, reuses them instead of serializing again.
+struct LiveRowsCache {
+    key: LiveRowsKey,
+    rows: Rc<SerializedLiveRows>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LiveRowsKey {
+    excluded: ExcludedHistory,
+    inputs: LiveRowsInputs,
+}
+
+/// Which history IDs the rows exclude, named without comparing the sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExcludedHistory {
+    /// Reading shows committed history in the viewport, so nothing is excluded.
+    Nothing,
+    /// The confirmed set at this revision and nothing pending.
+    Confirmed(u64),
+    /// History is queued for insertion; these rows are not reused.
+    WithPending,
 }
 
 /// Wrapped composer sections kept between frames, so a keystroke or spinner tick does not wrap
@@ -160,6 +186,7 @@ impl ChatTerminalSession {
             history: HistoryCommitState::default(),
             preparation: None,
             composer_cache: Box::default(),
+            live_rows_cache: None,
         }
     }
 }
@@ -281,12 +308,12 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         } else if !app.config.auto_scroll_effective() {
             app.chat_render.viewport.pause();
         }
-        let base_excluded_ids = self.base_history_excluded_ids();
+        let (base_excluded_ids, base_excluded) = self.base_history_excluded_ids();
         let reading_excluded_ids = BTreeSet::new();
-        let serialization_excluded_ids = if app.chat_render.viewport.is_reading() {
-            &reading_excluded_ids
+        let (serialization_excluded_ids, excluded) = if app.chat_render.viewport.is_reading() {
+            (&reading_excluded_ids, ExcludedHistory::Nothing)
         } else {
-            base_excluded_ids.as_ref()
+            (base_excluded_ids.as_ref(), base_excluded)
         };
         let snapshot = TerminalSnapshot::new(width, terminal_height);
         let observed_resize = Cell::new(None);
@@ -311,7 +338,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             |budget| LayoutControl::with_budget(&check_size, budget),
         );
         let Some(serialized_rows) = stage_profile::time("prepare_rows", || {
-            self.prepare_rows(app, width, serialization_excluded_ids, &control)
+            self.prepare_rows(app, width, serialization_excluded_ids, excluded, &control)
         }) else {
             return Ok(());
         };
@@ -348,8 +375,9 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         app: &mut App,
         width: u16,
         excluded_ids: &BTreeSet<HistoryOutputId>,
+        excluded: ExcludedHistory,
         control: &LayoutControl<'_>,
-    ) -> Option<SerializedLiveRows> {
+    ) -> Option<Rc<SerializedLiveRows>> {
         if self.preparation.as_ref().is_some_and(|preparation| {
             preparation.source_revision != app.transcript.topology_revision()
         }) {
@@ -365,7 +393,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
         if let Some(preparation) = &mut self.preparation {
             if preparation.finished {
-                return Some(preparation.reading_rows.clone());
+                return Some(Rc::new(preparation.reading_rows.clone()));
             }
             // Changing the source-window policy restarts the whole replay. A semantic
             // block may already have emitted its title but still be preparing its body.
@@ -378,7 +406,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             }
             // Apply backpressure: finish inserting this chunk before preparing more history.
             if self.terminal.has_pending_history_rows() {
-                return Some(rows);
+                return Some(Rc::new(rows));
             }
             let started = Instant::now();
             let mut complete = false;
@@ -416,15 +444,45 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             if complete {
                 preparation.finished = true;
             }
-        } else {
-            rows = serialize_live_rows_with_boundaries_excluding(
-                app,
-                width,
-                excluded_ids,
-                Some(control),
-            );
+            return Some(Rc::new(rows));
         }
-        Some(rows)
+        Some(self.live_rows(app, width, excluded_ids, excluded, control))
+    }
+
+    /// Serializes the live rows, or reuses the last ones when nothing they read has changed.
+    fn live_rows(
+        &mut self,
+        app: &mut App,
+        width: u16,
+        excluded_ids: &BTreeSet<HistoryOutputId>,
+        excluded: ExcludedHistory,
+        control: &LayoutControl<'_>,
+    ) -> Rc<SerializedLiveRows> {
+        let now = Instant::now();
+        let key = (excluded != ExcludedHistory::WithPending)
+            .then(|| LiveRowsKey { excluded, inputs: LiveRowsInputs::capture(app, width, now) });
+        if let (Some(key), Some(cache)) = (&key, &self.live_rows_cache)
+            && cache.key == *key
+        {
+            #[cfg(all(test, debug_assertions))]
+            assert_eq!(
+                *cache.rows,
+                serialize_live_rows_at(
+                    app,
+                    width,
+                    excluded_ids,
+                    now,
+                    &LayoutControl::uninterrupted()
+                ),
+                "reused live rows differ from a fresh build with equal inputs {key:?}",
+            );
+            return Rc::clone(&cache.rows);
+        }
+        let rows = Rc::new(serialize_live_rows_at(app, width, excluded_ids, now, control));
+        self.live_rows_cache = key
+            .filter(|_| !rows.reads_clock() && !control.cancelled())
+            .map(|key| Box::new(LiveRowsCache { key, rows: Rc::clone(&rows) }));
+        rows
     }
 
     #[allow(clippy::too_many_lines)]
@@ -590,14 +648,17 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
 
     /// Confirmed IDs plus IDs queued for insertion. Shares the confirmed set unless
     /// history is pending, so frames without pending history do not copy it.
-    fn base_history_excluded_ids(&self) -> Rc<BTreeSet<HistoryOutputId>> {
+    fn base_history_excluded_ids(&self) -> (Rc<BTreeSet<HistoryOutputId>>, ExcludedHistory) {
         let pending = self.terminal.pending_history_ids();
         if pending.is_empty() {
-            return self.history.shared_confirmed_ids();
+            return (
+                self.history.shared_confirmed_ids(),
+                ExcludedHistory::Confirmed(self.history.revision()),
+            );
         }
         let mut excluded_ids = self.history.confirmed_ids().clone();
         excluded_ids.extend(pending);
-        Rc::new(excluded_ids)
+        (Rc::new(excluded_ids), ExcludedHistory::WithPending)
     }
 
     fn prepare_replay_history_flush<'rows>(
@@ -929,12 +990,20 @@ struct HistoryCommitState {
     /// Shared with the frame that reads it; `confirm` copies only while a frame still holds it.
     confirmed: Rc<BTreeSet<HistoryOutputId>>,
     history_in_sync: bool,
+    /// Changes with every change to `confirmed`. Drawn from a process-wide counter, so a
+    /// reset never repeats a revision a cache has seen.
+    revision: u64,
 }
 
 impl Default for HistoryCommitState {
     fn default() -> Self {
-        Self { confirmed: Rc::default(), history_in_sync: true }
+        Self { confirmed: Rc::default(), history_in_sync: true, revision: next_history_revision() }
     }
+}
+
+fn next_history_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl HistoryCommitState {
@@ -944,6 +1013,10 @@ impl HistoryCommitState {
 
     fn reset_for_purge_replay(&mut self) {
         *self = Self { history_in_sync: false, ..Self::default() };
+    }
+
+    const fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn confirmed_ids(&self) -> &BTreeSet<HistoryOutputId> {
@@ -965,6 +1038,7 @@ impl HistoryCommitState {
     fn confirm(&mut self, ids: Vec<HistoryOutputId>) {
         if !ids.is_empty() {
             Rc::make_mut(&mut self.confirmed).extend(ids);
+            self.revision = next_history_revision();
         }
         self.history_in_sync = true;
     }
@@ -972,6 +1046,7 @@ impl HistoryCommitState {
     fn mark_out_of_sync(&mut self) {
         self.confirmed = Rc::default();
         self.history_in_sync = false;
+        self.revision = next_history_revision();
     }
 }
 
@@ -1608,7 +1683,7 @@ fn preview_rows(rows: &[Line<'static>], limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     type ChatTerminalSession = super::ChatTerminalSession;
-    use super::{ComposerCache, HistoryCommitState, MutableLayoutPlan};
+    use super::{ComposerCache, ExcludedHistory, HistoryCommitState, MutableLayoutPlan};
     use crate::app::terminal_runtime::chat_terminal::ChatTerminal;
     use crate::app::{
         App, AppStatus, ChatMessage, ChatMessageId, FocusTarget, HistoryOutputId, MessageBlock,
@@ -1656,6 +1731,7 @@ mod tests {
             history,
             preparation: None,
             composer_cache: Box::default(),
+            live_rows_cache: None,
         }
     }
 
@@ -1674,13 +1750,19 @@ mod tests {
         history.reset_for_purge_replay();
         let mut session = session_with_history(history);
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
-        let rows = session.prepare_rows(&mut app, 80, &BTreeSet::new(), &control).unwrap();
+        let rows = session
+            .prepare_rows(&mut app, 80, &BTreeSet::new(), ExcludedHistory::Nothing, &control)
+            .unwrap();
         let mut plan = session.prepare_history_flush(&rows, 80, std::rc::Rc::default());
         session.queue_history_plan(plan.take_action());
         assert!(session.terminal.has_pending_history_rows());
 
         assert!(app.remove_message_tracked(0).is_some());
-        assert!(session.prepare_rows(&mut app, 80, &BTreeSet::new(), &control).is_none());
+        assert!(
+            session
+                .prepare_rows(&mut app, 80, &BTreeSet::new(), ExcludedHistory::Nothing, &control)
+                .is_none()
+        );
         assert!(!session.terminal.is_replay_active());
         assert!(session.history.confirmed_ids().is_empty());
         assert_eq!(
@@ -1689,7 +1771,9 @@ mod tests {
                 crate::app::ChatPurgeReplayOptions::terminal_history_out_of_sync()
             )
         );
-        let fresh = session.prepare_rows(&mut app, 80, &BTreeSet::new(), &control).unwrap();
+        let fresh = session
+            .prepare_rows(&mut app, 80, &BTreeSet::new(), ExcludedHistory::Nothing, &control)
+            .unwrap();
         let text = fresh.rows().iter().map(line_text).collect::<Vec<_>>();
         assert_eq!(text.iter().filter(|row| row.contains("RETAINED")).count(), 1);
         assert!(!text.iter().any(|row| row.contains("REMOVED")));
@@ -1709,16 +1793,38 @@ mod tests {
         history.reset_for_purge_replay();
         let mut session = session_with_history(history);
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
-        let _ = session.prepare_rows(&mut app, 80, &BTreeSet::new(), &control);
+        let _ = session.prepare_rows(
+            &mut app,
+            80,
+            &BTreeSet::new(),
+            ExcludedHistory::Nothing,
+            &control,
+        );
         app.chat_render.viewport.pause();
-        assert!(session.prepare_rows(&mut app, 80, &BTreeSet::new(), &control).is_none());
+        assert!(
+            session
+                .prepare_rows(&mut app, 80, &BTreeSet::new(), ExcludedHistory::Nothing, &control)
+                .is_none()
+        );
         assert!(matches!(
             app.surface_dirty.chat.take_rebuild(),
             crate::app::ChatRebuildKind::PurgeReplay(_)
         ));
-        let _ = session.prepare_rows(&mut app, 80, &BTreeSet::new(), &control);
+        let _ = session.prepare_rows(
+            &mut app,
+            80,
+            &BTreeSet::new(),
+            ExcludedHistory::Nothing,
+            &control,
+        );
         while session.preparation.as_ref().is_some_and(|preparation| !preparation.finished) {
-            let _ = session.prepare_rows(&mut app, 80, &BTreeSet::new(), &control);
+            let _ = session.prepare_rows(
+                &mut app,
+                80,
+                &BTreeSet::new(),
+                ExcludedHistory::Nothing,
+                &control,
+            );
         }
         let rows = &session.preparation.as_ref().unwrap().reading_rows;
         let text = rows.rows().iter().map(line_text).collect::<Vec<_>>();

@@ -552,11 +552,10 @@ fn streaming_long_markdown_table_does_not_leave_raw_pipe_row_tail() {
     );
 
     assert!(matches!(app.status, AppStatus::Running));
-    let serialized = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+    let serialized = crate::ui::inline_chat_rows::serialize_live_rows_now(
         &mut app,
         180,
         &std::collections::BTreeSet::new(),
-        None,
     );
     let committed_ids = serialized
         .segments()
@@ -564,12 +563,8 @@ fn streaming_long_markdown_table_does_not_leave_raw_pipe_row_tail() {
         .filter(|segment| segment.commit_ready)
         .flat_map(|segment| segment.ids.iter().cloned())
         .collect::<std::collections::BTreeSet<_>>();
-    let remaining = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
-        &mut app,
-        180,
-        &committed_ids,
-        None,
-    );
+    let remaining =
+        crate::ui::inline_chat_rows::serialize_live_rows_now(&mut app, 180, &committed_ids);
     let remaining_text = remaining
         .rows()
         .iter()
@@ -614,11 +609,10 @@ fn canonical_messages_contain_text(app: &App, expected: &str) -> bool {
 }
 
 fn live_rows_contain_text(app: &mut App, expected: &str) -> bool {
-    crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+    crate::ui::inline_chat_rows::serialize_live_rows_now(
         app,
         120,
         &std::collections::BTreeSet::new(),
-        None,
     )
     .rows()
     .iter()
@@ -636,11 +630,10 @@ fn assert_no_session_overview_rows(app: &mut App) {
             _ => None,
         })
         .collect::<std::collections::BTreeSet<_>>();
-    let rows = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+    let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
         app,
         160,
         &std::collections::BTreeSet::new(),
-        None,
     );
     assert!(
         !rows
@@ -1034,11 +1027,10 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
                 (vec!["prompt".to_owned()], "Explain <example>literal XML</example>".to_owned()),
             ]
         );
-        let rows = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+        let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
             &mut app,
             80,
             &std::collections::BTreeSet::new(),
-            None,
         );
         let expected =
             ["/rename review-444", "/color blue", "Explain <example>literal XML</example>"];

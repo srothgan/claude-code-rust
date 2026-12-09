@@ -70,16 +70,14 @@ fn alignment_position(buffer: &ratatui::buffer::Buffer, region: Rect, needle: &s
 #[test]
 fn submitted_and_assistant_regions_align_with_the_actual_composer_without_background_leaks() {
     use crate::app::HistoryOutputId;
-    use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
+    use crate::ui::inline_chat_rows::serialize_live_rows_now;
     for width in [38, 80] {
         for tool_first in [false, true] {
             let (mut app, user_id, assistant_id, neighbor_id) = alignment_fixture(tool_first);
-            let serialized = serialize_live_rows_with_boundaries_excluding(
+            let serialized = serialize_live_rows_now(
                 &mut app,
                 width,
-                &BTreeSet::new(),
-                None,
-            );
+                &BTreeSet::new());
             let live = serialized.rows();
             let surface = ChatTerminalSession::build_composer_surface(&mut app, &mut ComposerCache::default(), width);
             let plan = MutableLayoutPlan::new(live, &surface, 64);
@@ -168,6 +166,7 @@ impl SessionFixture {
                 history: HistoryCommitState::default(),
                 preparation: None,
                 composer_cache: Box::default(),
+                live_rows_cache: None,
             },
             io,
             app,
@@ -319,8 +318,9 @@ fn cooperative_read_preparation_keeps_input_usable_and_delivers_one_preview() {
     let mut edited = false;
     for _ in 0..1000 {
         let control = LayoutControl::with_budget(&|| false, std::time::Duration::ZERO);
-        let excluded = f.session.base_history_excluded_ids();
-        let prepared = f.session.prepare_rows(&mut f.app, 80, &excluded, &control).unwrap();
+        let (excluded, history) = f.session.base_history_excluded_ids();
+        let prepared =
+            f.session.prepare_rows(&mut f.app, 80, &excluded, history, &control).unwrap();
         if prepared.rows().is_empty() && !f.session.needs_draw(&f.app, &prepared) && !edited {
             crate::app::events::handle_terminal_event(
                 &mut f.app,
@@ -392,9 +392,9 @@ fn replay_backpressure_delivers_same_id_continuations_in_source_order() {
     let mut seen_ids = BTreeSet::new();
     let mut continuation = false;
     for _ in 0..1000 {
-        let excluded = f.session.base_history_excluded_ids();
+        let (excluded, history) = f.session.base_history_excluded_ids();
         let control = LayoutControl::with_budget(&|| false, std::time::Duration::ZERO);
-        let rows = f.session.prepare_rows(&mut f.app, 80, &excluded, &control).unwrap();
+        let rows = f.session.prepare_rows(&mut f.app, 80, &excluded, history, &control).unwrap();
         for segment in rows.segments() {
             for id in &segment.ids {
                 if seen_ids.contains(id)
@@ -409,7 +409,7 @@ fn replay_backpressure_delivers_same_id_continuations_in_source_order() {
         let mut plan = f.session.prepare_history_flush(&rows, 80, excluded.clone());
         f.session.queue_history_plan(plan.take_action());
         if f.session.terminal.has_pending_history_rows() {
-            let blocked = f.session.prepare_rows(&mut f.app, 80, &excluded, &control).unwrap();
+            let blocked = f.session.prepare_rows(&mut f.app, 80, &excluded, history, &control).unwrap();
             assert!(blocked.rows().is_empty());
         }
         f.session.draw_incremental(&mut f.app, (80, 20), 80, 20, &rows, excluded).unwrap();

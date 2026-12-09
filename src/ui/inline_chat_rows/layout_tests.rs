@@ -14,7 +14,7 @@ fn assistant(blocks: Vec<MessageBlock>) -> ChatMessage {
 }
 
 fn render(app: &mut App, width: u16, excluded: &BTreeSet<HistoryOutputId>) -> SerializedLiveRows {
-    serialize_live_rows_with_boundaries_excluding(app, width, excluded, None)
+    serialize_live_rows_now(app, width, excluded)
 }
 
 fn region(rows: &SerializedLiveRows, id: &HistoryOutputId) -> Vec<Line<'static>> {

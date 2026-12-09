@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::{ChatMessageId, NoticeDedupKey};
-use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
+use crate::ui::inline_chat_rows::serialize_live_rows_now;
 use pretty_assertions::assert_eq;
 
 fn retry(app: &mut App, attempt: u64) {
@@ -62,12 +62,7 @@ fn rendered_notice(app: &mut App, owner_id: ChatMessageId, key: &NoticeDedupKey)
     } else {
         Some(bi)
     };
-    let rendered = serialize_live_rows_with_boundaries_excluding(
-        app,
-        120,
-        &std::collections::BTreeSet::new(),
-        None,
-    );
+    let rendered = serialize_live_rows_now(app, 120, &std::collections::BTreeSet::new());
     let segment = rendered
         .segments()
         .iter()

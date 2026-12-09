@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_with_boundaries_excluding,
-};
+use super::{LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_now};
 use crate::agent::{events::ClientEvent, model};
 use crate::app::test_support::{app_with_connection, deliver_update};
 use crate::app::{App, AppStatus, HistoryOutputId, MessageBlock, ToolCallScope};
@@ -11,7 +9,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 fn rows(app: &mut App) -> SerializedLiveRows {
-    serialize_live_rows_with_boundaries_excluding(app, 100, &BTreeSet::new(), None)
+    serialize_live_rows_now(app, 100, &BTreeSet::new())
 }
 fn card(app: &mut App, id: &str) -> Vec<Line<'static>> {
     let rendered = rows(app);

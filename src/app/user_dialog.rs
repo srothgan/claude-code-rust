@@ -404,11 +404,10 @@ mod tests {
 
     fn dialog_rows(app: &mut App, width: u16, pending: bool) -> Vec<ratatui::text::Line<'static>> {
         let (mi, _) = app.lookup_tool_call("visible-dialog").expect("dialog");
-        let live = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+        let live = crate::ui::inline_chat_rows::serialize_live_rows_now(
             app,
             width,
             &std::collections::BTreeSet::default(),
-            None,
         );
         let segments: Vec<_> =
             live.segments().iter().filter(|segment| segment.msg_idx == mi).collect();

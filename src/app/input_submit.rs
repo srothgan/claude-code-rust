@@ -673,9 +673,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn btw_completion_enters_active_stream_and_history_before_subsequent_agent_output() {
-        use crate::ui::inline_chat_rows::{
-            LiveRowBoundaryKind, serialize_live_rows_with_boundaries_excluding,
-        };
+        use crate::ui::inline_chat_rows::{LiveRowBoundaryKind, serialize_live_rows_now};
         use std::collections::BTreeSet;
         for state in ["idle", "live", "completed"] {
             let (mut app, mut rx) = app_with_connection();
@@ -717,12 +715,7 @@ mod tests {
                 assert!(message_idx > owner.unwrap());
                 assert_eq!(assistant_text(&app, owner.unwrap()), "Main response before.");
             }
-            let serialized = serialize_live_rows_with_boundaries_excluding(
-                &mut app,
-                100,
-                &BTreeSet::new(),
-                None,
-            );
+            let serialized = serialize_live_rows_now(&mut app, 100, &BTreeSet::new());
             let card = serialized
                 .segments()
                 .iter()
@@ -769,8 +762,7 @@ mod tests {
                 assert!(
                     matches!(&blocks[block_idx + 1], MessageBlock::Text(t) if t.text == "Main response after.")
                 );
-                let mutable =
-                    serialize_live_rows_with_boundaries_excluding(&mut app, 100, &committed, None);
+                let mutable = serialize_live_rows_now(&mut app, 100, &committed);
                 assert!(
                     !mutable
                         .segments()
@@ -790,12 +782,7 @@ mod tests {
             assert_eq!(exchanges(&app), [(question.into(), answer.into())]);
             assert_eq!(assistant_text(&app, next_owner), "A subsequent main response.");
             assert!(next_owner > message_idx);
-            let rows = serialize_live_rows_with_boundaries_excluding(
-                &mut app,
-                100,
-                &BTreeSet::new(),
-                None,
-            );
+            let rows = serialize_live_rows_now(&mut app, 100, &BTreeSet::new());
             let cards: Vec<_> = rows
                 .segments()
                 .iter()

@@ -8,7 +8,7 @@ use crate::app::test_support::{
 use crossterm::event::KeyCode;
 
 fn render(app: &mut App, width: u16, excluded: &BTreeSet<HistoryOutputId>) -> SerializedLiveRows {
-    serialize_live_rows_with_boundaries_excluding(app, width, excluded, None)
+    serialize_live_rows_now(app, width, excluded)
 }
 
 fn target_rows(rows: &SerializedLiveRows, id: &HistoryOutputId) -> Vec<Line<'static>> {

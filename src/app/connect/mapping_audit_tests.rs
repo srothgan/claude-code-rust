@@ -615,7 +615,7 @@ fn read_results_replace_warmed_target_cards_and_preserve_exact_source() {
     use crate::agent::events::ClientEvent;
     use crate::agent::wire::{BridgeEvent, EventEnvelope};
     use crate::app::{App, MessageBlock};
-    use crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding;
+    use crate::ui::inline_chat_rows::serialize_live_rows_now;
 
     let mut app = App::test_default();
     app.session_runtime.activate_session("mapping-session".into());
@@ -655,12 +655,8 @@ fn read_results_replace_warmed_target_cards_and_preserve_exact_source() {
         );
         let (mi, bi) = app.lookup_tool_call("read-1").expect("Read card");
         for width in [24, 80] {
-            let rendered = serialize_live_rows_with_boundaries_excluding(
-                &mut app,
-                width,
-                &std::collections::BTreeSet::new(),
-                None,
-            );
+            let rendered =
+                serialize_live_rows_now(&mut app, width, &std::collections::BTreeSet::new());
             let segment = rendered
                 .segments()
                 .iter()

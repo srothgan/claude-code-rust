@@ -34,11 +34,10 @@ fn assert_selected_control(app: &mut App, id: &str, label: &str) {
     let (mi, _) = app.lookup_tool_call(id).expect("live indexed interaction");
     let is_dialog =
         matches!(app.transcript.messages()[mi].blocks.first(), Some(MessageBlock::UserDialog(_)));
-    let rows = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+    let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
         app,
         120,
         &std::collections::BTreeSet::new(),
-        None,
     );
     let segment = rows
         .segments()

@@ -372,11 +372,10 @@ mod tests {
 
     fn permission_card_rows(app: &mut App, id: &str) -> Vec<ratatui::text::Line<'static>> {
         let (mi, bi) = app.lookup_tool_call(id).expect("requested tool");
-        let live = crate::ui::inline_chat_rows::serialize_live_rows_with_boundaries_excluding(
+        let live = crate::ui::inline_chat_rows::serialize_live_rows_now(
             app,
             100,
             &std::collections::BTreeSet::default(),
-            None,
         );
         let rows: Vec<_> = live
             .segments()
