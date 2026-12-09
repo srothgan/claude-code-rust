@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//! Composer input: the editable input state plus key handling, keymaps, paste bursts, mentions, the file index and submission.
+
 pub(crate) mod atoms;
 pub(super) mod clock;
 pub(crate) mod file_index;

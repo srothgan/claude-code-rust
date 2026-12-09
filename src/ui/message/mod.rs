@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//! Message rendering: turns chat messages and their blocks into styled lines, with layout measurement in `layout`.
+
 pub(crate) mod layout;
 
 #[cfg(test)]
