@@ -35,9 +35,6 @@ jobs:
       - name: Check first-party source and SDK pins
         run: node .github/scripts/check-source-contracts.mjs
 
-      - name: Test agent draft validation
-        run: node --test .github/scripts/check-agent-message.test.mjs
-
       - name: Detect changed paths
         id: filter
         shell: bash

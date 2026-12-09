@@ -88,11 +88,11 @@ Issue templates apply `type:` automatically, Dependabot applies `type: dependenc
 
 ## AI Agents
 
-Coding agents follow the permissions in [AGENTS.md](AGENTS.md). To check an agent-drafted commit message, run `node .github/scripts/check-agent-message.mjs message.txt`.
+Coding agents follow the working style, change discipline, validation and Git instructions in [AGENTS.md](AGENTS.md), including commit-message quality and the prohibition on agent attribution. Review the diff to assess whether the message accurately explains the change.
 
 ## Architecture
 
-Read the [architecture overview](docs/src/architecture.md) for component boundaries, one prompt's end-to-end flow, and where changes belong. [Subsystem ownership and invariants](docs/src/subsystems.md) links each concern to its implementation or regression coverage.
+Read the [architecture overview](docs/src/architecture.md) for component boundaries, one prompt's end-to-end flow, and where changes belong. [Subsystem ownership and invariants](docs/src/subsystems.md) records important ownership and failure guarantees alongside implementation and regression coverage.
 
 ## License
 

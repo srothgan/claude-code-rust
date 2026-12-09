@@ -2,6 +2,8 @@
 
 The [architecture overview](architecture.md) follows one prompt through the application. These entry points cover the boundaries where replay, SDK state or asynchronous delivery affect what the user sees.
 
+The internal NDJSON contract joins Rust wire definitions in `src/agent/wire/` with `agent-sdk/src/types.ts`. Change both sides and their producers, consumers and tests together. The runtime executes the compiled `agent-sdk/dist/bridge.js`, so rebuild after editing TypeScript.
+
 ## Startup and launch settings
 
 Session launch options have different lifetimes across a resume or a new conversation. [Startup tests](https://github.com/srothgan/claude-code-rust/blob/main/tests/cli_startup.rs) [Bridge launch configuration](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/launch_config.test.ts)
@@ -9,6 +11,8 @@ Session launch options have different lifetimes across a resume or a new convers
 ## MCP elicitation ownership
 
 A URL callback can settle while another request is waiting for input. Session and request identity determine which draft survives. [Queue and settlement tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/config/mcp/elicitation/tests/audit.rs)
+
+The Rust elicitation queue owns answers, validation and pending-send state; the Config overlay presents the active entry. Transport admission does not settle a callback. Settlement removes only its matching request; session teardown clears the queue without opening the next queued URL. Preserve answers on a transport failure so the user can retry.
 
 ## Source highlighting
 
@@ -50,9 +54,13 @@ The bridge observes SDK activity transitions. The footer can render those transi
 
 An inventory refresh may arrive after a newer run has started under the same task ID. Run identity determines which update can change that task. [Bridge task lifecycle](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/tasks.ts)
 
+The bridge's shared run-admission decision rejects older runs before updating task state. A newer run resets the previous outcome and keeps launch association tied to the invocation that established it. Unversioned observations cannot replace an identified run without matching invocation evidence. Inventory removal retains a session-scoped run tombstone so stale snapshots cannot resurrect an older execution.
+
 ## Subagents view
 
 A saved subagent can outlive the live task that created it. The session owns discovery and transcript access. [Saved subagent tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/saved_subagents.test.ts) [Rust subagent view state](https://github.com/srothgan/claude-code-rust/blob/main/src/app/session/subagent.rs)
+
+Stop requests capture session, task, expected run and request identity. Immediately before calling the SDK, the bridge verifies the expected run still matches and the task is a running local agent. An acknowledgement confirms dispatch, not a stopped outcome; lifecycle events own the outcome. The SDK's `stopTask(task_id)` cannot atomically target a particular run after dispatch. [Stop dispatch](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/subagents.ts)
 
 ## Session title
 
@@ -62,6 +70,10 @@ Renaming appends to the SDK transcript. The Status row checks whether that sessi
 
 Opening saved history should never send another desktop notification. Replay and live delivery share the same identity checks. [Delivery and replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/platform/notify/audit_tests.rs)
 
+Replay seeds delivery identities without sending alerts. Suppressed live events are consumed rather than delayed until focus or settings change. Native SDK notices remain transcript-only. A proactive tool result permits local fallback only with an explicit negative local-delivery report and no SDK suppression other than `no_transport`; absent delivery metadata does not authorize another send. Dispatch requires an acknowledged settings snapshot. [Notification owner](https://github.com/srothgan/claude-code-rust/blob/main/src/app/platform/notify/mod.rs)
+
 ## Session plugin attachments
 
 A plugin reload may require confirmation. Only an applied result can change the session's confirmed attachments. [Plugin runtime tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/plugin_runtime.test.ts) [Plugin inventory tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/plugin_inventory.test.ts)
+
+The SDK inventory is the evidence that an attachment loaded; launch intent alone cannot create a confirmed row. Confirmed attachment folders are carried through replacement of the same session, while a new session receives no inherited attachment paths. The bridge validates display metadata and projects attachments without fabricating persistent installation records. [Attachment inventory](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/plugin_inventory.ts)
