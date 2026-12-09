@@ -177,7 +177,7 @@ pub(crate) fn welcome_block(message: &ChatMessage) -> Option<&WelcomeBlock> {
 }
 
 fn welcome_values_ready(welcome: &WelcomeBlock) -> bool {
-    !welcome_value_missing(&welcome.subscription) && !welcome_value_missing(&welcome.session_id)
+    welcome.subscription.is_some() && welcome.session_id.is_some()
 }
 
 const FERRIS_LEFT_PADDING: &str = "  ";
@@ -197,12 +197,9 @@ pub(crate) fn overview_lines(
     }
 
     let loading = loading_status.unwrap_or("Loading");
-    let subscription_missing = welcome_value_missing(&block.subscription);
-    let session_missing = welcome_value_missing(&block.session_id);
-    let subscription_value =
-        if subscription_missing { loading.to_owned() } else { block.subscription.clone() };
-    let session_value = if session_missing { loading.to_owned() } else { block.session_id.clone() };
-    let subscription_style = if subscription_missing {
+    let subscription_value = block.subscription.as_deref().unwrap_or(loading);
+    let session_value = block.session_id.as_deref().unwrap_or(loading);
+    let subscription_style = if block.subscription.is_none() {
         Style::default().fg(theme::DIM)
     } else {
         Style::default().fg(theme::RUST_ORANGE).add_modifier(Modifier::BOLD)
@@ -214,9 +211,9 @@ pub(crate) fn overview_lines(
     let text_width = if side_by_side { overview_width } else { width };
     let text_rows = overview_text_rows(
         block,
-        &subscription_value,
+        subscription_value,
         subscription_style,
-        &session_value,
+        session_value,
         text_width,
     );
     let mut lines = if side_by_side {
@@ -298,10 +295,6 @@ fn minimum_overview_width() -> usize {
         .saturating_add(MIN_INLINE_FIELD_VALUE_WIDTH)
 }
 
-fn welcome_value_missing(value: &str) -> bool {
-    value.trim().is_empty() || value == "-"
-}
-
 pub(crate) fn selected_tip(block: &WelcomeBlock) -> &'static str {
     let Some(first_tip) = HOST_TIPS.first().copied() else {
         return "Enter sends, Shift+Enter inserts a newline, and Ctrl+C clears or quits";
@@ -355,21 +348,27 @@ mod tests {
     fn overview_fields_keep_their_own_resolved_or_loading_values() {
         for (subscription, session, cause, expected_subscription, expected_session) in [
             (
-                "Enterprise fixture",
-                "session-saffron",
+                Some("Enterprise fixture"),
+                Some("session-saffron"),
                 Some("WAIT_PROFILE"),
                 "Enterprise fixture",
                 "session-saffron",
             ),
-            ("-", "session-saffron", Some("WAIT_PROFILE"), "WAIT_PROFILE", "session-saffron"),
             (
-                "Enterprise fixture",
-                "  ",
+                None,
+                Some("session-saffron"),
+                Some("WAIT_PROFILE"),
+                "WAIT_PROFILE",
+                "session-saffron",
+            ),
+            (
+                Some("Enterprise fixture"),
+                None,
                 Some("WAIT_SESSION"),
                 "Enterprise fixture",
                 "WAIT_SESSION",
             ),
-            ("", "-", None, "Loading", "Loading"),
+            (None, None, None, "Loading", "Loading"),
         ] {
             let message = ChatMessage::welcome("8.7.6", subscription, "/workspace/cedar", session);
             let MessageBlock::Welcome(block) = &message.blocks[0] else { panic!("welcome block") };
@@ -398,7 +397,8 @@ mod tests {
         let cwd =
             "/workspace/雪 cedar/e\u{301}clair wide directory/amber cobalt saffron/final-file";
         let session = "session-orchid-782";
-        let mut message = ChatMessage::welcome("8.7.6", "Enterprise fixture", cwd, session);
+        let mut message =
+            ChatMessage::welcome("8.7.6", Some("Enterprise fixture"), cwd, Some(session));
         let MessageBlock::Welcome(block) = &mut message.blocks[0] else { panic!("welcome block") };
         let (index, tip) = HOST_TIPS.iter().enumerate().max_by_key(|(_, tip)| tip.len()).unwrap();
         block.tip_seed = u64::try_from(index).unwrap();

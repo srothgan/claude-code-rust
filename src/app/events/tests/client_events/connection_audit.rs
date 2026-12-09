@@ -95,9 +95,9 @@ fn connected_welcome_identity_updates_for_pristine_and_started_chat_without_chan
         let (mut app, _commands) = fixture(home.path());
         app.push_message_tracked(ChatMessage::welcome(
             env!("CARGO_PKG_VERSION"),
-            "-",
+            None,
             "/old",
-            "old-session",
+            Some("old-session"),
         ));
         if started {
             app.push_message_tracked(user_msg("earlier conversation"));
@@ -346,4 +346,51 @@ fn early_fast_update_has_no_session_authority_and_connection_supplies_the_confir
     handle_client_event(&mut app, event);
     assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "arriving-session");
     assert_eq!(app.session_runtime.fast_mode_state, model::FastModeState::On);
+}
+
+#[test]
+fn account_without_a_plan_resolves_the_welcome_and_releases_later_history() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut app, _commands) = fixture(home.path());
+    app.ensure_welcome_message();
+    handle_client_event(&mut app, connection("keyed-session", home.path()));
+    app.push_message_tracked(user_msg("QUESTION_AFTER_WELCOME"));
+    let serialize = |app: &mut App| {
+        crate::ui::rows::inline_chat::serialize_live_rows_at(
+            app,
+            120,
+            &BTreeSet::new(),
+            Instant::now() + Duration::from_secs(3),
+            &crate::ui::layout_control::LayoutControl::uninterrupted(),
+        )
+    };
+    let welcome = welcome_ids(&app)[0].clone();
+
+    let pending = serialize(&mut app);
+    let (segment, _) = crate::app::test_support::output_region(&pending, &welcome);
+    assert!(!segment.commit_ready, "the welcome waits for the status snapshot");
+    assert_eq!(pending.stable_row_count(), 0, "later history cannot overtake a loading welcome");
+
+    handle_client_event(
+        &mut app,
+        ClientEvent::StatusSnapshotReceived {
+            session_id: "keyed-session".into(),
+            account: model::AccountInfo {
+                email: None,
+                organization: None,
+                subscription_type: None,
+                token_source: None,
+                api_key_source: Some("user".into()),
+                api_provider: None,
+            },
+        },
+    );
+    let resolved = serialize(&mut app);
+    let (segment, text) = crate::app::test_support::output_region(&resolved, &welcome);
+    assert!(segment.commit_ready, "an account without a plan is a final welcome value");
+    assert!(field(&text, "Subscription:").contains("User API key"));
+    assert!(!text.iter().any(|row| row.contains("Loading")), "{text:?}");
+    assert_eq!(resolved.stable_row_count(), resolved.rows().len());
+    let question = resolved.rows().iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(question.iter().any(|row| row.contains("QUESTION_AFTER_WELCOME")));
 }

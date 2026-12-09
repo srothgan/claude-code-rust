@@ -16,15 +16,14 @@ impl App {
         self.insert_message_tracked(0, self.build_welcome_message());
     }
 
+    /// The account's plan, or its login method when the account has no plan
+    /// (API keys, external providers). `None` only while the status snapshot
+    /// is outstanding, so an account without a plan still resolves.
     #[must_use]
-    fn welcome_subscription_display(&self) -> &str {
-        self.session_runtime
-            .account_info
-            .as_ref()
-            .and_then(|account| account.subscription_type.as_deref())
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("-")
+    fn welcome_subscription_display(&self) -> Option<String> {
+        let account = self.session_runtime.account_info.as_ref()?;
+        let plan = account.subscription_type.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        Some(plan.map_or_else(|| account.login_method_label(), str::to_owned))
     }
 
     #[must_use]
@@ -34,14 +33,12 @@ impl App {
     }
 
     #[must_use]
-    fn welcome_session_id_display(&self) -> String {
+    fn welcome_session_id_display(&self) -> Option<String> {
         self.session_runtime
             .session_id
             .as_ref()
-            .map(std::string::ToString::to_string)
-            .map(|value| value.trim().to_owned())
+            .map(|value| value.to_string().trim().to_owned())
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| "-".to_owned())
     }
 
     #[must_use]
@@ -50,9 +47,9 @@ impl App {
         let session_id = self.welcome_session_id_display();
         ChatMessage::welcome(
             env!("CARGO_PKG_VERSION"),
-            subscription,
+            subscription.as_deref(),
             self.welcome_cwd_display(),
-            &session_id,
+            session_id.as_deref(),
         )
     }
 
@@ -75,7 +72,7 @@ impl App {
     /// Update the welcome message with the latest session/account snapshot.
     pub fn sync_welcome_snapshot(&mut self) {
         let version = env!("CARGO_PKG_VERSION");
-        let subscription = self.welcome_subscription_display().to_owned();
+        let subscription = self.welcome_subscription_display();
         let cwd = self.welcome_cwd_display().to_owned();
         let session_id = self.welcome_session_id_display();
         let Some(first) = self.transcript.messages().first() else {

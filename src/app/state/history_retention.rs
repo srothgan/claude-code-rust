@@ -187,9 +187,9 @@ impl super::App {
                     total = total
                         .saturating_add(size_of::<WelcomeBlock>())
                         .saturating_add(welcome.version.capacity())
-                        .saturating_add(welcome.subscription.capacity())
+                        .saturating_add(welcome.subscription.as_ref().map_or(0, String::capacity))
                         .saturating_add(welcome.cwd.capacity())
-                        .saturating_add(welcome.session_id.capacity());
+                        .saturating_add(welcome.session_id.as_ref().map_or(0, String::capacity));
                 }
                 MessageBlock::ImageAttachment(_) => {
                     total =
