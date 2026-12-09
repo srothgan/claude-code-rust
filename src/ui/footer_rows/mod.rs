@@ -431,5 +431,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "footer_audit_tests.rs"]
 mod audit_tests;

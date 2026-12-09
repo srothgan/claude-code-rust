@@ -1251,5 +1251,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "command_delivery_tests.rs"]
 mod command_delivery_tests;

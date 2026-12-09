@@ -561,5 +561,4 @@ fn base_log_path(path: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "logs_audit_tests.rs"]
 mod audit_tests;

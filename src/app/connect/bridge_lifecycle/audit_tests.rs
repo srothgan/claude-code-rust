@@ -18,7 +18,7 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         fs::write(
             root.path().join("worker.cjs"),
-            include_str!("../../../tests/fixtures/bridge-lifecycle-audit.cjs"),
+            include_str!("../../../../tests/fixtures/bridge-lifecycle-audit.cjs"),
         )
         .unwrap();
         fs::write(root.path().join("options.json"), json!({"mode":mode}).to_string()).unwrap();

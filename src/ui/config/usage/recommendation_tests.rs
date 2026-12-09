@@ -28,7 +28,7 @@ fn render_usage_rows(app: &mut App, width: u16, height: u16) -> Vec<String> {
 
 fn recommendation_app() -> App {
     let raw: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/sdk-usage-recommendations.json"
+        "../../../../tests/fixtures/sdk-usage-recommendations.json"
     ))
     .expect("SDK contract fixture");
     let event: crate::agent::wire::BridgeEvent = serde_json::from_value(serde_json::json!({

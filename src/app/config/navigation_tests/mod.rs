@@ -9,13 +9,12 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
-#[path = "navigation_audit_tests.rs"]
 mod audit;
 
 fn app() -> App {
     let mut app = App::test_default();
     let mut fixture: Value =
-        serde_json::from_str(include_str!("../../../tests/fixtures/settings-ui-catalog.json"))
+        serde_json::from_str(include_str!("../../../../tests/fixtures/settings-ui-catalog.json"))
             .expect("catalog fixture");
     fixture["cwd"] = json!(app.cwd_raw);
     fixture["context"] = json!("test-context");

@@ -151,5 +151,4 @@ fn handle_rate_limit_update_at(app: &mut App, update: &model::RateLimitUpdate, n
 }
 
 #[cfg(test)]
-#[path = "rate_limit_audit_tests.rs"]
 mod audit_tests;

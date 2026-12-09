@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-#[path = "../../tests/support/update_fixture.rs"]
+#[path = "../../../tests/support/update_fixture.rs"]
 mod fixture;
 use fixture::{Fixture, OwnedChild, wait};
 use serde_json::Value;

@@ -71,7 +71,7 @@ fn raw_field<'a>(schema: &'a Value, key: &str) -> &'a Value {
 #[test]
 fn settings_results_preserve_category_association_and_recursive_hook_schema() {
     let fixture: Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/settings-ui-catalog.json"))
+        serde_json::from_str(include_str!("../../../tests/fixtures/settings-ui-catalog.json"))
             .unwrap();
     let mut raw = fixture.clone();
     raw["cwd"] = json!("/project");

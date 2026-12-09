@@ -9,10 +9,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use tempfile::TempDir;
 
-#[path = "shell_audit_tests.rs"]
 mod shell_audit;
 
-#[path = "mcp_audit_tests.rs"]
 mod mcp_audit;
 
 fn attach_test_connection(app: &mut App) -> crate::agent::client::CommandReceiver {
@@ -293,5 +291,4 @@ fn unknown_plugin_owned_mcp_server_does_not_call_set_servers_for_dynamic_remove(
     assert!(message.contains("not removable from dynamic config"));
 }
 
-#[path = "command_delivery_tests.rs"]
 mod command_delivery_tests;

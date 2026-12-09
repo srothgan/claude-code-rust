@@ -640,5 +640,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "update_install_audit_tests.rs"]
 mod audit_tests;

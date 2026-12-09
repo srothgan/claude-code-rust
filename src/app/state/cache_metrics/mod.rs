@@ -186,5 +186,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "cache_metrics_audit_tests.rs"]
 mod audit_tests;

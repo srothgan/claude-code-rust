@@ -2,7 +2,6 @@
 use super::*;
 use serde_json::json;
 
-#[path = "audit_tests.rs"]
 mod audit;
 
 fn form(schema: &Value) -> Form {

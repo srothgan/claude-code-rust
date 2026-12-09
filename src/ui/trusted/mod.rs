@@ -19,7 +19,6 @@ const PATH_LABEL: &str = "Path: ";
 const ELLIPSIS: char = '\u{2026}';
 
 #[cfg(test)]
-#[path = "trust_audit_tests.rs"]
 mod audit_tests;
 
 pub fn render(frame: &mut Frame, app: &mut App) {

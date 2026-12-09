@@ -320,5 +320,4 @@ async fn config_can_edit_local_footer_preferences_after_auth_required_without_an
         .await;
 }
 
-#[path = "audit_tests.rs"]
 mod audit;

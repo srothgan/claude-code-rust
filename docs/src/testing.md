@@ -72,7 +72,7 @@ Linux CI supplies a display through Xvfb for that test. Keep tests synchronized 
 
 ## Rendering performance
 
-The render benchmark in [chat_session_render_bench.rs](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session_render_bench.rs) feeds real bridge JSON lines through the same stages as the app: decode (wire parse and model mapping), ingest (`handle_client_event`) and one frame per event (`schedule_animation_frame`, `apply_rebuild` and `ChatTerminalSession::update`) against the in-memory `TestIo` terminal at 120x40, with 24-byte text deltas. Drawing after every event is the worst case of the real loop, which draws once per drain of ready events.
+The render benchmark in [render_bench.rs](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session/render_bench.rs) feeds real bridge JSON lines through the same stages as the app: decode (wire parse and model mapping), ingest (`handle_client_event`) and one frame per event (`schedule_animation_frame`, `apply_rebuild` and `ChatTerminalSession::update`) against the in-memory `TestIo` terminal at 120x40, with 24-byte text deltas. Drawing after every event is the worst case of the real loop, which draws once per drain of ready events.
 
 It is ignored by default. Record a baseline on `main`, then compare your branch against it on the same machine:
 

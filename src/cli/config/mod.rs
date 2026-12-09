@@ -664,5 +664,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "config_audit_tests.rs"]
 mod audit_tests;

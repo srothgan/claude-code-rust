@@ -2343,12 +2343,12 @@ mod tests {
             assert_eq!(app.input.text(), "UNSENT_DRAFT");
         }
     }
-    include!("chat_session_audit_tests.rs");
+    include!("audit_tests.rs");
 
     // Timing statistics; precision loss in usize/f64 casts is irrelevant here.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
     mod render_bench {
         use super::*;
-        include!("chat_session_render_bench.rs");
+        include!("render_bench.rs");
     }
 }

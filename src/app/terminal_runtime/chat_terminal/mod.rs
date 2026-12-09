@@ -1437,7 +1437,6 @@ fn log_inline_geometry_plan(plan: &InlineGeometryPlan) {
 }
 
 #[cfg(test)]
-#[path = "terminal_test_io.rs"]
 pub(super) mod test_io;
 
 #[cfg(test)]

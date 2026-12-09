@@ -346,7 +346,6 @@ fn is_value_delimiter(ch: char) -> bool {
 }
 
 #[cfg(test)]
-#[path = "redaction_audit_tests.rs"]
 mod audit_tests;
 
 #[cfg(test)]

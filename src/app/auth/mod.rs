@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 #[cfg(test)]
-#[path = "auth_audit_tests.rs"]
 mod audit_tests;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

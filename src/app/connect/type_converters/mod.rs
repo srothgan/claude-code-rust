@@ -631,7 +631,7 @@ mod tests {
         use serde_json::json;
 
         let fixtures: serde_json::Value =
-            serde_json::from_str(include_str!("../../../tests/fixtures/tool-result-times.json"))
+            serde_json::from_str(include_str!("../../../../tests/fixtures/tool-result-times.json"))
                 .expect("SDK result fixture");
         let fixture = &fixtures[0];
         let mut app = App::test_default();
@@ -996,5 +996,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "mapping_audit_tests.rs"]
 mod audit_tests;

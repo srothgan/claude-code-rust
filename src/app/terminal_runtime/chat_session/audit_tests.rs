@@ -1035,5 +1035,4 @@ fn unicode_composer_cursor_follows_focus_and_recovers_from_clipped_text() {
     crate::app::test_support::assert_pending(&mut pending);
 }
 
-#[path = "live_feedback_audit_tests.rs"]
 mod live_feedback;

@@ -226,5 +226,4 @@ fn timestamp_now() -> String {
 }
 
 #[cfg(test)]
-#[path = "failure_audit_tests.rs"]
 mod audit_tests;

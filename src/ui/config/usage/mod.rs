@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn sdk_behavior_labels_keep_their_values_in_their_rendered_activity_window() {
         let raw: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/sdk-usage-attribution.json"
+            "../../../../tests/fixtures/sdk-usage-attribution.json"
         ))
         .expect("SDK fixture");
         let snapshot = serde_json::from_value(serde_json::json!({
@@ -564,5 +564,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "usage_recommendation_tests.rs"]
 mod recommendation_tests;

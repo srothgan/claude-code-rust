@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#[path = "audit_tests.rs"]
 mod audit;
 
 use super::markdown::{Header, render};

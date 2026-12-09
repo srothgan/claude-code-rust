@@ -3,7 +3,6 @@ use super::*;
 use crate::agent::{client::AgentConnection, wire::BridgeCommand};
 use serde_json::json;
 
-#[path = "audit_tests.rs"]
 mod audit;
 
 fn request(id: &str) -> types::ElicitationRequest {

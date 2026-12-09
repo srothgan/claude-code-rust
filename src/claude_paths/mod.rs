@@ -248,5 +248,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "claude_paths_audit_tests.rs"]
 mod audit_tests;

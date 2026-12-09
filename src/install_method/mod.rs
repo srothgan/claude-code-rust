@@ -80,5 +80,4 @@ fn package_name(root: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "install_method_audit_tests.rs"]
 mod audit_tests;

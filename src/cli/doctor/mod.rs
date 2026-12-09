@@ -935,5 +935,4 @@ impl DoctorCheck {
 }
 
 #[cfg(test)]
-#[path = "doctor_audit_tests.rs"]
 mod audit_tests;

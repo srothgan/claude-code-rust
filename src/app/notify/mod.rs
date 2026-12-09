@@ -382,5 +382,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "notify_audit_tests.rs"]
 mod audit_tests;

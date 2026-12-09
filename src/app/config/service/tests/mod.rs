@@ -5,7 +5,6 @@ use crate::agent::events::ClientEvent;
 use crate::agent::settings::SettingsSnapshot;
 use serde_json::json;
 
-#[path = "audit_tests.rs"]
 mod audit;
 
 #[tokio::test]

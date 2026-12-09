@@ -128,7 +128,8 @@ fn assert_crash(root: &Path, stderr: &[u8], expected: &str) {
     assert_eq!(report["schema"], "claude-rs-crash/v1");
     assert_eq!(report["kind"], "panic");
     assert_eq!(report["message"], expected);
-    assert!(report["location"].as_str().unwrap().contains("failure_audit_tests.rs:"));
+    let location = report["location"].as_str().unwrap().replace('\\', "/");
+    assert!(location.contains("failure/audit_tests.rs:"), "{location}");
     assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(report["platform"]["os"], std::env::consts::OS);
     assert_eq!(report["platform"]["arch"], std::env::consts::ARCH);

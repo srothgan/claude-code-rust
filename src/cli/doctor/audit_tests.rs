@@ -297,7 +297,7 @@ fn platform_selection_matches_published_packages_and_refuses_unsupported_hosts()
 fn selected_runtime_probe_records_exact_arguments_and_distinguishes_execution_failures() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("probe.rs");
-    fs::write(&source, include_str!("../../tests/fixtures/doctor_probe.rs")).unwrap();
+    fs::write(&source, include_str!("../../../tests/fixtures/doctor_probe.rs")).unwrap();
     let runtime =
         dir.path().join(if cfg!(windows) { "selected probe.exe" } else { "selected probe" });
     let compiled = Command::new("rustc")

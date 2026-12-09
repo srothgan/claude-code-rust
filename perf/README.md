@@ -2,7 +2,7 @@
 
 End-to-end performance benchmark for `claude-rs`. This is the single place to run benchmarks and read their results.
 
-It runs the real release binary inside a real pseudo-terminal (ConPTY on Windows, a Unix PTY elsewhere) and measures what a user experiences, in four suites: startup, render, resize and input. A `micro` tier wraps the in-process render pipeline benchmark (`src/app/terminal_runtime/chat_session_render_bench.rs`), which needs crate-private internals and so stays in the app crate.
+It runs the real release binary inside a real pseudo-terminal (ConPTY on Windows, a Unix PTY elsewhere) and measures what a user experiences, in four suites: startup, render, resize and input. A `micro` tier wraps the in-process render pipeline benchmark (`src/app/terminal_runtime/chat_session/render_bench.rs`), which needs crate-private internals and so stays in the app crate.
 
 ## Quick start
 

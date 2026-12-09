@@ -171,5 +171,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "btw_audit_tests.rs"]
 mod audit_tests;

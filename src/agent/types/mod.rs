@@ -847,5 +847,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "retry_wire_tests.rs"]
 mod retry_wire_tests;

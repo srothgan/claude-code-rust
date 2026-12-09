@@ -78,5 +78,4 @@ pub fn restore_tab_title(cwd: &str) {
 }
 
 #[cfg(test)]
-#[path = "tab_title_audit_tests.rs"]
 mod audit_tests;

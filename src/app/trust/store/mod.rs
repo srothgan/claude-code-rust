@@ -272,5 +272,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "store_audit_tests.rs"]
 mod audit_tests;

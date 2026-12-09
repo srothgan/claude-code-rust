@@ -8,7 +8,7 @@ Session launch options have different lifetimes across a resume or a new convers
 
 ## MCP elicitation ownership
 
-A URL callback can settle while another request is waiting for input. Session and request identity determine which draft survives. [Queue and settlement tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/config/mcp/elicitation/audit_tests.rs)
+A URL callback can settle while another request is waiting for input. Session and request identity determine which draft survives. [Queue and settlement tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/config/mcp/elicitation/tests/audit.rs)
 
 ## Source highlighting
 
@@ -28,7 +28,7 @@ The transcript survives changes in terminal width. Row layout and native scrollb
 
 ## Streaming render cost
 
-A frame's cost must not grow with the transcript or with the block being streamed. Work that would grow, such as laying out committed history or re-rendering the completed lines of a code block, is skipped or cached. A cache must draw exactly the rows a full layout draws, and must fall back to a full layout when its input changes in a way it does not track. [Render benchmark](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session_render_bench.rs) [Markdown layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown/mod.rs) [Rendering performance](testing.md#rendering-performance)
+A frame's cost must not grow with the transcript or with the block being streamed. Work that would grow, such as laying out committed history or re-rendering the completed lines of a code block, is skipped or cached. A cache must draw exactly the rows a full layout draws, and must fall back to a full layout when its input changes in a way it does not track. [Render benchmark](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session/render_bench.rs) [Markdown layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown/mod.rs) [Rendering performance](testing.md#rendering-performance)
 
 ## Resize replay
 
@@ -56,11 +56,11 @@ A saved subagent can outlive the live task that created it. The session owns dis
 
 ## Session title
 
-Renaming appends to the SDK transcript. The Status row checks whether that session has a saved transcript before offering a rename. Project-directory resolution also supplies the memory-file row. [Project-path and transcript fixtures](https://github.com/srothgan/claude-code-rust/blob/main/src/claude_paths_audit_tests.rs) [SDK title tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_title.test.ts)
+Renaming appends to the SDK transcript. The Status row checks whether that session has a saved transcript before offering a rename. Project-directory resolution also supplies the memory-file row. [Project-path and transcript fixtures](https://github.com/srothgan/claude-code-rust/blob/main/src/claude_paths/audit_tests.rs) [SDK title tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_title.test.ts)
 
 ## Notifications
 
-Opening saved history should never send another desktop notification. Replay and live delivery share the same identity checks. [Delivery and replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/notify_audit_tests.rs)
+Opening saved history should never send another desktop notification. Replay and live delivery share the same identity checks. [Delivery and replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/notify/audit_tests.rs)
 
 ## Session plugin attachments
 

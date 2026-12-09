@@ -575,7 +575,6 @@ fn is_automatic_runtime_candidate(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-#[path = "bridge_audit_tests.rs"]
 mod audit_tests;
 
 #[cfg(test)]

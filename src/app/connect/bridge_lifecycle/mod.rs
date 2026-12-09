@@ -19,7 +19,6 @@ use super::{ConnectionSlot, PrestartedBridge, StartConnectionParams, extract_app
 pub(super) const BRIDGE_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
-#[path = "bridge_lifecycle_audit_tests.rs"]
 mod audit_tests;
 
 pub(super) async fn run_connection_task(

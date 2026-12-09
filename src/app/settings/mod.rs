@@ -226,5 +226,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "settings_audit_tests.rs"]
 mod audit_tests;

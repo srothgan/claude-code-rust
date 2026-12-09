@@ -21,7 +21,6 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph, Wrap};
 
 #[cfg(test)]
-#[path = "mcp_audit_tests.rs"]
 mod audit_tests;
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {

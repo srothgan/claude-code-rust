@@ -371,7 +371,6 @@ fn log_bridge_task_join_result(result: Result<(), tokio::task::JoinError>) {
 mod tests;
 
 #[cfg(test)]
-#[path = "connection_audit_tests.rs"]
 mod audit_tests;
 
 /// Decodes one bridge stdout line the way the reader task does for session

@@ -194,5 +194,4 @@ const UNKNOWN_ACTIONS: [UpdatePromptAction; 5] = [
 ];
 
 #[cfg(test)]
-#[path = "update_prompt_audit_tests.rs"]
 mod audit_tests;

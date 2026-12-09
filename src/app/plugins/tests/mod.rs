@@ -726,5 +726,4 @@ fn hold_persisted_runtime(app: &mut App, request: &str) {
     }
 }
 
-#[path = "persistent_audit_tests.rs"]
 mod persistent_audit;

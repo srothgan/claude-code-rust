@@ -39,7 +39,6 @@ mod tests {
     use serde_json::{Value, json};
     use std::cell::RefCell;
 
-    #[path = "notification_audit_tests.rs"]
     mod live_feedback;
 
     thread_local! { static DELIVERIES: RefCell<Vec<NotificationDelivery>> = const { RefCell::new(Vec::new()) }; }

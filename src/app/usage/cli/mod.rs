@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime};
 const CLI_USAGE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[cfg(test)]
-#[path = "cli_audit_tests.rs"]
 mod audit_tests;
 
 #[derive(Clone)]

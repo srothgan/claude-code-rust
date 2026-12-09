@@ -210,5 +210,4 @@ fn apply_status_snapshot(
 }
 
 #[cfg(test)]
-#[path = "export_audit_tests.rs"]
 mod export_audit_tests;

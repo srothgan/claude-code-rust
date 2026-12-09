@@ -11,7 +11,6 @@ const OAUTH_TIMEOUT: Duration = Duration::from_secs(8);
 const FALLBACK_USER_AGENT: &str = "claude-code/unknown";
 
 #[cfg(test)]
-#[path = "oauth_audit_tests.rs"]
 mod audit_tests;
 
 #[derive(Debug)]

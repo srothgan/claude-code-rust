@@ -885,7 +885,7 @@ mod tests {
     #[test]
     fn saved_scheduler_and_queue_sections_survive_the_wire_without_losing_item_identity() {
         let fixtures: serde_json::Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/tool-result-times.json"))
+            serde_json::from_str(include_str!("../../../tests/fixtures/tool-result-times.json"))
                 .expect("independent SDK result fixtures");
         for fixture in fixtures.as_array().expect("fixtures") {
             let event: EventEnvelope = serde_json::from_value(serde_json::json!({
@@ -1405,13 +1405,10 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "command_wire_tests.rs"]
 mod command_wire_tests;
 
 #[cfg(test)]
-#[path = "event_wire_tests.rs"]
 mod event_wire_tests;
 
 #[cfg(test)]
-#[path = "settings_wire_tests.rs"]
 mod settings_wire_tests;
