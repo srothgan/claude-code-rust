@@ -8,7 +8,7 @@ use super::history_insert::RenderedHistoryRows;
 use super::stage_profile;
 use crate::app::{App, ChatPurgeReplayOptions, HistoryOutputId};
 use crate::ui::input;
-use crate::ui::layout_control::{LayoutControl, replay_row_budget};
+use crate::ui::layout_control::{LayoutControl, REPLAY_ROW_BUDGET};
 use crate::ui::rows::footer::serialize_footer_rows;
 use crate::ui::rows::inline_chat::LiveRowBoundaryKind;
 use crate::ui::rows::inline_chat::serialize_live_rows_at;
@@ -410,7 +410,6 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             }
             let started = Instant::now();
             let mut complete = false;
-            let row_budget = replay_row_budget(app.chat_render.terminal_size().height);
             while let Some(mut next) = preparation.cursor.next(app, width, excluded_ids, control) {
                 let has_mutable = next.stable_row_count() < next.rows().len();
                 if preparation.mutable_seen {
@@ -425,7 +424,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 }
                 // Fill one insertion budget per step so frame count follows replayed rows,
                 // not item count. Producers also yield while a source block has no rows ready.
-                if rows.rows().len() >= row_budget || control.yield_due() {
+                if rows.rows().len() >= REPLAY_ROW_BUDGET || control.yield_due() {
                     break;
                 }
             }

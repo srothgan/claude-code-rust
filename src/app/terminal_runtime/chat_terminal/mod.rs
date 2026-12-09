@@ -2,7 +2,7 @@
 
 use super::history_insert::RenderedHistoryRows;
 use crate::app::HistoryOutputId;
-use crate::ui::layout_control::replay_row_budget;
+use crate::ui::layout_control::REPLAY_ROW_BUDGET;
 use anyhow::{Context, anyhow, bail};
 use crossterm::cursor::MoveTo;
 use crossterm::queue;
@@ -767,7 +767,6 @@ impl<I: TerminalIo> ChatTerminal<I> {
             return Ok(FlushedHistory::default());
         }
 
-        let budget = replay_row_budget(snapshot.height);
         let mut flushed_rows = 0usize;
         while let Some(mut batch) =
             self.replay.as_mut().and_then(|replay| replay.pending_batches.pop_front())
@@ -775,7 +774,7 @@ impl<I: TerminalIo> ChatTerminal<I> {
             flushed_rows = flushed_rows.saturating_add(self.insert_history_batch(
                 &mut batch,
                 snapshot,
-                budget.saturating_sub(flushed_rows),
+                REPLAY_ROW_BUDGET.saturating_sub(flushed_rows),
             )?);
 
             if !batch.is_complete() {
@@ -785,7 +784,7 @@ impl<I: TerminalIo> ChatTerminal<I> {
                 break;
             }
 
-            if flushed_rows >= budget {
+            if flushed_rows >= REPLAY_ROW_BUDGET {
                 break;
             }
         }
@@ -1329,7 +1328,7 @@ fn plan_owned_insert(
     // scrollback and leaves the viewport in place. Bound the batch so a resize
     // can still interrupt between native insertion calls.
     let max_insert_rows_for_viewport = if screen_height == 1 {
-        u16::try_from(replay_row_budget(screen_height)).unwrap_or(u16::MAX)
+        u16::try_from(REPLAY_ROW_BUDGET).unwrap_or(u16::MAX)
     } else {
         screen_height.saturating_sub(viewport_area.height)
     };
@@ -1704,7 +1703,7 @@ mod tests {
 
         let io = super::test_io::TestIo::new(32, 6);
         let mut owner = ChatTerminal::with_io(0, io.clone());
-        let count = crate::ui::layout_control::replay_row_budget(6) * 2 + 3;
+        let count = crate::ui::layout_control::REPLAY_ROW_BUDGET * 2 + 3;
         let expected = (0..count).map(|i| format!("delivered-{i:03}")).collect::<Vec<_>>();
         let id = output_id();
         owner.queue_replay(

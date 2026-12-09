@@ -1433,9 +1433,6 @@ fn render_assistant_item(
             let cursor = text_cursor
                 .get_or_insert_with(|| crate::ui::markdown::DocumentCursor::new(text, control));
             let mut physical = Vec::new();
-            let row_budget = crate::ui::layout_control::replay_row_budget(
-                app.chat_render.terminal_size().height,
-            );
             loop {
                 let Some(crate::ui::markdown::DocumentRows { mut lines, mut wrapped, .. }) = cursor
                     .next_rows(text, content_width, None, true, control, &mut app.code_rows_cache)
@@ -1453,7 +1450,10 @@ fn render_assistant_item(
                 physical.extend(wrapped.unwrap_or_else(|| {
                     crate::ui::wrap::wrap_lines_with_control(&lines, content_width, control)
                 }));
-                if control.can_yield() && (control.yield_due() || physical.len() >= row_budget) {
+                if control.can_yield()
+                    && (control.yield_due()
+                        || physical.len() >= crate::ui::layout_control::REPLAY_ROW_BUDGET)
+                {
                     finished = false;
                     break;
                 }

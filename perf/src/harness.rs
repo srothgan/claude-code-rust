@@ -73,10 +73,17 @@ pub struct Install {
     dir: TempDir,
     pub label: String,
     pub binary_bytes: u64,
+    /// Extra environment for every run of this install, e.g. benchmark tuning knobs.
+    pub env: Vec<(String, String)>,
 }
 
 impl Install {
-    pub fn stage(label: &str, binary: &Path, runtime: &Path) -> Result<Self> {
+    pub fn stage(
+        label: &str,
+        binary: &Path,
+        runtime: &Path,
+        env: Vec<(String, String)>,
+    ) -> Result<Self> {
         let dir = tempfile::Builder::new().prefix("claude-rs-perf-").tempdir()?;
         let exe = dir.path().join(EXE_NAME);
         std::fs::copy(binary, &exe)
@@ -87,7 +94,7 @@ impl Install {
                 .with_context(|| format!("copy runtime {}", runtime.display()))?;
         }
         let binary_bytes = std::fs::metadata(&exe)?.len();
-        Ok(Self { dir, label: label.to_owned(), binary_bytes })
+        Ok(Self { dir, label: label.to_owned(), binary_bytes, env })
     }
 
     pub fn exe(&self) -> PathBuf {
@@ -211,6 +218,9 @@ impl Session {
         }
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
+        for (key, value) in &launch.install.env {
+            command.env(key, value);
+        }
 
         let mut reader = pty.master.try_clone_reader().context("pty reader")?;
         let writer: Arc<Mutex<Box<dyn Write + Send>>> =

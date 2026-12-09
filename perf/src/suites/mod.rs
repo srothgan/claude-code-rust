@@ -17,6 +17,7 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Default PTY size; `--pty COLSxROWS` overrides it.
 pub const COLS: u16 = 120;
 pub const ROWS: u16 = 40;
 /// Output is settled when neither a frame nor PTY output happened for this long.
@@ -28,6 +29,8 @@ pub struct Ctx<'a> {
     pub install: &'a Install,
     pub bridge_script: &'a Path,
     pub script_dir: &'a Path,
+    /// PTY size every scenario starts at.
+    pub size: (u16, u16),
 }
 
 impl Ctx<'_> {
@@ -41,7 +44,13 @@ impl Ctx<'_> {
     }
 
     pub fn start(&self, script: Option<&Path>) -> Result<Session> {
-        self.start_sized(script, COLS, ROWS)
+        self.start_sized(script, self.size.0, self.size.1)
+    }
+
+    /// The start size scaled per axis by `cols_ratio` and `rows_ratio` (numerator, denominator),
+    /// so resize targets keep their proportions at any `--pty` size.
+    pub fn scaled(&self, cols_ratio: (u16, u16), rows_ratio: (u16, u16)) -> (u16, u16) {
+        (scale(self.size.0, cols_ratio), scale(self.size.1, rows_ratio))
     }
 
     pub fn start_sized(&self, script: Option<&Path>, cols: u16, rows: u16) -> Result<Session> {
@@ -53,6 +62,11 @@ impl Ctx<'_> {
             rows,
         })
     }
+}
+
+fn scale(value: u16, (numerator, denominator): (u16, u16)) -> u16 {
+    let scaled = u32::from(value) * u32::from(numerator) / u32::from(denominator);
+    u16::try_from(scaled).unwrap_or(u16::MAX).max(10)
 }
 
 pub type RunFn = fn(&Ctx<'_>) -> Result<Vec<Sample>>;
@@ -148,4 +162,18 @@ pub fn finish(mut session: Session, cpu_from: f64, samples: &mut Vec<Sample>) ->
     let shutdown = session.quit()?;
     samples.push(Sample::external("shutdown", "ms", shutdown.as_secs_f64() * 1000.0));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale;
+
+    #[test]
+    fn default_size_keeps_the_original_resize_targets() {
+        assert_eq!((scale(120, (3, 4)), scale(40, (3, 4))), (90, 30));
+        assert_eq!((scale(120, (5, 6)), scale(40, (7, 8))), (100, 35));
+        assert_eq!((scale(120, (1, 2)), scale(40, (1, 2))), (60, 20));
+        assert_eq!((scale(120, (5, 3)), scale(40, (3, 2))), (200, 60));
+        assert_eq!(scale(12, (1, 2)), 10);
+    }
 }

@@ -1062,7 +1062,7 @@ fn replay_steps_follow_replayed_rows_rather_than_item_count() {
         .collect();
     let expected: Vec<_> = (0..ITEMS).map(|n| format!("ITEM_{n:03}")).collect();
     assert_eq!(order, expected);
-    let budget = crate::ui::layout_control::replay_row_budget(20);
+    let budget = crate::ui::layout_control::REPLAY_ROW_BUDGET;
     let row_bound = transcript.len().div_ceil(budget) + 2;
     assert!(steps <= row_bound, "{steps} replay steps for {} rows exceed {row_bound}", transcript.len());
     assert!(steps < ITEMS, "{steps} replay steps for {ITEMS} items");

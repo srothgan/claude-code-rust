@@ -18,6 +18,7 @@ pub fn run(repo: &Path, runs: usize, bytes: usize) -> Result<Results> {
         Path::new("cargo test --lib render_bench"),
         Path::new("-"),
         "120x40",
+        &[],
     ));
     for run in 0..runs {
         let json = output.path().join(format!("run-{run}.json"));
