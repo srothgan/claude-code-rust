@@ -2,7 +2,7 @@
 
 use crate::app::BtwRequestState;
 use crate::app::{App, ComposerBlockReason, FocusOwner};
-use crate::ui::message_layout::MessageLayout;
+use crate::ui::message::layout::MessageLayout;
 use crate::ui::{autocomplete, theme};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};

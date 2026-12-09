@@ -3,7 +3,7 @@
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
-use super::{theme, wrap};
+use crate::ui::{theme, wrap};
 
 pub(crate) const VERTICAL_PADDING: u16 = 1;
 const HORIZONTAL_PADDING: u16 = 1;

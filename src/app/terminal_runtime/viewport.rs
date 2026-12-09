@@ -129,7 +129,7 @@ fn content_len(row: &ratatui::text::Line<'_>, kind: LiveRowBoundaryKind) -> usiz
     // Their gutter is presentation, not part of the semantic source position.
     // The serializer owns which segments use that gutter.
     let inset = if kind.uses_assistant_gutter() {
-        let layout = crate::ui::message_layout::MessageLayout::new(
+        let layout = crate::ui::message::layout::MessageLayout::new(
             u16::try_from(row.width()).unwrap_or(u16::MAX),
         );
         usize::from(layout.horizontal_padding + layout.marker_width)

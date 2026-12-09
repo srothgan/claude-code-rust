@@ -9,8 +9,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use super::message::{MessageRenderContext, render_text_block_cached};
-use super::message_layout::{self, MessageLayout};
+use crate::ui::message::layout::{self, MessageLayout};
+use crate::ui::message::{MessageRenderContext, render_text_block_cached};
 
 pub(crate) struct MessageRows {
     pub segments: Vec<MessageRowSegment>,
@@ -75,7 +75,7 @@ pub(crate) fn build_user_system_message_rows(
             }
             return MessageRows {
                 segments: vec![MessageRowSegment::Lines {
-                    lines: message_layout::frame_rows(
+                    lines: layout::frame_rows(
                         physical,
                         width,
                         Some((theme::PROMPT_CHAR, theme::DIM)),

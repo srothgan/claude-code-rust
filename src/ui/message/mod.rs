@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) mod layout;
+
 #[cfg(test)]
 use crate::app::ChatMessage;
 use crate::app::{BlockCache, TextBlock};

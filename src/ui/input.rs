@@ -9,7 +9,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use tui_textarea::{CursorRenderMode, TextArea};
 
-use super::message_layout::{MessageLayout, VERTICAL_PADDING as INPUT_VERTICAL_PAD};
+use crate::ui::message::layout::{MessageLayout, VERTICAL_PADDING as INPUT_VERTICAL_PAD};
 
 /// Maximum input content height (lines) before the surrounding vertical padding is added.
 const MAX_INPUT_HEIGHT: u16 = 12;

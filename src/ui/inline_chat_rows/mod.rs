@@ -11,8 +11,8 @@ use crate::ui::live_rows::segments::{
     LiveRowBoundary, ids_are_excluded, live_boundaries_to_segments,
 };
 pub(crate) use crate::ui::live_rows::segments::{LiveRowBoundaryKind, SerializedLiveRows};
+use crate::ui::message::layout::{self, MessageLayout};
 use crate::ui::message::{MessageRenderContext, SpinnerState};
-use crate::ui::message_layout::{self, MessageLayout};
 use crate::ui::message_rows::{
     MessageRowSegment, build_user_system_message_rows, render_btw_exchange_with_control,
 };
@@ -301,7 +301,7 @@ fn render_user_system_live_rows(
             && let Some(MessageRowSegment::Lines { lines }) = rendered.segments.first_mut()
             && let Some(padding) = lines.first_mut()
         {
-            *padding = message_layout::timestamp_row(&timestamp, width, Some(theme::USER_MSG_BG));
+            *padding = layout::timestamp_row(&timestamp, width, Some(theme::USER_MSG_BG));
         }
     } else if let Some(timestamp) = timestamp
         && let Some(MessageRowSegment::Lines { lines }) = rendered.segments.first_mut()
@@ -592,7 +592,7 @@ fn append_assistant_bottom_padding(
     });
     rendered.rows.extend(
         std::iter::repeat_with(|| MessageLayout::new(width).row(Line::default(), None, None))
-            .take(usize::from(message_layout::VERTICAL_PADDING)),
+            .take(usize::from(layout::VERTICAL_PADDING)),
     );
 }
 
@@ -1124,7 +1124,7 @@ fn append_detached_tool_interactions(
             true,
             None,
         );
-        rows.extend(message_layout::frame_rows(content, width, None, None, (false, false), &[]));
+        rows.extend(layout::frame_rows(content, width, None, None, (false, false), &[]));
     }
 }
 
@@ -1560,13 +1560,12 @@ fn frame_assistant_rows(
         }
     }
     for boundary in &mut rendered.boundaries {
-        boundary.start_row +=
-            usize::from(show_marker) * usize::from(message_layout::VERTICAL_PADDING);
+        boundary.start_row += usize::from(show_marker) * usize::from(layout::VERTICAL_PADDING);
     }
     if let Some(first) = rendered.boundaries.first_mut() {
         first.start_row = 0;
     }
-    rendered.rows = message_layout::frame_rows(
+    rendered.rows = layout::frame_rows(
         std::mem::take(&mut rendered.rows),
         width,
         show_marker.then_some((theme::ASSISTANT_MESSAGE_MARKER, theme::ROLE_ASSISTANT)),
@@ -1579,7 +1578,7 @@ fn frame_assistant_rows(
             crate::app::presentation::timestamp_label(app, &app.transcript.messages()[msg_idx])
         && let Some(padding) = rendered.rows.first_mut()
     {
-        *padding = message_layout::timestamp_row(&timestamp, width, None);
+        *padding = layout::timestamp_row(&timestamp, width, None);
     }
 }
 

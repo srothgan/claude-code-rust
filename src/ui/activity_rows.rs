@@ -11,7 +11,7 @@ use crate::app::{
     App,
     session::activity::{ActivityHeading, ActivityLabel},
 };
-use crate::ui::message_layout::MessageLayout;
+use crate::ui::message::layout::MessageLayout;
 use crate::ui::{SpinnerState, theme};
 
 /// The last composer-only activity rows, which have no transcript identity or history boundary,
