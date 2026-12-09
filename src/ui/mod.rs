@@ -1,27 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-pub(crate) mod activity_rows;
 mod agents;
 mod autocomplete;
 mod config;
 mod copy;
 mod diff;
-pub(crate) mod footer_rows;
 mod git_diff;
 pub(crate) mod help;
 mod highlight;
 pub(crate) mod host_tips;
-pub(crate) mod inline_chat_rows;
 pub(crate) mod input;
-pub(crate) mod input_rows;
 pub(crate) mod layout_control;
-pub(crate) mod live_rows;
 mod markdown;
-pub(crate) use inline_chat_rows::AssistantHandoffMemo;
+pub(crate) mod rows;
 pub(crate) use markdown::CodeRowsCache;
+pub(crate) use rows::inline_chat::AssistantHandoffMemo;
 pub(crate) use wrap::WrapMemo;
 pub(crate) mod message;
-mod message_rows;
 mod session_picker;
 pub(crate) mod spinner_verbs;
 pub(crate) mod terminal_output;

@@ -24,7 +24,7 @@ Replayed timestamps come from the transcript. A local observation made while rep
 
 ## Transcript rendering
 
-The transcript survives changes in terminal width. Row layout and native scrollback depend on the current viewport. [Inline layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/inline_chat_rows/layout_tests.rs)
+The transcript survives changes in terminal width. Row layout and native scrollback depend on the current viewport. [Inline layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/rows/inline_chat/layout_tests.rs)
 
 ## Streaming render cost
 

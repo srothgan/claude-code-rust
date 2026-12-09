@@ -615,7 +615,7 @@ fn read_results_replace_warmed_target_cards_and_preserve_exact_source() {
     use crate::agent::events::ClientEvent;
     use crate::agent::wire::{BridgeEvent, EventEnvelope};
     use crate::app::{App, MessageBlock};
-    use crate::ui::inline_chat_rows::serialize_live_rows_now;
+    use crate::ui::rows::inline_chat::serialize_live_rows_now;
 
     let mut app = App::test_default();
     app.session_runtime.activate_session("mapping-session".into());

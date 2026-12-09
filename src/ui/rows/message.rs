@@ -43,7 +43,7 @@ pub(crate) fn build_user_system_message_rows(
     msg: &mut ChatMessage,
     render_context: MessageRenderContext<'_>,
 ) -> MessageRows {
-    let uninterrupted = super::layout_control::LayoutControl::uninterrupted();
+    let uninterrupted = crate::ui::layout_control::LayoutControl::uninterrupted();
     let control = render_context.tool_render_context.control.unwrap_or(&uninterrupted);
     let mut rows = MessageRows::new();
     if !matches!(msg.role, MessageRole::User | MessageRole::System(_)) {
@@ -65,7 +65,7 @@ pub(crate) fn build_user_system_message_rows(
                 match segment {
                     MessageRowSegment::Blank => physical.push(Line::default()),
                     MessageRowSegment::Lines { lines } => {
-                        physical.extend(super::wrap::wrap_lines_with_control(
+                        physical.extend(crate::ui::wrap::wrap_lines_with_control(
                             &lines,
                             MessageLayout::new(width).content_width,
                             control,
@@ -99,7 +99,7 @@ fn append_user_blocks(
     msg: &mut ChatMessage,
     width: u16,
     rows: &mut MessageRows,
-    control: &super::layout_control::LayoutControl<'_>,
+    control: &crate::ui::layout_control::LayoutControl<'_>,
 ) {
     for block in &mut msg.blocks {
         if control.cancelled() {
@@ -139,7 +139,7 @@ fn append_system_blocks(
     msg: &mut ChatMessage,
     width: u16,
     rows: &mut MessageRows,
-    control: &super::layout_control::LayoutControl<'_>,
+    control: &crate::ui::layout_control::LayoutControl<'_>,
 ) {
     let color = system_severity_color(system_severity_from_role(&msg.role));
     for block in &mut msg.blocks {
@@ -178,10 +178,10 @@ fn append_system_blocks(
     }
 }
 
-pub(super) fn render_btw_exchange_with_control(
+pub(in crate::ui) fn render_btw_exchange_with_control(
     block: &mut BtwExchangeBlock,
     width: u16,
-    control: &super::layout_control::LayoutControl<'_>,
+    control: &crate::ui::layout_control::LayoutControl<'_>,
 ) -> Vec<Line<'static>> {
     if block.cache.height_at(width).is_some()
         && let Some(lines) = block.cache.get()
@@ -253,9 +253,10 @@ pub(super) fn render_btw_exchange_with_control(
 fn render_btw_markdown(
     text: &str,
     width: u16,
-    control: &super::layout_control::LayoutControl<'_>,
+    control: &crate::ui::layout_control::LayoutControl<'_>,
 ) -> Vec<Line<'static>> {
-    let logical = super::markdown::render_markdown_with_control(text, width, None, false, control);
+    let logical =
+        crate::ui::markdown::render_markdown_with_control(text, width, None, false, control);
     let mut physical = crate::ui::wrap::wrap_lines_with_control(&logical, width, control);
     for line in &mut physical {
         for span in &mut line.spans {
@@ -336,7 +337,7 @@ fn text_block_lines(
     width: u16,
     bg: Option<Color>,
     preserve_newlines: bool,
-    control: &super::layout_control::LayoutControl<'_>,
+    control: &crate::ui::layout_control::LayoutControl<'_>,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     render_text_block_cached(block, width, bg, preserve_newlines, &mut lines, control);
@@ -347,7 +348,7 @@ fn notice_block_lines(
     block: &mut crate::app::NoticeBlock,
     width: u16,
     severity: SystemSeverity,
-    control: &super::layout_control::LayoutControl<'_>,
+    control: &crate::ui::layout_control::LayoutControl<'_>,
 ) -> Vec<Line<'static>> {
     let mut lines = text_block_lines(&mut block.text, width, None, false, control);
     tint_lines(&mut lines, system_severity_color(severity));
@@ -408,7 +409,7 @@ mod tests {
         line.spans.iter().map(|span| span.content.as_ref()).collect()
     }
 
-    fn segment_texts(rows: &crate::ui::message_rows::MessageRows) -> Vec<String> {
+    fn segment_texts(rows: &crate::ui::rows::message::MessageRows) -> Vec<String> {
         let mut out = Vec::new();
         for segment in &rows.segments {
             match segment {

@@ -60,7 +60,7 @@ fn editor(app: &App) -> &FooterOverlayState {
     editor
 }
 fn footer(app: &App) -> String {
-    crate::ui::footer_rows::serialize_footer_rows(app, 160).rows[0]
+    crate::ui::rows::footer::serialize_footer_rows(app, 160).rows[0]
         .spans
         .iter()
         .map(|span| span.content.as_ref())

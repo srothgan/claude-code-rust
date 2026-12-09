@@ -195,9 +195,9 @@ pub(crate) fn welcome_lifecycle_app(
 }
 
 pub(crate) fn output_region<'a>(
-    rows: &'a crate::ui::inline_chat_rows::SerializedLiveRows,
+    rows: &'a crate::ui::rows::inline_chat::SerializedLiveRows,
     id: &super::HistoryOutputId,
-) -> (&'a crate::ui::inline_chat_rows::LiveRowSegment, Vec<String>) {
+) -> (&'a crate::ui::rows::inline_chat::LiveRowSegment, Vec<String>) {
     let segment = rows
         .segments()
         .iter()
@@ -339,7 +339,7 @@ pub(crate) fn source_chunk(source: &str, uuid: &str, user: bool) -> model::Sessi
 }
 
 pub(crate) fn transcript_region(app: &mut super::App, index: usize) -> String {
-    let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
+    let rows = crate::ui::rows::inline_chat::serialize_live_rows_now(
         app,
         100,
         &std::collections::BTreeSet::new(),

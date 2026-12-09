@@ -402,7 +402,7 @@ fn footer_words(app: &App) -> std::collections::BTreeSet<String> {
         .draw(|frame| {
             frame.render_widget(
                 Paragraph::new(
-                    crate::ui::footer_rows::serialize_footer_rows(app, 120).rows[0].clone(),
+                    crate::ui::rows::footer::serialize_footer_rows(app, 120).rows[0].clone(),
                 ),
                 Rect::new(2, 4, 120, 1),
             );

@@ -1196,7 +1196,7 @@ fn reported_dynamic_removal_is_reversed_by_a_contradictory_authoritative_snapsho
 fn lifecycle_reconnection_keeps_the_welcome_settled_after_the_first_hello() {
     use crate::app::HistoryOutputId;
     use crate::app::test_support::{EventClock, output_region, welcome_art};
-    use crate::ui::inline_chat_rows::serialize_live_rows_at;
+    use crate::ui::rows::inline_chat::serialize_live_rows_at;
     let clock = EventClock::new();
     clock.at(0);
     let mut app = make_test_app();

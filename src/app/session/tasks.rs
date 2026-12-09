@@ -276,8 +276,8 @@ mod tests {
         );
     }
 
-    fn transcript_rows(app: &mut App) -> crate::ui::inline_chat_rows::SerializedLiveRows {
-        crate::ui::inline_chat_rows::serialize_live_rows_now(
+    fn transcript_rows(app: &mut App) -> crate::ui::rows::inline_chat::SerializedLiveRows {
+        crate::ui::rows::inline_chat::serialize_live_rows_now(
             app,
             100,
             &std::collections::BTreeSet::new(),

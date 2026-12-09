@@ -10,7 +10,7 @@ use ratatui::style::Color;
 use ratatui::text::Line;
 
 #[cfg(test)]
-use super::message_rows::build_user_system_message_rows;
+use super::rows::message::build_user_system_message_rows;
 
 /// Presentation of active status and tool indicators, derived from saved preferences.
 #[derive(Clone, Copy)]
@@ -90,8 +90,8 @@ fn render_message_rows(
     let rows = build_user_system_message_rows(msg, render_context);
     for segment in rows.segments {
         match segment {
-            super::message_rows::MessageRowSegment::Blank => out.push(Line::default()),
-            super::message_rows::MessageRowSegment::Lines { lines } => out.extend(lines),
+            super::rows::message::MessageRowSegment::Blank => out.push(Line::default()),
+            super::rows::message::MessageRowSegment::Lines { lines } => out.extend(lines),
         }
     }
 }

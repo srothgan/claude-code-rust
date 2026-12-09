@@ -32,7 +32,7 @@ fn saved_field(value: &Value, id: &str) -> Value {
         .clone()
 }
 fn active_color(app: &App, needle: &str) -> Color {
-    crate::ui::footer_rows::serialize_footer_rows(app, 180).rows[0]
+    crate::ui::rows::footer::serialize_footer_rows(app, 180).rows[0]
         .spans
         .iter()
         .find(|s| s.content.contains(needle))
@@ -45,7 +45,7 @@ fn footer_buffer(app: &App) -> Buffer {
     use ratatui::widgets::Widget;
     let mut buffer = Buffer::empty(ratatui::layout::Rect::new(0, 0, 180, 1));
     ratatui::widgets::Paragraph::new(
-        crate::ui::footer_rows::serialize_footer_rows(app, 180).rows[0].clone(),
+        crate::ui::rows::footer::serialize_footer_rows(app, 180).rows[0].clone(),
     )
     .render(buffer.area, &mut buffer);
     buffer

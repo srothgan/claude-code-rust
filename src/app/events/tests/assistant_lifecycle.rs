@@ -4,7 +4,7 @@ use super::*;
 use crate::agent::client::CommandReceiver;
 use crate::agent::wire::BridgeCommand;
 use crate::app::HistoryOutputId;
-use crate::ui::inline_chat_rows::{LiveRowBoundaryKind, serialize_live_rows_now};
+use crate::ui::rows::inline_chat::{LiveRowBoundaryKind, serialize_live_rows_now};
 use pretty_assertions::assert_eq;
 use std::collections::BTreeSet;
 

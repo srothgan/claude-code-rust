@@ -237,7 +237,7 @@ fn activity_content_recovers_across_widths_and_tip_preferences_without_duplicate
     let verb = admit(&mut f, &mut commands);
     event(&mut f, model::SessionUpdate::AgentActivityUpdate(model::AgentActivityPhase::Thinking));
     for width in [0, 1, 2, 12, 120, 12, 120] {
-        let rows = crate::ui::activity_rows::ActivityRowsCache::default().rows(
+        let rows = crate::ui::rows::activity::ActivityRowsCache::default().rows(
             &f.app,
             width,
             crate::app::session::activity::now(),
@@ -279,7 +279,7 @@ fn compaction_guidance_and_admitted_cancellation_preserve_draft_and_history() {
     let ids: Vec<_> = f.app.transcript.messages().iter().map(|m| m.id).collect();
     event(&mut f, model::SessionUpdate::CompactionUpdate(model::CompactionUpdate::Started));
     f.settle();
-    let heading = crate::ui::inline_chat_rows::assistant_role_label_line().to_string();
+    let heading = crate::ui::rows::inline_chat::assistant_role_label_line().to_string();
     let compacting = activity(&mut f);
     assert_eq!(compacting[0].trim_end(), heading.trim_end());
     let rows = compacting.join(" ");

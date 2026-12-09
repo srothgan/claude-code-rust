@@ -5,15 +5,15 @@ use crate::app::{
     ToolCallInfo, WelcomeBlock,
 };
 use crate::ui::layout_control::LayoutControl;
-#[cfg(test)]
-pub(crate) use crate::ui::live_rows::segments::LiveRowSegment;
-use crate::ui::live_rows::segments::{
-    LiveRowBoundary, ids_are_excluded, live_boundaries_to_segments,
-};
-pub(crate) use crate::ui::live_rows::segments::{LiveRowBoundaryKind, SerializedLiveRows};
 use crate::ui::message::layout::{self, MessageLayout};
 use crate::ui::message::{MessageRenderContext, SpinnerState};
-use crate::ui::message_rows::{
+#[cfg(test)]
+pub(crate) use crate::ui::rows::live::segments::LiveRowSegment;
+use crate::ui::rows::live::segments::{
+    LiveRowBoundary, ids_are_excluded, live_boundaries_to_segments,
+};
+pub(crate) use crate::ui::rows::live::segments::{LiveRowBoundaryKind, SerializedLiveRows};
+use crate::ui::rows::message::{
     MessageRowSegment, build_user_system_message_rows, render_btw_exchange_with_control,
 };
 use crate::ui::theme;
@@ -406,7 +406,7 @@ struct AssistantRowsCursor {
     items: std::vec::IntoIter<AssistantRenderItemSpec>,
     active_item: Option<AssistantRenderItemSpec>,
     tool_cursor: tool_call::ToolRowsCursor,
-    text_cursor: Option<super::markdown::DocumentCursor>,
+    text_cursor: Option<crate::ui::markdown::DocumentCursor>,
     state: AssistantInlineLayoutState,
     label_visibility: AssistantLabelVisibility,
     show_thinking: bool,
@@ -1417,7 +1417,7 @@ fn render_assistant_item(
     rows: &mut Vec<Line<'static>>,
     boundaries: &mut Vec<LiveRowBoundary>,
     tool_cursor: &mut tool_call::ToolRowsCursor,
-    text_cursor: &mut Option<super::markdown::DocumentCursor>,
+    text_cursor: &mut Option<crate::ui::markdown::DocumentCursor>,
 ) -> bool {
     let content_width = MessageLayout::new(width).content_width;
     let boundary = AssistantBoundaryMeta {
@@ -1431,13 +1431,13 @@ fn render_assistant_item(
     let rendered = match &item.item {
         AssistantRenderItem::Text { text, .. } => {
             let cursor = text_cursor
-                .get_or_insert_with(|| super::markdown::DocumentCursor::new(text, control));
+                .get_or_insert_with(|| crate::ui::markdown::DocumentCursor::new(text, control));
             let mut physical = Vec::new();
             let row_budget = crate::ui::layout_control::replay_row_budget(
                 app.chat_render.terminal_size().height,
             );
             loop {
-                let Some(super::markdown::DocumentRows { mut lines, mut wrapped, .. }) = cursor
+                let Some(crate::ui::markdown::DocumentRows { mut lines, mut wrapped, .. }) = cursor
                     .next_rows(text, content_width, None, true, control, &mut app.code_rows_cache)
                 else {
                     break;
@@ -1451,7 +1451,7 @@ fn render_assistant_item(
                     }
                 }
                 physical.extend(wrapped.unwrap_or_else(|| {
-                    super::wrap::wrap_lines_with_control(&lines, content_width, control)
+                    crate::ui::wrap::wrap_lines_with_control(&lines, content_width, control)
                 }));
                 if control.can_yield() && (control.yield_due() || physical.len() >= row_budget) {
                     finished = false;
@@ -1664,7 +1664,7 @@ fn render_assistant_text_block(
     trim_leading_blank_lines: bool,
     control: &LayoutControl<'_>,
 ) -> Vec<Line<'static>> {
-    let lines = super::markdown::render_markdown_with_control(text, width, None, true, control);
+    let lines = crate::ui::markdown::render_markdown_with_control(text, width, None, true, control);
     let lines = if trim_leading_blank_lines {
         let first_non_blank =
             lines.iter().position(|line| !line_is_blank(line)).unwrap_or(lines.len());
@@ -1672,7 +1672,7 @@ fn render_assistant_text_block(
     } else {
         lines
     };
-    super::wrap::wrap_lines_with_control(&lines, width, control)
+    crate::ui::wrap::wrap_lines_with_control(&lines, width, control)
 }
 
 fn render_assistant_notice_block(
@@ -1791,7 +1791,7 @@ fn render_canonical_tool_rows(
             Style::default().fg(theme::DIM),
         ));
         let uninterrupted = LayoutControl::uninterrupted();
-        rows.extend(super::wrap::wrap_lines_with_control(
+        rows.extend(crate::ui::wrap::wrap_lines_with_control(
             &[elapsed],
             render_context.width,
             render_context.tool_render_context.control.unwrap_or(&uninterrupted),
@@ -1833,7 +1833,7 @@ fn segments_to_physical_rows(
         match segment {
             MessageRowSegment::Blank => rows.push(Line::default()),
             MessageRowSegment::Lines { lines } => {
-                rows.extend(super::wrap::wrap_lines_with_control(lines, width, control));
+                rows.extend(crate::ui::wrap::wrap_lines_with_control(lines, width, control));
             }
         }
     }

@@ -65,7 +65,7 @@ fn welcome_ids(app: &App) -> Vec<HistoryOutputId> {
 
 fn welcome_region(app: &mut App) -> Vec<String> {
     let ids = welcome_ids(app);
-    let rows = crate::ui::inline_chat_rows::serialize_live_rows_at(
+    let rows = crate::ui::rows::inline_chat::serialize_live_rows_at(
         app,
         180,
         &BTreeSet::new(),

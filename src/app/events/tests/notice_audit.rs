@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::{ChatMessageId, NoticeDedupKey};
-use crate::ui::inline_chat_rows::serialize_live_rows_now;
+use crate::ui::rows::inline_chat::serialize_live_rows_now;
 use pretty_assertions::assert_eq;
 
 fn retry(app: &mut App, attempt: u64) {

@@ -627,7 +627,7 @@ mod tests {
         };
         use crate::agent::wire::{BridgeEvent, EventEnvelope};
         use crate::app::{App, HistoryOutputId};
-        use crate::ui::inline_chat_rows::serialize_live_rows_now;
+        use crate::ui::rows::inline_chat::serialize_live_rows_now;
         use serde_json::json;
 
         let fixtures: serde_json::Value =

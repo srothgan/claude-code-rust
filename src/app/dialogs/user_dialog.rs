@@ -404,7 +404,7 @@ mod tests {
 
     fn dialog_rows(app: &mut App, width: u16, pending: bool) -> Vec<ratatui::text::Line<'static>> {
         let (mi, _) = app.lookup_tool_call("visible-dialog").expect("dialog");
-        let live = crate::ui::inline_chat_rows::serialize_live_rows_now(
+        let live = crate::ui::rows::inline_chat::serialize_live_rows_now(
             app,
             width,
             &std::collections::BTreeSet::default(),

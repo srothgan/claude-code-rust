@@ -546,7 +546,7 @@ mod tests {
 
     fn assert_btw_failure(app: &App, question: &str, cause: &str) {
         assert!(
-            crate::ui::input_rows::build_btw_status_rows(app, 160).iter().any(|row| {
+            crate::ui::rows::input::build_btw_status_rows(app, 160).iter().any(|row| {
                 let row = row.to_string();
                 row.contains(question) && row.contains(cause)
             }),
@@ -673,7 +673,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn btw_completion_enters_active_stream_and_history_before_subsequent_agent_output() {
-        use crate::ui::inline_chat_rows::{LiveRowBoundaryKind, serialize_live_rows_now};
+        use crate::ui::rows::inline_chat::{LiveRowBoundaryKind, serialize_live_rows_now};
         use std::collections::BTreeSet;
         for state in ["idle", "live", "completed"] {
             let (mut app, mut rx) = app_with_connection();
@@ -1273,7 +1273,7 @@ mod tests {
         crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Esc);
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
         assert!(
-            crate::ui::input_rows::build_composer_hint_rows(&app)
+            crate::ui::rows::input::build_composer_hint_rows(&app)
                 .iter()
                 .any(|r| r.to_string().contains("Suggestion: Write focused tests"))
         );

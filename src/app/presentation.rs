@@ -441,14 +441,14 @@ mod tests {
     fn render(
         app: &mut App,
         excluded: &std::collections::BTreeSet<crate::app::HistoryOutputId>,
-    ) -> crate::ui::inline_chat_rows::SerializedLiveRows {
-        crate::ui::inline_chat_rows::serialize_live_rows_now(app, 100, excluded)
+    ) -> crate::ui::rows::inline_chat::SerializedLiveRows {
+        crate::ui::rows::inline_chat::serialize_live_rows_now(app, 100, excluded)
     }
 
     fn region(
-        rows: &crate::ui::inline_chat_rows::SerializedLiveRows,
+        rows: &crate::ui::rows::inline_chat::SerializedLiveRows,
         owner: usize,
-        kind: Option<crate::ui::inline_chat_rows::LiveRowBoundaryKind>,
+        kind: Option<crate::ui::rows::inline_chat::LiveRowBoundaryKind>,
     ) -> String {
         rows.segments()
             .iter()
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn live_sdk_clocks_render_once_and_survive_handoff_of_the_response_body() {
         use crate::app::HistoryOutputId;
-        use crate::ui::inline_chat_rows::LiveRowBoundaryKind;
+        use crate::ui::rows::inline_chat::LiveRowBoundaryKind;
         use std::collections::BTreeSet;
         for (timestamps, durations) in [(false, false), (true, false), (false, true), (true, true)]
         {
@@ -652,7 +652,7 @@ mod tests {
 
     #[test]
     fn failed_response_records_observed_elapsed_once_through_the_event_boundary() {
-        use crate::ui::inline_chat_rows::LiveRowBoundaryKind;
+        use crate::ui::rows::inline_chat::LiveRowBoundaryKind;
         let clock = TestClock::new();
         let (mut app, mut rx) = crate::app::test_support::app_with_connection();
         preferences(&mut app, true, true, "24-hour-utc");
@@ -784,7 +784,7 @@ mod tests {
         let shown = region(
             &render(&mut app, &std::collections::BTreeSet::new()),
             owner,
-            Some(crate::ui::inline_chat_rows::LiveRowBoundaryKind::AssistantDuration),
+            Some(crate::ui::rows::inline_chat::LiveRowBoundaryKind::AssistantDuration),
         );
         assert!(shown.contains("Elapsed 2h 3m 4s"));
         assert!(!shown.contains("Observed"));

@@ -7,14 +7,14 @@ use super::chat_terminal::{
 use super::history_insert::RenderedHistoryRows;
 use super::stage_profile;
 use crate::app::{App, ChatPurgeReplayOptions, HistoryOutputId};
-use crate::ui::footer_rows::serialize_footer_rows;
-use crate::ui::inline_chat_rows::LiveRowBoundaryKind;
-use crate::ui::inline_chat_rows::serialize_live_rows_at;
-use crate::ui::inline_chat_rows::{LiveRowsCursor, SerializedLiveRows};
 use crate::ui::input;
-use crate::ui::input_rows::{blocked_input_lines, build_btw_status_rows};
 use crate::ui::layout_control::LayoutControl;
-use crate::ui::live_rows::inputs::LiveRowsInputs;
+use crate::ui::rows::footer::serialize_footer_rows;
+use crate::ui::rows::inline_chat::LiveRowBoundaryKind;
+use crate::ui::rows::inline_chat::serialize_live_rows_at;
+use crate::ui::rows::inline_chat::{LiveRowsCursor, SerializedLiveRows};
+use crate::ui::rows::input::{blocked_input_lines, build_btw_status_rows};
+use crate::ui::rows::live::inputs::LiveRowsInputs;
 use crate::ui::theme;
 use anyhow::Context;
 use ratatui::layout::Rect;
@@ -63,7 +63,7 @@ pub(super) enum ExcludedHistory {
 /// sections whose text did not change.
 #[derive(Default)]
 pub(super) struct ComposerCache {
-    activity: crate::ui::activity_rows::ActivityRowsCache,
+    activity: crate::ui::rows::activity::ActivityRowsCache,
     hints: crate::ui::WrapMemo,
 }
 
@@ -798,9 +798,9 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         width: u16,
     ) -> ComposerSurface {
         let activity_rows = cache.activity.rows(app, width, crate::app::session::activity::now());
-        let mut hint_lines = crate::ui::input_rows::build_composer_hint_rows(app);
+        let mut hint_lines = crate::ui::rows::input::build_composer_hint_rows(app);
         if app.chat_render.viewport.is_reading() {
-            hint_lines.push(crate::ui::input_rows::reading_hint_line(app));
+            hint_lines.push(crate::ui::rows::input::reading_hint_line(app));
         }
         let hint_rows = cache.hints.wrap(hint_lines, width);
         let btw_rows = build_btw_status_rows(app, width);
@@ -1677,8 +1677,8 @@ mod tests {
         App, AppStatus, ChatMessage, ChatMessageId, FocusTarget, HistoryOutputId, MessageBlock,
         MessageRole, TextBlock, TextBlockSpacing,
     };
-    use crate::ui::inline_chat_rows::{LiveRowBoundaryKind, LiveRowSegment, SerializedLiveRows};
     use crate::ui::input;
+    use crate::ui::rows::inline_chat::{LiveRowBoundaryKind, LiveRowSegment, SerializedLiveRows};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;

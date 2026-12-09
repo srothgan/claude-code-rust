@@ -545,8 +545,8 @@ mod tests {
     fn transcript(
         app: &mut App,
         excluded: &std::collections::BTreeSet<crate::app::HistoryOutputId>,
-    ) -> crate::ui::inline_chat_rows::SerializedLiveRows {
-        crate::ui::inline_chat_rows::serialize_live_rows_now(app, 100, excluded)
+    ) -> crate::ui::rows::inline_chat::SerializedLiveRows {
+        crate::ui::rows::inline_chat::serialize_live_rows_now(app, 100, excluded)
     }
     fn rendered_card(app: &mut App, id: &str) -> Vec<String> {
         let rendered = transcript(app, &std::collections::BTreeSet::new());

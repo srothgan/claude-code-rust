@@ -38,7 +38,7 @@ fn prompt(app: &mut App, commands: &mut CommandReceiver, text: &str) {
 }
 
 fn region(app: &mut App, message_index: usize, block_index: Option<usize>) -> String {
-    let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
+    let rows = crate::ui::rows::inline_chat::serialize_live_rows_now(
         app,
         160,
         &std::collections::BTreeSet::new(),

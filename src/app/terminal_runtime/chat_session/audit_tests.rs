@@ -70,7 +70,7 @@ fn alignment_position(buffer: &ratatui::buffer::Buffer, region: Rect, needle: &s
 #[test]
 fn submitted_and_assistant_regions_align_with_the_actual_composer_without_background_leaks() {
     use crate::app::HistoryOutputId;
-    use crate::ui::inline_chat_rows::serialize_live_rows_now;
+    use crate::ui::rows::inline_chat::serialize_live_rows_now;
     for width in [38, 80] {
         for tool_first in [false, true] {
             let (mut app, user_id, assistant_id, neighbor_id) = alignment_fixture(tool_first);

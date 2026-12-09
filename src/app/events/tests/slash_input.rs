@@ -868,7 +868,7 @@ fn select_candidate(app: &mut App, value: &str) {
 }
 
 fn hint_rows(app: &App) -> Vec<String> {
-    crate::ui::input_rows::build_composer_hint_rows(app)
+    crate::ui::rows::input::build_composer_hint_rows(app)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect()

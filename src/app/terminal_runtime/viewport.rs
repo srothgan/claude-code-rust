@@ -3,7 +3,7 @@
 //! One viewport policy for live following, explicit reading, and reflow.
 
 use crate::app::HistoryOutputId;
-use crate::ui::inline_chat_rows::{LiveRowBoundaryKind, SerializedLiveRows};
+use crate::ui::rows::inline_chat::{LiveRowBoundaryKind, SerializedLiveRows};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ChatViewport {

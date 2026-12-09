@@ -75,7 +75,7 @@ impl ActivityRowsInput {
     fn rows(&self, width: u16) -> Vec<Line<'static>> {
         let mut rows = if self.role_label {
             crate::ui::wrap::wrap_lines_to_physical_rows(
-                &[crate::ui::inline_chat_rows::assistant_role_label_line()],
+                &[crate::ui::rows::inline_chat::assistant_role_label_line()],
                 width,
             )
         } else {

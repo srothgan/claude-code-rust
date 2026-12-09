@@ -53,7 +53,7 @@ fn menu_region(app: &App) -> Vec<String> {
     terminal
         .draw(|frame| {
             frame.render_widget(
-                ratatui::widgets::Paragraph::new(crate::ui::input_rows::build_composer_hint_rows(
+                ratatui::widgets::Paragraph::new(crate::ui::rows::input::build_composer_hint_rows(
                     app,
                 )),
                 area,

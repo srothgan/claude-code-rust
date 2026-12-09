@@ -634,7 +634,7 @@ mod tests {
     }
 
     fn assert_branch_region(app: &crate::app::App, expected: &str) {
-        let footer = crate::ui::footer_rows::serialize_footer_rows(app, 500);
+        let footer = crate::ui::rows::footer::serialize_footer_rows(app, 500);
         let branches: Vec<_> = footer.rows[0]
             .spans
             .iter()

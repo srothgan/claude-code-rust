@@ -184,12 +184,12 @@ fn refresh_motion_policy(
 
 fn motion_rows(app: &mut App, id: &HistoryOutputId, now: Instant) -> Vec<String> {
     match app.status {
-        AppStatus::Running => crate::ui::activity_rows::ActivityRowsCache::default()
+        AppStatus::Running => crate::ui::rows::activity::ActivityRowsCache::default()
             .rows(app, 120, now)
             .iter()
             .map(ToString::to_string)
             .collect(),
-        AppStatus::CommandPending => crate::ui::input_rows::blocked_input_lines(
+        AppStatus::CommandPending => crate::ui::rows::input::blocked_input_lines(
             app,
             ComposerBlockReason::CommandPending,
             120,
@@ -199,7 +199,7 @@ fn motion_rows(app: &mut App, id: &HistoryOutputId, now: Instant) -> Vec<String>
         .map(ToString::to_string)
         .collect(),
         _ => {
-            let rows = crate::ui::inline_chat_rows::serialize_live_rows_at(
+            let rows = crate::ui::rows::inline_chat::serialize_live_rows_at(
                 app,
                 120,
                 &std::collections::BTreeSet::new(),
@@ -265,11 +265,11 @@ fn lifecycle_reduced_motion_preserves_status_and_reset_restores_animation() {
 fn scheduled_welcome_rows(
     app: &mut App,
     now: Instant,
-) -> Option<crate::ui::inline_chat_rows::SerializedLiveRows> {
+) -> Option<crate::ui::rows::inline_chat::SerializedLiveRows> {
     schedule_animation_frame(app, now);
     std::mem::take(&mut app.surface_dirty.chat.repaint).then(|| {
         let width = app.chat_render.terminal_size().width;
-        crate::ui::inline_chat_rows::serialize_live_rows_at(
+        crate::ui::rows::inline_chat::serialize_live_rows_at(
             app,
             width,
             &std::collections::BTreeSet::new(),
@@ -291,7 +291,7 @@ fn lifecycle_scheduled_welcome_releases_final_rows_and_then_quiesces() {
         let (mut app, id) = test_support::welcome_lifecycle_app(base, true, motion);
         app.chat_render.observe_terminal_size(width, 34);
         app.surface_dirty.chat.repaint = false;
-        let initial = crate::ui::inline_chat_rows::serialize_live_rows_at(
+        let initial = crate::ui::rows::inline_chat::serialize_live_rows_at(
             &mut app,
             width,
             &std::collections::BTreeSet::new(),
