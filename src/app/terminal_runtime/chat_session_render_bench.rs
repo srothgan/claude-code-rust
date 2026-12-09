@@ -312,6 +312,7 @@ fn bench_run(f: &mut SessionFixture, lines: &[String]) -> ScenarioResult {
 
 const LIVE_KEYS: usize = 200;
 const LIVE_FRAMES: usize = 200;
+const EDIT_CARDS: usize = 5;
 
 /// Types `LIVE_KEYS` characters at a human cadence (100 ms apart on the input clock,
 /// above the paste burst threshold) and draws one frame after each key.
@@ -349,6 +350,54 @@ fn bench_spinner_frames(f: &mut SessionFixture) -> ScenarioResult {
     }
     result.wall = wall.elapsed();
     result
+}
+
+/// Starts a turn with `EDIT_CARDS` in-progress Edit cards, as when the model edits
+/// several files in parallel. Spinner frames then animate every card title.
+fn bench_start_parallel_edits(f: &mut SessionFixture) {
+    crate::app::events::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::SessionUpdate {
+            session_id: "test-session".into(),
+            update: crate::agent::model::SessionUpdate::AgentResponseStarted,
+        },
+    );
+    for card in 0..EDIT_CARDS {
+        let path = format!("src/bench/module_{card}.rs");
+        let new_text = (0..6)
+            .map(|line| format!("    let value_{line} = compute_{card}(input, {line});
+"))
+            .collect::<Vec<_>>()
+            .concat();
+        let id = format!("bench-edit-{card}");
+        let start = bench_line(&serde_json::json!({"type": "tool_call", "tool_call": {
+            "tool_call_id": id, "title": "Edit", "kind": "edit", "status": "in_progress",
+            "content": [], "locations": [],
+        }}));
+        let input = bench_line(
+            &serde_json::json!({"type": "tool_call_update", "tool_call_update": {
+                "tool_call_id": id, "fields": {
+                    "title": format!("Edit {path}"),
+                    "raw_input": {"file_path": path, "old_string": "todo!()", "new_string": new_text},
+                    "content": [{"type": "diff", "old_path": path, "new_path": path,
+                        "old": "todo!()", "new": new_text}],
+                },
+            }}),
+        );
+        for line in [start, input] {
+            let event =
+                crate::app::connect::decode_session_update_line(&line).expect("bench line");
+            crate::app::events::handle_client_event(&mut f.app, event);
+        }
+        let (mi, bi) = f.app.lookup_tool_call(&id).expect("bench edit card");
+        let tool = f.app.tool_call_at_mut(mi, bi).expect("bench edit card");
+        assert!(
+            tool.status == crate::agent::model::ToolCallStatus::InProgress
+                && !tool.content.is_empty(),
+            "bench edit card has no in-progress diff body"
+        );
+    }
+    f.settle();
 }
 
 /// Draws `LIVE_FRAMES` repaint requests with nothing changed, as the 16 ms loop does
@@ -440,6 +489,12 @@ fn live_area_scenarios(results: &mut Vec<serde_json::Value>) {
     bench_start_busy_turn(&mut f);
     let result = bench_spinner_frames(&mut f);
     results.push(result.json("spinner_busy", LIVE_FRAMES, 0));
+
+    let mut f = bench_fixture();
+    bench_seed_history(&mut f, HISTORY_TURNS);
+    bench_start_parallel_edits(&mut f);
+    let result = bench_spinner_frames(&mut f);
+    results.push(result.json("spinner_edits", LIVE_FRAMES, 0));
 
     let mut f = bench_fixture();
     bench_seed_history(&mut f, HISTORY_TURNS);

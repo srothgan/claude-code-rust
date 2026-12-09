@@ -1775,7 +1775,7 @@ fn render_canonical_tool_rows(
         && let Some(timing) =
             tc.output_metadata.as_ref().and_then(|metadata| metadata.timing.as_ref())
     {
-        rows.push(Line::from(Span::styled(
+        let elapsed = Line::from(Span::styled(
             format!(
                 "  {}{}",
                 if timing.source == crate::agent::model::ToolTimingSource::Progress {
@@ -1788,17 +1788,19 @@ fn render_canonical_tool_rows(
                 ))
             ),
             Style::default().fg(theme::DIM),
-        )));
+        ));
+        let uninterrupted = LayoutControl::uninterrupted();
+        rows.extend(super::wrap::wrap_lines_with_control(
+            &[elapsed],
+            render_context.width,
+            render_context.tool_render_context.control.unwrap_or(&uninterrupted),
+        ));
     }
     if interaction && finished {
         tc.cache.evict_cached_render();
     }
-    let uninterrupted = LayoutControl::uninterrupted();
-    super::wrap::wrap_lines_with_control(
-        &rows,
-        render_context.width,
-        render_context.tool_render_context.control.unwrap_or(&uninterrupted),
-    )
+    // Tool rows arrive as final physical rows; only the elapsed line is laid out here.
+    rows
 }
 
 pub(crate) fn assistant_role_label_line() -> Line<'static> {
@@ -1866,6 +1868,55 @@ mod tests {
     }
 
     use super::{LiveRowBoundaryKind, SerializedLiveRows, serialize_live_rows_now};
+
+    /// A spinner frame changes only tool titles, so its layout work must not grow with
+    /// the card bodies: each body is wrapped once per source revision and width.
+    #[test]
+    fn spinner_frames_lay_out_tool_titles_without_rewrapping_unchanged_bodies() {
+        fn edit_cards(body_lines: usize) -> App {
+            let mut app = App::test_default();
+            let blocks = (0..5)
+                .map(|card| {
+                    let mut tool = crate::app::test_support::named_tool_call_info(
+                        &format!("edit-{card}"),
+                        "Edit",
+                        model::ToolCallStatus::InProgress,
+                    );
+                    let source = (0..body_lines)
+                        .map(|line| {
+                            format!(
+                                "    let value_{line} = compute({line});
+"
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .concat();
+                    tool.content = vec![model::ToolCallContent::Diff(model::Diff::new(
+                        format!("src/file_{card}.rs"),
+                        source,
+                    ))];
+                    MessageBlock::ToolCall(Box::new(tool))
+                })
+                .collect();
+            app.push_message_tracked(assistant_blocks_message(blocks));
+            app
+        }
+        fn spinner_frame_layouts(app: &mut App) -> (Vec<String>, usize) {
+            app.spinner_frame = 0;
+            let cold = line_texts(&serialize_live_rows(app, 80));
+            app.spinner_frame = 1;
+            let (warm, work) =
+                crate::ui::wrap::test_work::measure(|| line_texts(&serialize_live_rows(app, 80)));
+            assert_ne!(cold, warm, "the spinner frame must reach the tool titles");
+            assert_eq!(cold.len(), warm.len());
+            (warm, work.layouts)
+        }
+
+        let (short_rows, short) = spinner_frame_layouts(&mut edit_cards(2));
+        let (long_rows, long) = spinner_frame_layouts(&mut edit_cards(7));
+        assert_eq!(long_rows.len(), short_rows.len() + 5 * 5, "bodies differ in size");
+        assert_eq!(short, long, "spinner frames re-wrapped unchanged tool bodies");
+    }
 
     use crate::agent::model;
     use crate::app::{
