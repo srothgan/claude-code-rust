@@ -799,7 +799,7 @@ fn request_picker_targets(
         custom_title: None,
         first_prompt: None,
     }];
-    crate::app::session_picker::open(app);
+    crate::app::dialogs::session_picker::open(app);
     crate::app::test_support::press(app, KeyCode::Right);
     assert!(
         matches!(rx.try_recv().unwrap().command,crate::agent::wire::BridgeCommand::GetRewindTargets { session_id } if session_id==session)

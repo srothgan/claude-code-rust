@@ -306,7 +306,7 @@ fn resume_picker_selects_the_current_session_when_present_and_a_listed_session_o
 
         assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::SessionPicker));
         let selected =
-            crate::app::session_picker::selected_session(&app).expect("listed selection");
+            crate::app::dialogs::session_picker::selected_session(&app).expect("listed selection");
         if sessions.contains(&"current-session") {
             assert_eq!(selected.session_id, "current-session");
         } else {

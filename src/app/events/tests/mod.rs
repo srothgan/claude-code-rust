@@ -3090,7 +3090,7 @@ fn show_config_slash_menu(app: &mut App) {
             secondary: Some("Open settings".into()),
         }],
         placeholder: None,
-        dialog: crate::app::dialog::DialogState::default(),
+        dialog: crate::app::dialogs::dialog::DialogState::default(),
     });
 }
 
@@ -3574,9 +3574,10 @@ fn trusted_view_accept_key_does_not_edit_chat_input() {
     app.input.set_text("seed");
     app.cwd_raw = dir.path().join("project").to_string_lossy().to_string();
     app.trust.preferences_path = Some(path);
-    app.trust.status = crate::app::trust::TrustStatus::Untrusted;
-    app.trust.project_key =
-        crate::app::trust::store::normalize_project_key(std::path::Path::new(&app.cwd_raw));
+    app.trust.status = crate::app::dialogs::trust::TrustStatus::Untrusted;
+    app.trust.project_key = crate::app::dialogs::trust::store::normalize_project_key(
+        std::path::Path::new(&app.cwd_raw),
+    );
 
     handle_terminal_event(
         &mut app,

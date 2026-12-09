@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::connect::{
+use crate::app::connect::{
     begin_resume_session, begin_resume_session_at, start_session_after_startup_picker,
 };
-use super::events::push_system_message_with_severity;
-use super::view;
-use super::{App, AppStatus, RecentSessionInfo, SessionPickerState, SystemSeverity};
+use crate::app::events::push_system_message_with_severity;
+use crate::app::view;
+use crate::app::{App, AppStatus, RecentSessionInfo, SessionPickerState, SystemSeverity};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(crate) fn open(app: &mut App) {
     app.session_picker = SessionPickerState::default();
     let current = app.session_runtime.session_id.as_ref().map(ToString::to_string);
     reconcile_selection(app, current.as_deref());
-    view::set_fullscreen_view(app, super::FullscreenView::SessionPicker);
+    view::set_fullscreen_view(app, crate::app::FullscreenView::SessionPicker);
 }
 
 pub(crate) fn session_title(session: &RecentSessionInfo) -> &str {
@@ -105,7 +105,7 @@ pub(crate) fn paste_search(app: &mut App, text: &str) -> bool {
 }
 
 pub fn handle_key(app: &mut App, key: KeyEvent) {
-    if super::input::keys::is_ctrl_char_shortcut(key, 'q') {
+    if crate::app::input::keys::is_ctrl_char_shortcut(key, 'q') {
         app.request_shutdown();
         return;
     }
@@ -120,7 +120,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
     }
 
     if matches!(key.code, KeyCode::Char(ch) if !ch.is_control())
-        && super::input::keys::is_printable_text_modifiers(key.modifiers)
+        && crate::app::input::keys::is_printable_text_modifiers(key.modifiers)
         || matches!((key.code, key.modifiers), (KeyCode::Backspace, KeyModifiers::NONE))
     {
         edit_query(app, |query| match key.code {

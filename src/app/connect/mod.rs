@@ -13,13 +13,13 @@ mod session_start;
 mod type_converters;
 
 use super::config::ConfigState;
+use super::dialogs::trust;
 use super::plugins::PluginsState;
 use super::settings;
 use super::state::{
     CacheMetrics, HistoryRetentionPolicy, HistoryRetentionStats, SdkInventoryState,
     SessionPickerState, SessionRuntimeState, StartupState, Transcript,
 };
-use super::trust;
 use super::view::SurfaceMode;
 use super::{App, AppStatus, FocusManager};
 use super::{SurfaceDirtyState, TerminalLifecycleState};

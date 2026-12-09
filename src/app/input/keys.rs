@@ -13,8 +13,8 @@ use crate::app::input::paste_burst::CharAction;
 use crate::app::platform::clipboard_image::{ClipboardRead, encode_clipboard_image};
 use crate::app::state::AutocompleteKind;
 use crate::app::{App, AppStatus, FocusOwner};
+use crate::app::{dialogs::permissions, dialogs::questions, input::mention, slash, subagent};
 use crate::app::{input::atoms, input::atoms::InputAtomKind};
-use crate::app::{input::mention, permissions, questions, slash, subagent};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -587,7 +587,7 @@ fn execute_interaction_action(
     key: KeyEvent,
 ) -> KeyOutcome {
     if crate::app::inline_interactions::has_focused_user_dialog(app) {
-        crate::app::user_dialog::execute_user_dialog_action(app, action, key)
+        crate::app::dialogs::user_dialog::execute_user_dialog_action(app, action, key)
     } else if questions::has_focused_question(app) {
         questions::execute_question_action(app, action, key)
     } else {

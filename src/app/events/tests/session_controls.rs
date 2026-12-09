@@ -362,7 +362,7 @@ async fn session_shortcuts_preserve_usable_file_and_slash_completion() {
 #[tokio::test(flavor = "current_thread")]
 async fn session_shortcuts_do_nothing_in_a_fullscreen_view() {
     let (mut app, mut commands) = session_app();
-    app.trust.status = crate::app::trust::TrustStatus::Trusted;
+    app.trust.status = crate::app::dialogs::trust::TrustStatus::Trusted;
     dispatch(&mut app, |app| crate::app::config::open(app).expect("trusted config action")).await;
     assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::Config));
     dispatch(&mut app, press_every_session_shortcut).await;

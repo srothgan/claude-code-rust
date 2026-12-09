@@ -103,7 +103,7 @@ pub(super) fn handle_sessions_listed_event(
 ) {
     let session_count = sessions.len();
     let pending_title_change = app.config.pending_session_title_change.take();
-    let selected_session_id = super::super::session_picker::selected_session(app)
+    let selected_session_id = crate::app::dialogs::session_picker::selected_session(app)
         .map(|session| session.session_id.clone());
     let had_pending_title_change = pending_title_change.is_some();
     app.recent_sessions = sessions
@@ -159,7 +159,7 @@ pub(super) fn handle_sessions_listed_event(
     if app.recent_sessions.is_empty() && !app.startup.session_picker_requested() {
         app.startup.complete_launch();
     }
-    super::super::session_picker::reconcile_selection(app, selected_session_id.as_deref());
+    crate::app::dialogs::session_picker::reconcile_selection(app, selected_session_id.as_deref());
     maybe_open_startup_session_picker(app);
     tracing::info!(
         target: crate::logging::targets::APP_SESSION,
@@ -381,7 +381,7 @@ fn recover_failed_startup_pick(app: &mut App) {
         && app.startup.first_connected_at().is_none()
         && app.session_runtime.session_id.is_none()
     {
-        super::super::session_picker::start_first_session(app);
+        crate::app::dialogs::session_picker::start_first_session(app);
     }
 }
 
@@ -752,19 +752,19 @@ pub(crate) fn maybe_open_startup_session_picker(app: &mut App) {
     }
 
     app.startup.resolve_session_picker();
-    let session_count = super::super::session_picker::picker_session_count(app);
+    let session_count = crate::app::dialogs::session_picker::picker_session_count(app);
     if session_count == 0 {
         push_system_message_with_severity(
             app,
             Some(SystemSeverity::Info),
             "No recent sessions found for this directory; continuing with a new session.",
         );
-        super::super::session_picker::start_first_session(app);
+        crate::app::dialogs::session_picker::start_first_session(app);
         super::super::view::set_chat_surface(app);
         return;
     }
 
-    super::super::session_picker::open(app);
+    crate::app::dialogs::session_picker::open(app);
 }
 
 #[cfg(test)]

@@ -107,7 +107,7 @@ pub fn handle_terminal_event(app: &mut App, event: Event) -> TerminalEventOutcom
     if matches!(&event, Event::Key(key) if should_dispatch_key_event(app, *key))
         || matches!(&event, Event::Paste(_) | Event::Mouse(_))
     {
-        super::questions::record_activity(app, super::input_event_now());
+        super::dialogs::questions::record_activity(app, super::input_event_now());
     }
     let outcome = match event {
         Event::Key(key) if should_dispatch_key_event(app, key) => dispatch_key_by_view(app, key),
@@ -267,11 +267,11 @@ fn dispatch_key_by_view(app: &mut App, key: crossterm::event::KeyEvent) -> Termi
             TerminalEventOutcome::handled(true)
         }
         SurfaceMode::Fullscreen(FullscreenView::Trusted) => {
-            super::trust::handle_key(app, key);
+            super::dialogs::trust::handle_key(app, key);
             TerminalEventOutcome::handled(true)
         }
         SurfaceMode::Fullscreen(FullscreenView::SessionPicker) => {
-            super::session_picker::handle_key(app, key);
+            super::dialogs::session_picker::handle_key(app, key);
             TerminalEventOutcome::handled(true)
         }
         SurfaceMode::Fullscreen(FullscreenView::Update) => {
@@ -315,7 +315,7 @@ fn dispatch_paste_by_view(app: &mut App, text: &str) -> bool {
         }
         SurfaceMode::Fullscreen(FullscreenView::Config) => super::config::handle_paste(app, text),
         SurfaceMode::Fullscreen(FullscreenView::SessionPicker) => {
-            super::session_picker::paste_search(app, text)
+            super::dialogs::session_picker::paste_search(app, text)
         }
         SurfaceMode::Fullscreen(
             FullscreenView::Trusted
@@ -522,7 +522,7 @@ fn handle_session_update(
             );
         }
         model::SessionUpdate::SessionTitleUpdate(title) => {
-            let selected = super::session_picker::selected_session(app)
+            let selected = super::dialogs::session_picker::selected_session(app)
                 .map(|session| session.session_id.clone());
             if let Some(id) = app.session_runtime.session_id.as_ref()
                 && let Some(listed) =
@@ -531,7 +531,7 @@ fn handle_session_update(
                 listed.custom_title.clone_from(&title);
             }
             app.session_runtime.session_title = title;
-            super::session_picker::reconcile_selection(app, selected.as_deref());
+            super::dialogs::session_picker::reconcile_selection(app, selected.as_deref());
         }
         model::SessionUpdate::PromptSuggestionUpdate(suggestion) => {
             app.session_runtime.prompt_suggestion =

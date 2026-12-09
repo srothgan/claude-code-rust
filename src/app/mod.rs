@@ -8,7 +8,7 @@ mod cache_policy;
 pub(crate) mod config;
 mod connect;
 pub(crate) mod copy;
-mod dialog;
+pub(crate) mod dialogs;
 pub(crate) mod diff_view;
 mod events;
 pub(crate) mod export;
@@ -17,13 +17,10 @@ pub(crate) mod footer;
 mod inline_interactions;
 pub mod input;
 mod lifecycle;
-mod permissions;
 pub(crate) mod platform;
 pub(crate) mod plugins;
 pub(crate) mod presentation;
-mod questions;
 mod service_status_check;
-pub(crate) mod session_picker;
 mod session_runtime;
 pub(crate) mod settings;
 pub(crate) mod slash;
@@ -33,12 +30,10 @@ pub(crate) mod tasks;
 pub(crate) mod terminal_runtime;
 #[cfg(test)]
 pub(crate) mod test_support;
-mod trust;
 #[cfg(test)]
-pub(crate) use trust::test_support as trust_test_support;
+pub(crate) use dialogs::trust::test_support as trust_test_support;
 pub(crate) mod update;
 pub(crate) mod usage;
-mod user_dialog;
 mod view;
 
 pub(crate) const AUTOCOMPLETE_VISIBLE_ROWS: usize = 5;
@@ -51,6 +46,7 @@ pub use cache_policy::{
 };
 pub use config::{ConfigHelpSection, ConfigState, ConfigTab};
 pub use connect::{PrestartedBridge, attach_prestarted_bridge, create_app, start_connection};
+pub use dialogs::trust::TrustSelection;
 pub use events::{handle_client_event, handle_terminal_event};
 pub use focus::{FocusManager, FocusOwner, FocusTarget};
 pub use input::InputState;
@@ -79,7 +75,6 @@ pub(crate) use state::{
     BtwRequestState, BtwRequests, PendingUserMessage, PendingUserMessageInsertError,
 };
 pub(crate) use state::{ComposerBlockReason, tool_call_info::ToolCallHistory};
-pub use trust::TrustSelection;
 pub use update::check::{automatic_update_action, start_update_check};
 pub use update::install::{run_update_install, run_update_worker, start_background_update_install};
 pub(crate) use update::prompt::actions_for as update_prompt_actions;
@@ -285,7 +280,7 @@ async fn run_tui_loop(
             app.tick_git_context(now);
             diff_view::poll(app);
             session_runtime::tick_context_usage_refresh(app, now);
-            questions::tick_idle_timeout(app, now);
+            dialogs::questions::tick_idle_timeout(app, now);
             app.tick_activity(now);
             if app.btw.expire_failed(now) {
                 app.request_active_surface_repaint();

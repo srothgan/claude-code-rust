@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{AUTOCOMPLETE_VISIBLE_ROWS, App, FocusTarget, dialog::DialogState};
+use super::{AUTOCOMPLETE_VISIBLE_ROWS, App, FocusTarget, dialogs::dialog::DialogState};
 
 const MAX_CANDIDATES: usize = 50;
 

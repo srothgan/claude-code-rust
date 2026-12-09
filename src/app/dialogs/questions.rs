@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::App;
-use super::inline_interactions::{
+use crate::agent::model;
+use crate::app::App;
+use crate::app::inline_interactions::{
     focus_next_inline_interaction, focused_interaction, focused_interaction_dirty_idx,
     focused_interaction_is_active, get_focused_interaction_tc, invalidate_if_changed,
     normalize_pending_interaction_queue, pop_next_valid_interaction_id,
 };
-use crate::agent::model;
 use crate::app::input::keymap::InteractionAction;
 use crate::app::input::keys::KeyOutcome;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
 
 /// Question activity and expiry belong to the rendered interaction, not app settings.
-pub(super) fn record_activity(app: &mut App, now: Instant) {
+pub(in crate::app) fn record_activity(app: &mut App, now: Instant) {
     if app.pending_interaction_ids.is_empty() {
         return;
     }
@@ -29,8 +29,8 @@ pub(super) fn record_activity(app: &mut App, now: Instant) {
     }
 }
 
-pub(super) fn tick_idle_timeout(app: &mut App, now: Instant) {
-    if app.surface_mode != super::SurfaceMode::Chat || !focused_interaction_is_active(app) {
+pub(in crate::app) fn tick_idle_timeout(app: &mut App, now: Instant) {
+    if app.surface_mode != crate::app::SurfaceMode::Chat || !focused_interaction_is_active(app) {
         record_activity(app, now);
         return;
     }
@@ -48,11 +48,11 @@ fn focused_question(app: &App) -> Option<&crate::app::InlineQuestion> {
     focused_interaction(app)?.pending_question.as_ref()
 }
 
-pub(super) fn has_focused_question(app: &App) -> bool {
+pub(in crate::app) fn has_focused_question(app: &App) -> bool {
     focused_question(app).is_some()
 }
 
-pub(super) fn focused_question_is_editing_notes(app: &App) -> bool {
+pub(in crate::app) fn focused_question_is_editing_notes(app: &App) -> bool {
     focused_question(app).is_some_and(|question| question.editing_notes)
 }
 
@@ -60,7 +60,7 @@ fn focused_question_option_count(app: &App) -> usize {
     focused_question(app).map_or(0, |question| question.prompt.options.len())
 }
 
-pub(super) fn execute_question_action(
+pub(in crate::app) fn execute_question_action(
     app: &mut App,
     action: InteractionAction,
     key: KeyEvent,
@@ -69,7 +69,7 @@ pub(super) fn execute_question_action(
     if !has_focused_question(app) || !focused_interaction_is_active(app) {
         return KeyOutcome::Ignored;
     }
-    record_activity(app, super::input_event_now());
+    record_activity(app, crate::app::input_event_now());
 
     if focused_question_is_editing_notes(app) {
         return execute_question_note_action(app, action, key);
@@ -190,7 +190,7 @@ fn execute_question_note_action(
     }
 }
 
-pub(super) fn handle_question_note_key(app: &mut App, key: KeyEvent) -> Option<KeyOutcome> {
+pub(in crate::app) fn handle_question_note_key(app: &mut App, key: KeyEvent) -> Option<KeyOutcome> {
     normalize_pending_interaction_queue(app);
     if !has_focused_question(app)
         || !focused_interaction_is_active(app)

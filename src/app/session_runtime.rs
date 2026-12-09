@@ -431,7 +431,7 @@ mod tests {
 
     fn assert_correlated_reload(folders: &[String], force: bool) {
         let (mut app, mut commands) = app_with_connection();
-        app.trust.status = crate::app::trust::TrustStatus::Trusted;
+        app.trust.status = crate::app::dialogs::trust::TrustStatus::Trusted;
         crate::app::config::open_tab(&mut app, crate::app::ConfigTab::Help).expect("open config");
         let installed = vec![crate::agent::types::SessionPlugin {
             name: "confirmed".into(),

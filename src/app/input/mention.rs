@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::app::{
-    AUTOCOMPLETE_VISIBLE_ROWS, App, FocusTarget, dialog::DialogState, input::file_index,
+    AUTOCOMPLETE_VISIBLE_ROWS, App, FocusTarget, dialogs::dialog::DialogState, input::file_index,
 };
 use std::time::{Duration, Instant};
 

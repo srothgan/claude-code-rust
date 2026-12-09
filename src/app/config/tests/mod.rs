@@ -194,7 +194,7 @@ fn open_rejects_untrusted_projects() {
     let mut app = App::test_default();
     app.settings_home_override = Some(dir.path().to_path_buf());
     app.cwd_raw = dir.path().to_string_lossy().to_string();
-    app.trust.status = crate::app::trust::TrustStatus::Untrusted;
+    app.trust.status = crate::app::dialogs::trust::TrustStatus::Untrusted;
 
     let err = open(&mut app).expect_err("open should be blocked");
 

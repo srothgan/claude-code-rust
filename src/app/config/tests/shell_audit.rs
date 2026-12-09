@@ -140,7 +140,7 @@ async fn reopening_config_refreshes_values_and_discards_stale_feedback_and_brows
             for replacement in [false, true] {
                 let mut h = fixture();
                 h.app.trust.preferences_path = Some(h.scratch.path().join("trust.json"));
-                crate::app::trust::accept(&mut h.app).unwrap();
+                crate::app::dialogs::trust::accept(&mut h.app).unwrap();
                 h.app.status = AppStatus::Ready;
                 seed(&mut h.app, SettingsScope::User, "language", json!("German"));
                 open_settings(&mut h).await;

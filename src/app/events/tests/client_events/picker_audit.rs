@@ -24,7 +24,8 @@ fn listed(app: &mut App, entries: &[(&str, &str)]) {
 }
 
 fn selected(app: &App) -> Option<&str> {
-    crate::app::session_picker::selected_session(app).map(|session| session.session_id.as_str())
+    crate::app::dialogs::session_picker::selected_session(app)
+        .map(|session| session.session_id.as_str())
 }
 
 fn screen(app: &mut App) -> Vec<String> {
@@ -229,7 +230,7 @@ fn open_beta(app: &mut App, filtered: bool) {
             ("hidden", "Other"),
         ],
     );
-    crate::app::session_picker::open(app);
+    crate::app::dialogs::session_picker::open(app);
     if filtered {
         handle_terminal_event(app, Event::Paste("feature".into()));
     }
@@ -303,7 +304,7 @@ fn target() -> model::RewindTarget {
 fn removing_an_inspected_session_discards_loaded_targets_and_rejects_its_late_response() {
     let (mut app, mut commands) = app_with_bridge_connection();
     listed(&mut app, &[("inspected", "Inspected session")]);
-    crate::app::session_picker::open(&mut app);
+    crate::app::dialogs::session_picker::open(&mut app);
     key(&mut app, KeyCode::Right);
     assert_eq!(
         commands.try_recv().unwrap().command,
@@ -347,7 +348,7 @@ fn live_title_changes_retain_the_selected_session_when_an_earlier_filtered_resul
     let (mut app, mut commands) = app_with_bridge_connection();
     app.session_runtime.session_id = Some("active".into());
     listed(&mut app, &[("active", "Feature active"), ("chosen", "Feature chosen")]);
-    crate::app::session_picker::open(&mut app);
+    crate::app::dialogs::session_picker::open(&mut app);
     handle_terminal_event(&mut app, Event::Paste("feature".into()));
     key(&mut app, KeyCode::Down);
     assert_eq!(selected(&app), Some("chosen"));

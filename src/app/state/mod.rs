@@ -87,6 +87,7 @@ mod prelude {
     pub(super) use crate::agent::events::ClientEvent;
     pub(super) use crate::agent::model;
     pub(super) use crate::app::config::ConfigState;
+    pub(super) use crate::app::dialogs::trust::TrustState;
     pub(super) use crate::app::focus::{FocusContext, FocusManager, FocusOwner, FocusTarget};
     pub(super) use crate::app::inline_interactions::{
         clear_inline_interaction_focus, focus_next_inline_interaction,
@@ -103,7 +104,6 @@ mod prelude {
     pub(super) use crate::app::plugins::PluginsState;
     pub(super) use crate::app::slash;
     pub(super) use crate::app::subagent;
-    pub(super) use crate::app::trust::TrustState;
     pub(super) use crate::app::view::SurfaceMode;
     pub(super) use crate::app::{
         ChatPurgeReplayOptions, SurfaceDirtyState, TerminalLifecycleState,

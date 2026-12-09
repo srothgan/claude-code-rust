@@ -7,19 +7,19 @@
 //! anchored on a tool call. Vertical navigation moves the selection within the
 //! dialog's options; `Confirm` sends the chosen option, `Cancel` declines.
 
-use super::inline_interactions::{
+use crate::agent::model;
+use crate::app::inline_interactions::{
     clear_inline_interaction_focus, focus_next_inline_interaction, focused_interaction_id,
     has_focused_user_dialog, pop_next_valid_interaction_id,
 };
-use super::{App, MessageBlock};
-use crate::agent::model;
 use crate::app::input::keymap::InteractionAction;
 use crate::app::input::keys::KeyOutcome;
+use crate::app::{App, MessageBlock};
 use crossterm::event::KeyEvent;
 
 const EDIT_PROMPT_OPTION_ID: &str = "edit_prompt";
 
-pub(super) fn execute_user_dialog_action(
+pub(in crate::app) fn execute_user_dialog_action(
     app: &mut App,
     action: InteractionAction,
     _key: KeyEvent,

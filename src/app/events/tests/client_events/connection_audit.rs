@@ -265,11 +265,11 @@ fn connection_reconciles_trust_against_the_new_directorys_independent_saved_appr
     let (mut app, _commands) = fixture(home.path());
     app.trust.preferences_path = Some(preferences(home.path(), &[&old]));
     handle_client_event(&mut app, connection("old-project-session", &old));
-    assert_eq!(app.trust.status, crate::app::trust::TrustStatus::Trusted);
+    assert_eq!(app.trust.status, crate::app::dialogs::trust::TrustStatus::Trusted);
     let saved = std::fs::read(app.trust.preferences_path.as_ref().unwrap()).unwrap();
     handle_client_event(&mut app, connection("unapproved-project-session", &new));
     assert_eq!(app.cwd_raw, new.to_string_lossy());
-    assert_eq!(app.trust.status, crate::app::trust::TrustStatus::Untrusted);
+    assert_eq!(app.trust.status, crate::app::dialogs::trust::TrustStatus::Untrusted);
     assert_eq!(
         std::fs::read(app.trust.preferences_path.as_ref().unwrap()).unwrap(),
         saved,
@@ -277,7 +277,7 @@ fn connection_reconciles_trust_against_the_new_directorys_independent_saved_appr
     );
     preferences(home.path(), &[&old, &new]);
     handle_client_event(&mut app, connection("approved-project-session", &new));
-    assert_eq!(app.trust.status, crate::app::trust::TrustStatus::Trusted);
+    assert_eq!(app.trust.status, crate::app::dialogs::trust::TrustStatus::Trusted);
 }
 
 #[test]

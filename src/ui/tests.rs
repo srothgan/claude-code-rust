@@ -40,7 +40,7 @@ fn fullscreen_dispatch_renders_the_selected_views_own_data_and_controls() {
             file_size_bytes: 1,
             last_modified_ms: 0,
         }];
-        crate::app::session_picker::open(&mut app);
+        crate::app::dialogs::session_picker::open(&mut app);
         app.update_prompt = Some(UpdatePromptState {
             current_version: "7.2.1".into(),
             latest_version: "9.4.8".into(),

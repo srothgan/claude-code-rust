@@ -807,12 +807,12 @@ fn cancelling_resume_search_preserves_the_current_session_and_draft() {
     app.recent_sessions = vec![recent("match-a", "Audit matching"), recent("unrelated", "Other")];
     app.input.set_text("unfinished \u{754c}\nsecond line");
     app.input.set_cursor(1, 3);
-    crate::app::session_picker::open(&mut app);
-    assert_eq!(crate::app::session_picker::picker_session_count(&app), 2);
+    crate::app::dialogs::session_picker::open(&mut app);
+    assert_eq!(crate::app::dialogs::session_picker::picker_session_count(&app), 2);
     handle_terminal_event(&mut app, Event::Paste("Audit matching".into()));
     assert_eq!(app.session_picker.query, "Audit matching");
     assert_eq!(
-        crate::app::session_picker::picker_sessions(&app)
+        crate::app::dialogs::session_picker::picker_sessions(&app)
             .map(|s| s.session_id.as_str())
             .collect::<Vec<_>>(),
         ["match-a"]

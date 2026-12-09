@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::App;
-use super::inline_interactions::{
+use crate::agent::model;
+use crate::agent::model::PermissionOptionKind;
+use crate::app::App;
+use crate::app::inline_interactions::{
     clear_inline_interaction_focus, focus_next_inline_interaction, focused_interaction,
     focused_interaction_dirty_idx, focused_interaction_is_active, get_focused_interaction_tc,
     handle_interaction_focus_cycle, invalidate_if_changed, normalize_pending_interaction_queue,
     pop_next_valid_interaction_id,
 };
-use crate::agent::model;
-use crate::agent::model::PermissionOptionKind;
 use crate::app::input::keymap::InteractionAction;
 use crate::app::input::keys::KeyOutcome;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -57,7 +57,7 @@ fn option_is_reject_fallback(option: &model::PermissionOption) -> bool {
     reject_like && !allow_like
 }
 
-pub(super) fn focused_permission_is_plan_approval(app: &App) -> bool {
+pub(in crate::app) fn focused_permission_is_plan_approval(app: &App) -> bool {
     focused_permission(app).is_some_and(|pending| {
         pending.options.iter().any(|opt| {
             matches!(opt.kind, PermissionOptionKind::PlanApprove | PermissionOptionKind::PlanReject)
@@ -69,7 +69,7 @@ fn focused_permission_option_count(app: &App) -> usize {
     focused_permission(app).map_or(0, |permission| permission.options.len())
 }
 
-pub(super) fn execute_permission_action(
+pub(in crate::app) fn execute_permission_action(
     app: &mut App,
     action: InteractionAction,
     key: KeyEvent,

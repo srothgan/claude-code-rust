@@ -860,7 +860,7 @@ fn handle_resume_submit(app: &mut App) -> bool {
     if require_connection(app, "Cannot open resume picker: not connected yet.").is_none() {
         return true;
     }
-    crate::app::session_picker::open(app);
+    crate::app::dialogs::session_picker::open(app);
     true
 }
 
