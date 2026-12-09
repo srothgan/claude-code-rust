@@ -53,7 +53,7 @@ mod prelude {
     pub(super) use super::tabs::{ConfigHelpSection, ConfigTab};
     pub(super) use super::{edit, help, mcp};
     pub(super) use crate::app::App;
-    pub(super) use crate::app::dialog::DialogState;
+    pub(super) use crate::app::dialogs::dialog::DialogState;
     pub(super) use crate::app::view::{self, FullscreenView, SurfaceMode};
     pub(super) use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     pub(super) use serde_json::Value;

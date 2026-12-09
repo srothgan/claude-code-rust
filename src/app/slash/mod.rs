@@ -16,7 +16,7 @@ mod navigation;
 
 use super::{
     App, AppStatus, ChatMessage, MessageBlock, MessageRole, SystemSeverity, TextBlock,
-    dialog::DialogState,
+    dialogs::dialog::DialogState,
 };
 use crate::agent::model;
 use crate::app::events::push_submission_feedback;

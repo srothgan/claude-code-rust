@@ -8,7 +8,7 @@ use super::session_reset::{ChatResetKind, load_resume_history, reset_for_new_ses
 use crate::agent::client::AgentConnection;
 use crate::agent::events::ServiceStatusSeverity;
 use crate::agent::model;
-use crate::error::AppError;
+use crate::support::error::AppError;
 use std::rc::Rc;
 
 const TURN_ERROR_INPUT_LOCK_HINT: &str =
@@ -76,7 +76,7 @@ pub(super) fn handle_connected_client_event(app: &mut App, event: ConnectedEvent
     maybe_emit_fast_mode_disabled_notice(app, None);
     clear_pending_command(app);
     app.clear_pending_session_resume();
-    crate::app::file_index::restart(app);
+    crate::app::input::file_index::restart(app);
     app.rebuild_chat_focus_from_state();
     crate::app::config::refresh_runtime_tabs_for_session_change(app);
     maybe_open_startup_session_picker(app);
@@ -103,7 +103,7 @@ pub(super) fn handle_sessions_listed_event(
 ) {
     let session_count = sessions.len();
     let pending_title_change = app.config.pending_session_title_change.take();
-    let selected_session_id = super::super::session_picker::selected_session(app)
+    let selected_session_id = crate::app::dialogs::session_picker::selected_session(app)
         .map(|session| session.session_id.clone());
     let had_pending_title_change = pending_title_change.is_some();
     app.recent_sessions = sessions
@@ -159,7 +159,7 @@ pub(super) fn handle_sessions_listed_event(
     if app.recent_sessions.is_empty() && !app.startup.session_picker_requested() {
         app.startup.complete_launch();
     }
-    super::super::session_picker::reconcile_selection(app, selected_session_id.as_deref());
+    crate::app::dialogs::session_picker::reconcile_selection(app, selected_session_id.as_deref());
     maybe_open_startup_session_picker(app);
     tracing::info!(
         target: crate::logging::targets::APP_SESSION,
@@ -381,7 +381,7 @@ fn recover_failed_startup_pick(app: &mut App) {
         && app.startup.first_connected_at().is_none()
         && app.session_runtime.session_id.is_none()
     {
-        super::super::session_picker::start_first_session(app);
+        crate::app::dialogs::session_picker::start_first_session(app);
     }
 }
 
@@ -544,7 +544,7 @@ pub(super) fn handle_session_replaced_event(app: &mut App, event: SessionReplace
         app.input.set_text(restored_input);
     }
     app.clear_pending_session_resume();
-    crate::app::file_index::restart(app);
+    crate::app::input::file_index::restart(app);
     crate::app::config::refresh_runtime_tabs_for_session_change(app);
     // After session replacement, terminal scrollback is stale. Rebuild from
     // app.transcript.messages(), which was rebuilt only from bridge-reported session history.
@@ -736,7 +736,8 @@ fn sync_welcome_cwd(app: &mut App) {
 pub(super) fn apply_session_cwd(app: &mut App, cwd_raw: String) {
     app.cwd_raw = cwd_raw;
     let home = app.settings_home_override.clone().or_else(dirs::home_dir);
-    app.cwd = super::super::cwd::display(std::path::Path::new(&app.cwd_raw), home.as_deref());
+    app.cwd =
+        crate::app::platform::cwd::display(std::path::Path::new(&app.cwd_raw), home.as_deref());
     app.sync_git_context();
     sync_welcome_cwd(app);
     app.reconcile_trust_state_from_preferences_and_cwd();
@@ -751,19 +752,19 @@ pub(crate) fn maybe_open_startup_session_picker(app: &mut App) {
     }
 
     app.startup.resolve_session_picker();
-    let session_count = super::super::session_picker::picker_session_count(app);
+    let session_count = crate::app::dialogs::session_picker::picker_session_count(app);
     if session_count == 0 {
         push_system_message_with_severity(
             app,
             Some(SystemSeverity::Info),
             "No recent sessions found for this directory; continuing with a new session.",
         );
-        super::super::session_picker::start_first_session(app);
+        crate::app::dialogs::session_picker::start_first_session(app);
         super::super::view::set_chat_surface(app);
         return;
     }
 
-    super::super::session_picker::open(app);
+    crate::app::dialogs::session_picker::open(app);
 }
 
 #[cfg(test)]
@@ -937,13 +938,13 @@ mod tests {
     fn wait_for(app: &mut App, timeout: Duration, mut predicate: impl FnMut(&App) -> bool) {
         let start = Instant::now();
         while start.elapsed() < timeout {
-            crate::app::file_index::drain_events(app);
+            crate::app::input::file_index::drain_events(app);
             if predicate(app) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        crate::app::file_index::drain_events(app);
+        crate::app::input::file_index::drain_events(app);
         assert!(predicate(app), "condition not met before timeout");
     }
 
@@ -985,7 +986,7 @@ mod tests {
             assert_eq!(app.input.text(), "next unsent draft");
             assert!(app.composer_access().can_submit());
             assert!(rx.try_recv().is_err());
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             expect_session_prompt(&mut rx, "session-1", "next unsent draft", &[], &[]);
         }
     }
@@ -1019,14 +1020,14 @@ mod tests {
             press(&mut app, crossterm::event::KeyCode::Tab);
             assert_eq!(app.input.text(), "@'after.rs' ");
             press(&mut app, crossterm::event::KeyCode::Char('!'));
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             expect_session_prompt(&mut rx, "new-root", "@'after.rs' !", &[], &[]);
         }
     }
 
     fn select_root_candidate(app: &mut App, query: &str, expected: &str) {
         app.input.set_text(query);
-        crate::app::mention::sync_with_cursor(app);
+        crate::app::input::mention::sync_with_cursor(app);
         wait_for(app, Duration::from_secs(5), |app| {
             app.mention
                 .as_ref()
@@ -1039,7 +1040,7 @@ mod tests {
         use crate::app::test_support::*;
         let (mut app, mut rx) = app_with_connection();
         app.input.set_text("Original user source");
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         expect_session_prompt(&mut rx, "session-1", "Original user source", &[], &[]);
         deliver_update(
             &mut app,
@@ -1176,7 +1177,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert!(app.composer_access().can_submit());
         assert!(app.transcript.messages().iter().any(|m|m.blocks.iter().any(|b|matches!(b,crate::app::MessageBlock::Text(t) if t.text == "Original answer preserved"))));
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         expect_session_prompt(&mut rx, "session-1", "Unsent next draft", &[], &[]);
     }
 }

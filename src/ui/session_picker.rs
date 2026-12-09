@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::theme;
-use crate::app::session_picker::{picker_sessions, session_title};
+use crate::app::dialogs::session_picker::{picker_sessions, session_title};
 
 const SESSION_DESCRIPTION: &str =
     "Recent sessions for this project. Search by name, ID, or branch.";
@@ -64,7 +64,7 @@ fn render_at(frame: &mut Frame, app: &mut App, now: SystemTime) {
         chunks[1],
     );
     if !selecting_turn {
-        let matching = crate::app::session_picker::picker_session_count(app);
+        let matching = crate::app::dialogs::session_picker::picker_session_count(app);
         frame.render_widget(
             Paragraph::new(format!(
                 "Search: {}  ({matching}/{})",
@@ -100,7 +100,7 @@ fn render_body(frame: &mut Frame, area: Rect, app: &mut App, now: SystemTime) {
                 .wrap(Wrap { trim: false }),
             area,
         );
-    } else if selecting_turn && crate::app::session_picker::picker_turn_count(app) == 0 {
+    } else if selecting_turn && crate::app::dialogs::session_picker::picker_turn_count(app) == 0 {
         frame.render_widget(
             Paragraph::new("No resumable user messages found in this session.")
                 .style(Style::default().fg(theme::DIM))
@@ -111,14 +111,14 @@ fn render_body(frame: &mut Frame, area: Rect, app: &mut App, now: SystemTime) {
         render_turn_reader(frame, area, app);
     } else if selecting_turn {
         render_turn_list(frame, area, app);
-    } else if crate::app::session_picker::startup_picker_is_loading(app) {
+    } else if crate::app::dialogs::session_picker::startup_picker_is_loading(app) {
         frame.render_widget(
             Paragraph::new("Loading recent sessions...")
                 .style(Style::default().fg(theme::DIM))
                 .wrap(Wrap { trim: false }),
             area,
         );
-    } else if crate::app::session_picker::picker_session_count(app) == 0 {
+    } else if crate::app::dialogs::session_picker::picker_session_count(app) == 0 {
         frame.render_widget(
             Paragraph::new(if app.recent_sessions.is_empty() {
                 "No recent sessions found for this directory."
@@ -247,7 +247,7 @@ fn render_turn_list(frame: &mut Frame, area: Rect, app: &mut App) {
 
 fn render_session_list(frame: &mut Frame, area: Rect, app: &mut App, now: SystemTime) {
     let visible_count = usize::from((area.height / 2).max(1));
-    let session_count = crate::app::session_picker::picker_session_count(app);
+    let session_count = crate::app::dialogs::session_picker::picker_session_count(app);
     let max_offset = session_count.saturating_sub(visible_count);
     app.session_picker.scroll_offset = app.session_picker.scroll_offset.min(max_offset);
     if app.session_picker.selected < app.session_picker.scroll_offset {
@@ -323,7 +323,7 @@ fn session_line(width: u16, left: &str, base_style: Style, selected: bool) -> Li
 }
 
 fn footer_text(app: &App) -> &'static str {
-    if crate::app::session_picker::startup_picker_is_loading(app) {
+    if crate::app::dialogs::session_picker::startup_picker_is_loading(app) {
         "Preparing session picker | Ctrl+Q to quit"
     } else if app.session_picker.turn_reading {
         "Up/Down scroll | Enter to fork before message | Left/Esc back to messages | Ctrl+Q to quit"
@@ -422,7 +422,7 @@ mod tests {
     fn startup_loading_clears_stale_rows_and_ready_inventory_restores_controls() {
         let mut app = App::test_default();
         app.recent_sessions = vec![session("stale-id", "Stale title")];
-        crate::app::session_picker::open(&mut app);
+        crate::app::dialogs::session_picker::open(&mut app);
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         redraw(&mut terminal, &mut app);
         assert_session_pair(terminal.backend().buffer(), "Stale title", "stale-id", true, false);
@@ -444,7 +444,7 @@ mod tests {
         assert!(rows(terminal.backend().buffer()).iter().any(|r| r.contains("Enter to resume")));
         app.startup.resolve_session_picker();
         app.recent_sessions.clear();
-        crate::app::session_picker::open(&mut app);
+        crate::app::dialogs::session_picker::open(&mut app);
         redraw(&mut terminal, &mut app);
         let empty = rows(terminal.backend().buffer());
         assert!(row_with(&empty, "No recent sessions") < row_with(&empty, "Esc close"));
@@ -459,7 +459,7 @@ mod tests {
         let mut app = App::test_default();
         app.recent_sessions =
             (1..=24).map(|i| session(&format!("id-{i:03}"), &format!("TITLE_{i:03}"))).collect();
-        crate::app::session_picker::open(&mut app);
+        crate::app::dialogs::session_picker::open(&mut app);
         let mut terminal = Terminal::new(TestBackend::new(80, 17)).unwrap();
         for (width, height, code, title, id) in [
             (80, 17, crossterm::event::KeyCode::End, "TITLE_024", "id-024"),
@@ -490,8 +490,8 @@ mod tests {
         app.recent_sessions[2].first_prompt = Some("Target Beta".into());
         app.recent_sessions[2].git_branch = Some("branch-beta".into());
         app.session_runtime.session_id = Some("beta-id".into());
-        crate::app::session_picker::open(&mut app);
-        crate::app::session_picker::paste_search(&mut app, "target");
+        crate::app::dialogs::session_picker::open(&mut app);
+        crate::app::dialogs::session_picker::paste_search(&mut app, "target");
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         let mut previous_colors = None;
         for (code, selected) in [
@@ -534,10 +534,10 @@ mod tests {
     fn empty_search_results_clear_previous_session_rows_and_show_recovery_controls() {
         let mut app = App::test_default();
         app.recent_sessions = vec![session("s1", "First Session")];
-        crate::app::session_picker::open(&mut app);
+        crate::app::dialogs::session_picker::open(&mut app);
         let mut terminal = Terminal::new(TestBackend::new(80, 16)).expect("terminal");
         terminal.draw(|frame| render(frame, &mut app)).expect("initial draw");
-        crate::app::session_picker::paste_search(&mut app, "missing");
+        crate::app::dialogs::session_picker::paste_search(&mut app, "missing");
         terminal.draw(|frame| render(frame, &mut app)).expect("filtered draw");
         let rows = terminal
             .backend()
@@ -561,7 +561,7 @@ mod tests {
             let mut app = App::test_default();
             app.recent_sessions = vec![session("long-id", &title)];
             app.session_runtime.session_id = Some("long-id".into());
-            crate::app::session_picker::open(&mut app);
+            crate::app::dialogs::session_picker::open(&mut app);
             let mut terminal = Terminal::new(TestBackend::new(width, 100)).unwrap();
             redraw(&mut terminal, &mut app);
             let b = terminal.backend().buffer();
@@ -762,7 +762,7 @@ mod tests {
         assert!(!shown.iter().any(|r| r.contains("unavailable") || r.contains("No resumable")));
     }
     fn key(app: &mut App, code: crossterm::event::KeyCode) {
-        crate::app::session_picker::handle_key(
+        crate::app::dialogs::session_picker::handle_key(
             app,
             crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE),
         );
@@ -890,7 +890,7 @@ mod tests {
             vec![session("minute-id", "Minute session"), session("day-id", "Day session")];
         app.recent_sessions[0].last_modified_ms = 999_940_000;
         app.recent_sessions[1].last_modified_ms = 823_600_000;
-        crate::app::session_picker::open(&mut app);
+        crate::app::dialogs::session_picker::open(&mut app);
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal.draw(|f| super::render_at(f, &mut app, now)).unwrap();
         let b = terminal.backend().buffer();

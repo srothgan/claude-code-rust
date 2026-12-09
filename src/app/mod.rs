@@ -1,60 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
-pub(crate) mod activity;
 pub(crate) mod agents;
 pub(crate) mod auth;
-mod btw;
 mod cache_policy;
-pub(crate) mod claude_cli;
-pub(crate) mod clipboard;
-pub(crate) mod clipboard_image;
 pub(crate) mod config;
 mod connect;
 pub(crate) mod copy;
-mod cwd;
-mod dialog;
+pub(crate) mod dialogs;
 pub(crate) mod diff_view;
 mod events;
 pub(crate) mod export;
-pub(crate) mod file_index;
 mod focus;
 pub(crate) mod footer;
-mod git_context;
 mod inline_interactions;
-pub(crate) mod input;
-pub(crate) mod input_atoms;
-mod input_clock;
-mod input_submit;
-pub mod keymap;
-mod keys;
+pub mod input;
 mod lifecycle;
-pub(crate) mod mention;
-mod notify;
-pub(crate) mod paste_burst;
-mod permissions;
+pub(crate) mod platform;
 pub(crate) mod plugins;
 pub(crate) mod presentation;
-mod questions;
 mod service_status_check;
-pub(crate) mod session_picker;
-mod session_runtime;
+pub(crate) mod session;
 pub(crate) mod settings;
 pub(crate) mod slash;
 mod state;
-pub(crate) mod subagent;
-mod tab_title;
-pub(crate) mod tasks;
 pub(crate) mod terminal_runtime;
 #[cfg(test)]
 pub(crate) mod test_support;
-mod trust;
 #[cfg(test)]
-pub(crate) use trust::test_support as trust_test_support;
-pub(crate) mod update_check;
-mod update_install;
-mod update_prompt;
+pub(crate) use dialogs::trust::test_support as trust_test_support;
+pub(crate) mod update;
 pub(crate) mod usage;
-mod user_dialog;
 mod view;
 
 pub(crate) const AUTOCOMPLETE_VISIBLE_ROWS: usize = 5;
@@ -67,6 +42,7 @@ pub use cache_policy::{
 };
 pub use config::{ConfigHelpSection, ConfigState, ConfigTab};
 pub use connect::{PrestartedBridge, attach_prestarted_bridge, create_app, start_connection};
+pub use dialogs::trust::TrustSelection;
 pub use events::{handle_client_event, handle_terminal_event};
 pub use focus::{FocusManager, FocusOwner, FocusTarget};
 pub use input::InputState;
@@ -95,10 +71,9 @@ pub(crate) use state::{
     BtwRequestState, BtwRequests, PendingUserMessage, PendingUserMessageInsertError,
 };
 pub(crate) use state::{ComposerBlockReason, tool_call_info::ToolCallHistory};
-pub use trust::TrustSelection;
-pub use update_check::{automatic_update_action, start_update_check};
-pub use update_install::{run_update_install, run_update_worker, start_background_update_install};
-pub(crate) use update_prompt::actions_for as update_prompt_actions;
+pub use update::check::{automatic_update_action, start_update_check};
+pub use update::install::{run_update_install, run_update_worker, start_background_update_install};
+pub(crate) use update::prompt::actions_for as update_prompt_actions;
 pub use view::{FullscreenView, SurfaceMode};
 
 use crate::agent::events::ClientEvent;
@@ -272,9 +247,9 @@ async fn run_tui_loop(
         }
 
         if !app.shutdown_requested() {
-            file_index::drain_events(app);
-            update_install::maybe_emit_failure_notice(app);
-            input_submit::maybe_submit_initial_prompt(app);
+            input::file_index::drain_events(app);
+            update::install::maybe_emit_failure_notice(app);
+            input::submit::maybe_submit_initial_prompt(app);
         }
 
         let now = Instant::now();
@@ -300,8 +275,8 @@ async fn run_tui_loop(
         if !app.shutdown_requested() {
             app.tick_git_context(now);
             diff_view::poll(app);
-            session_runtime::tick_context_usage_refresh(app, now);
-            questions::tick_idle_timeout(app, now);
+            session::runtime::tick_context_usage_refresh(app, now);
+            dialogs::questions::tick_idle_timeout(app, now);
             app.tick_activity(now);
             if app.btw.expire_failed(now) {
                 app.request_active_surface_repaint();
@@ -334,11 +309,11 @@ async fn run_tui_loop(
         // Phase 3: advance layout and render only when something visible changed.
         is_animating = schedule_animation_frame(app, now);
         if is_animating {
-            tab_title::update_tab_title(app);
+            platform::tab_title::update_tab_title(app);
         }
         // Update tab title on non-animating state transitions (Ready, Error).
         if !is_animating && app.surface_dirty.active_surface_needs_draw(app.terminal_lifecycle) {
-            tab_title::update_tab_title(app);
+            platform::tab_title::update_tab_title(app);
         }
         update_pending_surface(app, terminal_runtime)?;
 
@@ -417,10 +392,12 @@ async fn finish_shutdown_render(
 fn handle_runtime_command(
     app: &mut App,
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
-    command: Option<keys::RuntimeCommand>,
+    command: Option<input::keys::RuntimeCommand>,
 ) -> anyhow::Result<()> {
     match command {
-        Some(keys::RuntimeCommand::SuspendProcess) => suspend_tui_process(app, terminal_runtime),
+        Some(input::keys::RuntimeCommand::SuspendProcess) => {
+            suspend_tui_process(app, terminal_runtime)
+        }
         None => Ok(()),
     }
 }
@@ -438,7 +415,7 @@ fn suspend_tui_process(
     app: &mut App,
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
 ) -> anyhow::Result<()> {
-    tab_title::restore_tab_title(&app.cwd_raw);
+    platform::tab_title::restore_tab_title(&app.cwd_raw);
     terminal_runtime.restore(app);
 
     #[cfg(unix)]
@@ -451,7 +428,7 @@ fn suspend_tui_process(
     let resumed_runtime = terminal_runtime::TerminalRuntime::bootstrap_with_input_reader(app)
         .context("failed to restore terminal after process resume")?;
     *terminal_runtime = resumed_runtime;
-    tab_title::update_tab_title(app);
+    platform::tab_title::update_tab_title(app);
     app.request_active_surface_repaint();
 
     suspend_result
@@ -571,7 +548,7 @@ fn restore_terminal_after_shutdown(
     app: &mut App,
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
 ) {
-    tab_title::restore_tab_title(&app.cwd_raw);
+    platform::tab_title::restore_tab_title(&app.cwd_raw);
     terminal_runtime.restore(app);
 }
 
@@ -704,14 +681,14 @@ async fn wait_for_shutdown_signal() -> std::io::Result<()> {
 
 /// Read one monotonic time source for routed input and interaction activity.
 fn input_event_now() -> Instant {
-    input_clock::now()
+    input::clock::now()
 }
 
 fn handle_terminal_input(
     app: &mut App,
     captured: terminal_runtime::CapturedTerminalEvent,
 ) -> events::TerminalEventOutcome {
-    let _time = input_clock::EventTime::enter(captured.received_at, input_event_now());
+    let _time = input::clock::EventTime::enter(captured.received_at, input_event_now());
     if matches!(&captured.event, crossterm::event::Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press)
     {
         crate::perf_trace::key_input(captured.received_at);
@@ -730,13 +707,13 @@ fn flush_held_input(app: &mut App) -> bool {
 }
 
 /// Apply buffered input through the shared timer and non-character action owner.
-fn apply_paste_burst_flush(app: &mut App, action: paste_burst::FlushAction) {
+fn apply_paste_burst_flush(app: &mut App, action: input::paste_burst::FlushAction) {
     match action {
-        paste_burst::FlushAction::EmitChar(ch) => {
+        input::paste_burst::FlushAction::EmitChar(ch) => {
             let _ = app.input.textarea_insert_char(ch);
             slash::sync_with_cursor(app);
         }
-        paste_burst::FlushAction::EmitPaste(text) => app.queue_paste_text(&text),
+        input::paste_burst::FlushAction::EmitPaste(text) => app.queue_paste_text(&text),
     }
     app.request_active_surface_repaint();
 }
@@ -911,7 +888,7 @@ fn finalize_deferred_submit(app: &mut App) {
         return;
     };
     app.input.restore_snapshot(snapshot);
-    input_submit::submit_input(app);
+    input::submit::submit_input(app);
 }
 
 #[cfg(test)]

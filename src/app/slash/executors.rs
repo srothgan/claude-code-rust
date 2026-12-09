@@ -104,7 +104,7 @@ fn handle_btw_submit(app: &mut App, text: &str) -> bool {
         return true;
     }
 
-    crate::app::btw::dispatch_next(app);
+    crate::app::session::btw::dispatch_next(app);
     true
 }
 
@@ -117,7 +117,7 @@ fn handle_cancel_submit(app: &mut App) -> bool {
     if !matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
         return true;
     }
-    if let Err(message) = crate::app::input_submit::request_cancel(app) {
+    if let Err(message) = crate::app::input::submit::request_cancel(app) {
         push_system_message(app, format!("Failed to run /cancel: {message}"));
     }
     true
@@ -134,7 +134,7 @@ fn handle_compact_submit(app: &mut App) -> bool {
         return true;
     }
 
-    app.begin_turn_activity(crate::app::activity::now());
+    app.begin_turn_activity(crate::app::session::activity::now());
     app.turn.compaction.begin_manual();
     false
 }
@@ -860,7 +860,7 @@ fn handle_resume_submit(app: &mut App) -> bool {
     if require_connection(app, "Cannot open resume picker: not connected yet.").is_none() {
         return true;
     }
-    crate::app::session_picker::open(app);
+    crate::app::dialogs::session_picker::open(app);
     true
 }
 

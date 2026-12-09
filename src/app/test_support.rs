@@ -140,13 +140,13 @@ pub(crate) fn set_tool_scope(app: &mut super::App, id: &str, scope: super::ToolC
 
 pub(crate) struct EventClock {
     start: std::time::Instant,
-    _scope: super::input_clock::EventTime,
+    _scope: super::input::clock::EventTime,
 }
 
 impl EventClock {
     pub(crate) fn new() -> Self {
         let start = std::time::Instant::now();
-        let scope = super::input_clock::EventTime::enter(start, start);
+        let scope = super::input::clock::EventTime::enter(start, start);
         Self { start, _scope: scope }
     }
 
@@ -156,7 +156,7 @@ impl EventClock {
 
     pub(crate) fn at_millis(&self, millis: u64) -> std::time::Instant {
         let now = self.start + std::time::Duration::from_millis(millis);
-        super::input_clock::EventTime::set(now);
+        super::input::clock::EventTime::set(now);
         now
     }
 }
@@ -195,9 +195,9 @@ pub(crate) fn welcome_lifecycle_app(
 }
 
 pub(crate) fn output_region<'a>(
-    rows: &'a crate::ui::inline_chat_rows::SerializedLiveRows,
+    rows: &'a crate::ui::rows::inline_chat::SerializedLiveRows,
     id: &super::HistoryOutputId,
-) -> (&'a crate::ui::inline_chat_rows::LiveRowSegment, Vec<String>) {
+) -> (&'a crate::ui::rows::inline_chat::LiveRowSegment, Vec<String>) {
     let segment = rows
         .segments()
         .iter()
@@ -294,7 +294,7 @@ pub(crate) fn expect_session_prompt(
     rx: &mut crate::agent::client::CommandReceiver,
     session: &str,
     text: &str,
-    images: &[super::clipboard_image::ImageAttachment],
+    images: &[super::platform::clipboard_image::ImageAttachment],
     pastes: &[String],
 ) -> String {
     use crate::agent::wire::BridgeCommand;
@@ -320,8 +320,8 @@ pub(crate) fn expect_session_prompt(
     message_uuid
 }
 
-pub(crate) fn session_image() -> super::clipboard_image::ImageAttachment {
-    super::clipboard_image::ImageAttachment {
+pub(crate) fn session_image() -> super::platform::clipboard_image::ImageAttachment {
+    super::platform::clipboard_image::ImageAttachment {
         data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=".into(),
         mime_type: "image/png".into(),
     }
@@ -339,7 +339,7 @@ pub(crate) fn source_chunk(source: &str, uuid: &str, user: bool) -> model::Sessi
 }
 
 pub(crate) fn transcript_region(app: &mut super::App, index: usize) -> String {
-    let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
+    let rows = crate::ui::rows::inline_chat::serialize_live_rows_now(
         app,
         100,
         &std::collections::BTreeSet::new(),

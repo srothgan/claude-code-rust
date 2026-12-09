@@ -7,7 +7,7 @@ use super::{
     SlashContext, SlashDetection, SlashState, SubmissionClass, command_spec, normalize_slash_name,
 };
 use crate::app::App;
-use crate::app::dialog::DialogState;
+use crate::app::dialogs::dialog::DialogState;
 
 const MAX_ARGUMENT_CANDIDATES: usize = 50;
 

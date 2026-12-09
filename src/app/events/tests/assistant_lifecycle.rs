@@ -4,7 +4,7 @@ use super::*;
 use crate::agent::client::CommandReceiver;
 use crate::agent::wire::BridgeCommand;
 use crate::app::HistoryOutputId;
-use crate::ui::inline_chat_rows::{LiveRowBoundaryKind, serialize_live_rows_now};
+use crate::ui::rows::inline_chat::{LiveRowBoundaryKind, serialize_live_rows_now};
 use pretty_assertions::assert_eq;
 use std::collections::BTreeSet;
 
@@ -19,7 +19,7 @@ fn connected_app() -> (App, CommandReceiver) {
 
 fn submit(app: &mut App, receiver: &mut CommandReceiver, source: &str) -> String {
     app.input.set_text(source);
-    crate::app::input_submit::submit_input(app);
+    crate::app::input::submit::submit_input(app);
     let mut uuid = None;
     while let Ok(envelope) = receiver.try_recv() {
         match envelope.command {
@@ -65,7 +65,7 @@ fn next_draft(app: &mut App) -> (String, String) {
     let paste = "draft \u{754c} details\n".repeat(120);
     app.input.set_text("next [Image #1]\n");
     app.input.insert_paste_block(&paste);
-    app.input.image_payloads.push(crate::app::clipboard_image::ImageAttachment {
+    app.input.image_payloads.push(crate::app::platform::clipboard_image::ImageAttachment {
         data:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=".into(),mime_type:"image/png".into(),
     });
     (format!("next [Image #1]\n{paste}"), paste)
@@ -187,7 +187,10 @@ fn accepted_prompt_reserves_one_invisible_owner_until_the_first_visible_event() 
             assert!(rendered.iter().any(|r| !r.trim().is_empty()));
             let activity = app.activity_presentation(std::time::Instant::now()).unwrap();
             assert!(activity.thinking);
-            assert_eq!(activity.heading, crate::app::activity::ActivityHeading::Assistant(owner));
+            assert_eq!(
+                activity.heading,
+                crate::app::session::activity::ActivityHeading::Assistant(owner)
+            );
         }
         assert_eq!(app.transcript.messages()[owner].id, owner_id);
         assert!(receiver.try_recv().is_err());
@@ -339,7 +342,7 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
         next_draft(&mut app);
         let draft = app.input.snapshot();
         if outcome != "complete" {
-            crate::app::input_submit::request_cancel(&mut app).unwrap();
+            crate::app::input::submit::request_cancel(&mut app).unwrap();
             assert!(
                 matches!(receiver.try_recv().unwrap().command,BridgeCommand::CancelTurn { session_id } if session_id=="test-session")
             );
@@ -538,7 +541,7 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
         model::SessionUpdate::RuntimeSessionStateUpdate(model::RuntimeSessionState::Running),
     );
     assert_eq!(app.status, AppStatus::Error);
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
     assert_eq!(app.input.text(), "Unsent recovery draft");
     assert!(receiver.try_recv().is_err(), "ordinary timeout cannot fabricate a retry Prompt");
 }
@@ -635,7 +638,7 @@ fn turn_failures_preserve_owned_output_draft_and_class_specific_recovery() {
             );
             assert_failure_regions(&mut app, previous, owner, class, guidance, partial);
             drain_refreshes(&mut receiver);
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             if class == TurnErrorClass::PlanLimit {
                 let BridgeCommand::Prompt { session_id, chunks, inline_pastes, .. } =
                     receiver.try_recv().expect("explicit retry").command
@@ -660,7 +663,10 @@ fn turn_failures_preserve_owned_output_draft_and_class_specific_recovery() {
                 assert!(!app.composer_access().can_submit());
                 if class == TurnErrorClass::AuthRequired {
                     assert!(app.shutdown_requested());
-                    assert!(matches!(app.exit_error, Some(crate::error::AppError::AuthRequired)));
+                    assert!(matches!(
+                        app.exit_error,
+                        Some(crate::support::error::AppError::AuthRequired)
+                    ));
                 } else {
                     assert_eq!(app.status, AppStatus::Error);
                     assert!(!app.shutdown_requested());

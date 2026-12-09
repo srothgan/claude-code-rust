@@ -33,7 +33,7 @@ pub(super) fn handle_btw_result_event(
     if local_question != echoed_question {
         let reason = "bridge protocol error: echoed question did not match".to_owned();
         let _ = app.btw.fail(btw_id, reason, Instant::now());
-        crate::app::btw::dispatch_next(app);
+        crate::app::session::btw::dispatch_next(app);
         tracing::error!(
             target: crate::logging::targets::BRIDGE_PROTOCOL,
             event_name = "side_question_question_mismatch",
@@ -55,7 +55,7 @@ pub(super) fn handle_btw_result_event(
     );
     app.enforce_history_retention_tracked();
     app.request_chat_mutable_rebuild();
-    crate::app::btw::dispatch_next(app);
+    crate::app::session::btw::dispatch_next(app);
     tracing::info!(
         target: crate::logging::targets::APP_SESSION,
         event_name = "side_question_completed",
@@ -90,7 +90,7 @@ pub(super) fn handle_btw_failed_event(
         "bridge protocol error: echoed question did not match".to_owned()
     };
     let _ = app.btw.fail(btw_id, reason, Instant::now());
-    crate::app::btw::dispatch_next(app);
+    crate::app::session::btw::dispatch_next(app);
 }
 
 fn log_unknown_btw_event(app: &App, btw_id: &str, event_kind: &str) {
@@ -220,7 +220,7 @@ pub(super) fn handle_permission_request_event(
         }
         app.notifications.notify(
             &app.config,
-            super::super::notify::NotifyEvent::PermissionRequired,
+            crate::app::platform::notify::NotifyEvent::PermissionRequired,
             &session_id,
             Some(&tool_id),
         );
@@ -430,7 +430,7 @@ pub(super) fn handle_question_request_event(
         }
         app.notifications.notify(
             &app.config,
-            super::super::notify::NotifyEvent::QuestionRequired,
+            crate::app::platform::notify::NotifyEvent::QuestionRequired,
             &session_id,
             Some(&tool_id),
         );
@@ -509,7 +509,7 @@ pub(super) fn handle_user_dialog_request_event(
     }
     app.notifications.notify(
         &app.config,
-        super::super::notify::NotifyEvent::QuestionRequired,
+        crate::app::platform::notify::NotifyEvent::QuestionRequired,
         &session_id,
         Some(&request_id),
     );
@@ -606,7 +606,7 @@ pub(super) fn handle_turn_complete_event(
     };
     finish_ready_turn_exit(app, exit, tool_status);
     request_post_turn_resize_purge_replay_if_needed(app);
-    crate::app::session_runtime::request_context_usage_refresh(app);
+    crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::refresh_session_transcript_if_shown(app);
     if turn_was_active
         && !exit.cancel_requested
@@ -620,7 +620,7 @@ pub(super) fn handle_turn_complete_event(
     {
         app.notifications.notify(
             &app.config,
-            super::super::notify::NotifyEvent::TurnComplete,
+            crate::app::platform::notify::NotifyEvent::TurnComplete,
             app.session_runtime.session_id.as_ref().map_or("", model::SessionId::as_str),
             None,
         );
@@ -654,7 +654,7 @@ pub(super) fn handle_turn_error_event(
         app.pending_submit = None;
         finish_ready_turn_exit(app, exit, model::ToolCallStatus::Failed);
         request_post_turn_resize_purge_replay_if_needed(app);
-        crate::app::session_runtime::request_context_usage_refresh(app);
+        crate::app::session::runtime::request_context_usage_refresh(app);
         crate::app::config::refresh_session_transcript_if_shown(app);
         return;
     }
@@ -685,7 +685,7 @@ pub(super) fn handle_turn_error_event(
     push_turn_error_message(app, msg, error_class);
     app.turn.reset_for_turn_exit();
     request_post_turn_resize_purge_replay_if_needed(app);
-    crate::app::session_runtime::request_context_usage_refresh(app);
+    crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::refresh_session_transcript_if_shown(app);
 }
 
@@ -840,7 +840,7 @@ fn apply_turn_error_class_side_effects(
                 error_class = "auth_required",
                 error_preview = %summary,
             );
-            app.exit_error = Some(crate::error::AppError::AuthRequired);
+            app.exit_error = Some(crate::support::error::AppError::AuthRequired);
             app.request_shutdown();
         }
         TurnErrorClass::AccountAccess => {
@@ -1022,7 +1022,7 @@ mod tests {
     fn assert_prompt(
         rx: &mut crate::agent::client::CommandReceiver,
         expected: &str,
-        images: &[crate::app::clipboard_image::ImageAttachment],
+        images: &[crate::app::platform::clipboard_image::ImageAttachment],
     ) -> String {
         use crate::agent::wire::BridgeCommand;
         let mut prompt = None;
@@ -1063,11 +1063,11 @@ mod tests {
         app: &mut App,
         rx: &mut crate::agent::client::CommandReceiver,
         text: &str,
-        images: &[crate::app::clipboard_image::ImageAttachment],
+        images: &[crate::app::platform::clipboard_image::ImageAttachment],
     ) -> String {
         app.input.set_text(text);
         app.input.image_payloads = images.to_vec();
-        crate::app::input_submit::submit_input(app);
+        crate::app::input::submit::submit_input(app);
         assert_prompt(rx, text, images)
     }
 
@@ -1095,12 +1095,12 @@ mod tests {
             .collect()
     }
 
-    fn colored_image(red: u8) -> crate::app::clipboard_image::ImageAttachment {
+    fn colored_image(red: u8) -> crate::app::platform::clipboard_image::ImageAttachment {
         use base64::Engine as _;
         let pixels = image::RgbaImage::from_pixel(1, 1, image::Rgba([red, 30, 90, 255]));
         let mut png = std::io::Cursor::new(Vec::new());
         pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        crate::app::clipboard_image::ImageAttachment {
+        crate::app::platform::clipboard_image::ImageAttachment {
             data: base64::engine::general_purpose::STANDARD.encode(png.into_inner()),
             mime_type: "image/png".into(),
         }
@@ -1301,7 +1301,7 @@ mod tests {
             } else {
                 assert!(app.pending_user_messages.is_empty());
                 deliver(&mut app, reset());
-                crate::app::input_submit::submit_input(&mut app);
+                crate::app::input::submit::submit_input(&mut app);
                 assert!(rx.try_recv().is_err(), "reset is not a usable connection");
                 // A new successful connection is required before the recovered composer can be sent.
                 reconnect_recovered_draft(&mut app, &mut rx, directory.path());
@@ -1310,7 +1310,7 @@ mod tests {
             assert_eq!(app.input.images(), images);
             crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Char('!'));
             assert_eq!(app.input.text(), format!("{expected}!"));
-            crate::app::input_submit::submit_input(&mut app);
+            crate::app::input::submit::submit_input(&mut app);
             assert_prompt(&mut rx, &format!("{expected}!"), &images);
             assert!(app.input.is_empty());
         }
@@ -1532,7 +1532,7 @@ mod tests {
         assert_eq!(app.input.images(), images);
         crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Char('!'));
         assert_eq!(app.input.text(), format!("{restored}!"));
-        crate::app::input_submit::submit_input(&mut app);
+        crate::app::input::submit::submit_input(&mut app);
         assert_prompt(&mut rx, &format!("{restored}!"), &images);
         assert!(app.input.is_empty());
     }

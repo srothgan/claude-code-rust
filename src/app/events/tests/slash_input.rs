@@ -6,7 +6,7 @@ use super::{
 };
 use crate::agent::wire::BridgeCommand;
 use crate::agent::{events::ClientEvent, model};
-use crate::app::keymap::{
+use crate::app::input::keymap::{
     AppAction, AutocompleteAction, InputAction, KeyAction, KeyBinding, KeyBindingSource,
     KeyContext, ResolvedKeymap,
 };
@@ -433,7 +433,7 @@ fn finish_input_cycle(app: &mut App) {
 }
 
 fn remap_completion_keys(app: &mut App) {
-    let mut bindings = crate::app::keymap::default_bindings();
+    let mut bindings = crate::app::input::keymap::default_bindings();
     for (spec, action) in [
         ("f2", KeyAction::App(AppAction::SubmitInput)),
         ("f3", KeyAction::Autocomplete(AutocompleteAction::Confirm)),
@@ -553,7 +553,7 @@ fn type_text(app: &mut App, text: &str) {
     for ch in text.chars() {
         // Model ordinary keystrokes independently of machine-speed paste
         // detection; paste suppression is exercised separately above.
-        app.paste.burst = crate::app::paste_burst::PasteBurstDetector::new();
+        app.paste.burst = crate::app::input::paste_burst::PasteBurstDetector::new();
         key(app, KeyCode::Char(ch));
     }
 }
@@ -807,12 +807,12 @@ fn cancelling_resume_search_preserves_the_current_session_and_draft() {
     app.recent_sessions = vec![recent("match-a", "Audit matching"), recent("unrelated", "Other")];
     app.input.set_text("unfinished \u{754c}\nsecond line");
     app.input.set_cursor(1, 3);
-    crate::app::session_picker::open(&mut app);
-    assert_eq!(crate::app::session_picker::picker_session_count(&app), 2);
+    crate::app::dialogs::session_picker::open(&mut app);
+    assert_eq!(crate::app::dialogs::session_picker::picker_session_count(&app), 2);
     handle_terminal_event(&mut app, Event::Paste("Audit matching".into()));
     assert_eq!(app.session_picker.query, "Audit matching");
     assert_eq!(
-        crate::app::session_picker::picker_sessions(&app)
+        crate::app::dialogs::session_picker::picker_sessions(&app)
             .map(|s| s.session_id.as_str())
             .collect::<Vec<_>>(),
         ["match-a"]
@@ -868,7 +868,7 @@ fn select_candidate(app: &mut App, value: &str) {
 }
 
 fn hint_rows(app: &App) -> Vec<String> {
-    crate::ui::input_rows::build_composer_hint_rows(app)
+    crate::ui::rows::input::build_composer_hint_rows(app)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect()

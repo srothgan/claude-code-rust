@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::app::keymap::{
+use crate::app::input::keymap::{
     AppAction, KeyAction, KeyCodeSpec, KeyContext, KeySpec, ResolvedHelpBinding,
 };
 use crate::app::{App, AppStatus, AutocompleteKind, ConfigHelpSection, FocusOwner};
@@ -284,7 +284,7 @@ fn build_subagent_help_items(app: &App) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::key_help_items;
-    use crate::app::keymap::{
+    use crate::app::input::keymap::{
         AppAction, KeyAction, KeyBinding, KeyBindingSource, KeyContext, ResolvedKeymap,
     };
     use crate::app::{App, AppStatus};
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn interaction_help_follows_real_request_focus_and_cancellation() {
         use crate::agent::{events::ClientEvent, model};
-        use crate::app::keymap::{InteractionAction, default_bindings};
+        use crate::app::input::keymap::{InteractionAction, default_bindings};
         use crate::app::{FocusTarget, test_support::*};
         for question in [false, true] {
             let (mut app, _commands) = app_with_connection();

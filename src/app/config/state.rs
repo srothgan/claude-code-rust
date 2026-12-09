@@ -186,8 +186,11 @@ impl ConfigState {
     pub fn status_in_terminal_tab_effective(&self) -> bool {
         self.saved_bool("presentation.showStatusInTerminalTab", true)
     }
-    pub(crate) fn notification_enabled(&self, event: crate::app::notify::NotifyEvent) -> bool {
-        use crate::app::notify::NotifyEvent;
+    pub(crate) fn notification_enabled(
+        &self,
+        event: crate::app::platform::notify::NotifyEvent,
+    ) -> bool {
+        use crate::app::platform::notify::NotifyEvent;
         let (id, default) = match event {
             NotifyEvent::PermissionRequired | NotifyEvent::QuestionRequired => {
                 ("notifications.actionsRequired", true)
@@ -217,10 +220,10 @@ impl ConfigState {
     }
     pub fn preferred_notification_channel_effective(
         &self,
-    ) -> crate::app::notify::PreferredNotifChannel {
+    ) -> crate::app::platform::notify::PreferredNotifChannel {
         self.saved_value("preferredNotifChannel")
             .and_then(Value::as_str)
-            .and_then(crate::app::notify::PreferredNotifChannel::from_stored)
+            .and_then(crate::app::platform::notify::PreferredNotifChannel::from_stored)
             .unwrap_or_default()
     }
     pub fn selected_setting(&self) -> Option<&crate::agent::settings::SettingDescriptor> {

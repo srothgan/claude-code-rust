@@ -27,7 +27,8 @@ pub(super) fn handle_tool_call_update_session(app: &mut App, tcu: &model::ToolCa
 
     let changed = apply_tool_call_update_to_indexed_block(app, mi, bi, tcu);
     let history_changed = app.sync_tool_call_history(mi, bi);
-    let task_display_changed = crate::app::tasks::refresh_task_tool_display_at(app, mi, bi);
+    let task_display_changed =
+        crate::app::session::tasks::refresh_task_tool_display_at(app, mi, bi);
     if changed || history_changed || task_display_changed {
         app.sync_after_message_blocks_changed(mi);
     }
@@ -544,8 +545,8 @@ mod tests {
     fn transcript(
         app: &mut App,
         excluded: &std::collections::BTreeSet<crate::app::HistoryOutputId>,
-    ) -> crate::ui::inline_chat_rows::SerializedLiveRows {
-        crate::ui::inline_chat_rows::serialize_live_rows_now(app, 100, excluded)
+    ) -> crate::ui::rows::inline_chat::SerializedLiveRows {
+        crate::ui::rows::inline_chat::serialize_live_rows_now(app, 100, excluded)
     }
     fn rendered_card(app: &mut App, id: &str) -> Vec<String> {
         let rendered = transcript(app, &std::collections::BTreeSet::new());

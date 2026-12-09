@@ -15,7 +15,7 @@ pub(super) fn handle_update(app: &mut App, update: model::CompactionUpdate) {
 
 fn handle_started(app: &mut App) {
     let was_active = app.turn.compaction.is_active();
-    app.begin_turn_activity(crate::app::activity::now());
+    app.begin_turn_activity(crate::app::session::activity::now());
     app.turn.compaction.begin();
     tracing::debug!(
         target: crate::logging::targets::APP_SESSION,
@@ -67,7 +67,7 @@ fn handle_finished(
     if !matches!(app.status, super::super::AppStatus::Running | super::super::AppStatus::Thinking) {
         app.turn.activity = None;
     }
-    crate::app::session_runtime::request_context_usage_refresh(app);
+    crate::app::session::runtime::request_context_usage_refresh(app);
     tracing::debug!(
         target: crate::logging::targets::APP_SESSION,
         event_name = "compaction_finished",

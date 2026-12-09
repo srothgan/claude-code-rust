@@ -13,13 +13,13 @@ mod session_start;
 mod type_converters;
 
 use super::config::ConfigState;
+use super::dialogs::trust;
 use super::plugins::PluginsState;
 use super::settings;
 use super::state::{
     CacheMetrics, HistoryRetentionPolicy, HistoryRetentionStats, SdkInventoryState,
     SessionPickerState, SessionRuntimeState, StartupState, Transcript,
 };
-use super::trust;
 use super::view::SurfaceMode;
 use super::{App, AppStatus, FocusManager};
 use super::{SurfaceDirtyState, TerminalLifecycleState};
@@ -28,7 +28,7 @@ use crate::agent::bridge::BridgeLauncher;
 use crate::agent::client::{AgentConnection, BridgeClient};
 use crate::agent::events::ClientEvent;
 use crate::agent::wire::SessionLaunchSettings;
-use crate::error::AppError;
+use crate::support::error::AppError;
 use std::rc::Rc;
 use tokio::sync::{mpsc, oneshot};
 
@@ -134,16 +134,16 @@ pub(in crate::app) fn create_app_with_settings_and_home(
 ) -> App {
     let cwd = cli.startup_cwd();
     let (event_tx, event_rx) = mpsc::channel(CLIENT_EVENT_QUEUE_CAPACITY);
-    let (file_index_event_tx, file_index_event_rx) = super::file_index::event_channel();
+    let (file_index_event_tx, file_index_event_rx) = super::input::file_index::event_channel();
     let (update_prompt, update_install_failure) =
-        if super::update_check::update_check_disabled(cli.no_update_check) {
+        if super::update::check::update_check_disabled(cli.no_update_check) {
             (None, None)
         } else {
             (
                 settings::update_prompt_candidate(
                     &loaded_settings.settings,
                     env!("CARGO_PKG_VERSION"),
-                    super::update_check::unix_now_secs().unwrap_or(0),
+                    super::update::check::unix_now_secs().unwrap_or(0),
                 )
                 .map(super::UpdatePromptState::from),
                 settings::automatic_install_failure(
@@ -155,7 +155,7 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         };
 
     let home = home_override.clone().or_else(dirs::home_dir);
-    let cwd_display = super::cwd::display(&cwd, home.as_deref());
+    let cwd_display = super::platform::cwd::display(&cwd, home.as_deref());
     let mut app = App {
         surface_mode: SurfaceMode::Chat,
         terminal_lifecycle: TerminalLifecycleState::Bootstrapping,
@@ -194,7 +194,7 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         spinner_last_advance_at: None,
         pending_interaction_ids: Vec::new(),
         focus: FocusManager::default(),
-        keymap: super::keymap::ResolvedKeymap::defaults(),
+        keymap: super::input::keymap::ResolvedKeymap::defaults(),
         plugins: PluginsState::default(),
         recent_sessions: Vec::new(),
         session_picker: SessionPickerState::default(),
@@ -207,22 +207,22 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         agents: Box::default(),
         mention: None,
         committed_mentions: Vec::new(),
-        file_index: super::file_index::FileIndexState::default(),
+        file_index: super::input::file_index::FileIndexState::default(),
         slash: super::slash::SlashAutocomplete::default(),
         subagent: None,
         pending_submit: None,
         paste: super::state::PasteState::default(),
         input_yank: Vec::new(),
-        clipboard_paste: super::clipboard_image::ClipboardImagePaste::system(),
+        clipboard_paste: super::platform::clipboard_image::ClipboardImagePaste::system(),
         pending_user_messages: super::state::PendingUserMessages::default(),
         btw: super::state::BtwRequests::default(),
-        git_context: super::git_context::GitContextState::default(),
+        git_context: super::platform::git_context::GitContextState::default(),
         update_prompt,
         update_install_failure,
         post_exit_action: None,
         usage: super::UsageState::default(),
         mcp: super::McpState::default(),
-        notifications: super::notify::NotificationManager::new(),
+        notifications: super::platform::notify::NotificationManager::new(),
         history_retention: HistoryRetentionPolicy::default(),
         history_retention_stats: HistoryRetentionStats::default(),
         cache_metrics: CacheMetrics::default(),
@@ -371,7 +371,6 @@ fn log_bridge_task_join_result(result: Result<(), tokio::task::JoinError>) {
 mod tests;
 
 #[cfg(test)]
-#[path = "connection_audit_tests.rs"]
 mod audit_tests;
 
 /// Decodes one bridge stdout line the way the reader task does for session

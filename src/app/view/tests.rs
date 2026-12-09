@@ -202,7 +202,7 @@ fn prepare_interrupt_view(app: &mut App, directory: &tempfile::TempDir, view: Fu
             let preferences = directory.path().join("trust.json");
             std::fs::write(&preferences, "{}").unwrap();
             app.trust.preferences_path = Some(preferences);
-            crate::app::trust::initialize(app);
+            crate::app::dialogs::trust::initialize(app);
             routed_key(app, KeyCode::Down);
         }
         FullscreenView::SessionPicker => {
@@ -216,7 +216,7 @@ fn prepare_interrupt_view(app: &mut App, directory: &tempfile::TempDir, view: Fu
                 file_size_bytes: 1,
                 last_modified_ms: 0,
             }];
-            crate::app::session_picker::open(app);
+            crate::app::dialogs::session_picker::open(app);
             crate::app::handle_terminal_event(app, crossterm::event::Event::Paste("Cedar".into()));
             assert_eq!(app.session_picker.query, "Cedar");
             routed_key(app, KeyCode::Right);
@@ -232,7 +232,7 @@ fn prepare_interrupt_view(app: &mut App, directory: &tempfile::TempDir, view: Fu
                 }
                 .into(),
             );
-            let next = crate::app::update_prompt::post_trust_surface(app);
+            let next = crate::app::update::prompt::post_trust_surface(app);
             set_surface_mode(app, next);
             routed_key(app, KeyCode::Down);
         }
@@ -282,12 +282,12 @@ fn ctrl_c_dismisses_real_config_diff_picker_update_and_untrusted_views() {
         if view == FullscreenView::Trusted {
             assert!(!app.is_project_trusted());
             assert_eq!(std::fs::read(app.trust.preferences_path.as_ref().unwrap()).unwrap(), b"{}");
-            crate::app::trust::initialize(&mut app);
+            crate::app::dialogs::trust::initialize(&mut app);
             assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::Trusted));
             interrupt_view(&mut app);
         } else {
             if view == FullscreenView::SessionPicker {
-                crate::app::session_picker::open(&mut app);
+                crate::app::dialogs::session_picker::open(&mut app);
                 assert!(app.session_picker.turn_session_id.is_none());
                 assert!(app.session_picker.query.is_empty());
                 interrupt_view(&mut app);

@@ -78,7 +78,7 @@ pub struct TurnState {
     /// `None` marks a silent command whose pending state is not displayed.
     pub pending_command_label: Option<String>,
     /// Stable per-turn activity choices and tip repaint timing.
-    pub(crate) activity: Option<crate::app::activity::TurnActivity>,
+    pub(crate) activity: Option<crate::app::session::activity::TurnActivity>,
     /// Ack marker required to clear `CommandPending` for strict completion semantics.
     pub pending_command_ack: Option<PendingCommandAck>,
     /// The single live lifecycle state for manual and automatic context compaction.
@@ -123,7 +123,7 @@ impl App {
         if !matches!(self.status, AppStatus::Thinking | AppStatus::Running) {
             self.status = AppStatus::Running;
         }
-        self.begin_turn_activity(crate::app::activity::now());
+        self.begin_turn_activity(crate::app::session::activity::now());
         self.enforce_history_retention_tracked();
     }
 

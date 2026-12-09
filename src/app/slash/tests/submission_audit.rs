@@ -8,7 +8,7 @@ use crate::app::{ConfigTab, FullscreenView, SurfaceMode};
 
 fn submit(app: &mut App, input: &str) {
     app.input.set_text(input);
-    crate::app::input_submit::submit_input(app);
+    crate::app::input::submit::submit_input(app);
 }
 
 fn assert_no_command(rx: &mut CommandReceiver) {
@@ -306,7 +306,7 @@ fn resume_picker_selects_the_current_session_when_present_and_a_listed_session_o
 
         assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::SessionPicker));
         let selected =
-            crate::app::session_picker::selected_session(&app).expect("listed selection");
+            crate::app::dialogs::session_picker::selected_session(&app).expect("listed selection");
         if sessions.contains(&"current-session") {
             assert_eq!(selected.session_id, "current-session");
         } else {

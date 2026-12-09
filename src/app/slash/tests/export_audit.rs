@@ -9,7 +9,7 @@ use crate::agent::{
 
 fn submit(app: &mut App, text: &str) {
     app.input.set_text(text);
-    crate::app::input_submit::submit_input(app);
+    crate::app::input::submit::submit_input(app);
 }
 
 fn fixture(dir: &std::path::Path) -> (App, CommandReceiver) {

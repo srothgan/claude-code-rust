@@ -36,7 +36,7 @@ pub struct App {
     pub(crate) show_session_overview: bool,
     pub(crate) shutdown: ShutdownState,
     /// Optional fatal app error that should be surfaced at CLI boundary.
-    pub exit_error: Option<crate::error::AppError>,
+    pub exit_error: Option<crate::support::error::AppError>,
     pub(crate) cwd: String,
     pub cwd_raw: String,
     /// State scoped to the currently active turn (command spinner, cancel
@@ -88,7 +88,7 @@ pub struct App {
     /// Locally killed content, including the payload owned by each atom.
     pub(crate) input_yank: Vec<crate::app::input::InputYankPart>,
     /// Trigger key event and pixel source for Ctrl+V image paste.
-    pub(crate) clipboard_paste: crate::app::clipboard_image::ClipboardImagePaste,
+    pub(crate) clipboard_paste: crate::app::platform::clipboard_image::ClipboardImagePaste,
     /// Session-scoped projection of user messages accepted locally while an agent turn is active.
     pub pending_user_messages: PendingUserMessages,
     /// Session-run side-question status, independent from queued main prompts.
@@ -220,7 +220,7 @@ impl App {
 
     /// Enforce history retention and record metrics.
     ///
-    /// Wrapper around [`enforce_history_retention`] that feeds the returned stats
+    /// Wrapper around [`Self::enforce_history_retention`] that feeds the returned stats
     /// into `CacheMetrics` and emits rate-limited structured tracing. Call this
     /// instead of `enforce_history_retention()` at all non-test call sites.
     pub fn enforce_history_retention_tracked(&mut self) {
@@ -296,9 +296,9 @@ impl App {
             paste: PasteState::default(),
             input_yank: Vec::new(),
             // Tests never reach the system clipboard unless they install a reader.
-            clipboard_paste: crate::app::clipboard_image::ClipboardImagePaste {
-                read: || crate::app::clipboard_image::ClipboardRead::NoImage,
-                ..crate::app::clipboard_image::ClipboardImagePaste::system()
+            clipboard_paste: crate::app::platform::clipboard_image::ClipboardImagePaste {
+                read: || crate::app::platform::clipboard_image::ClipboardRead::NoImage,
+                ..crate::app::platform::clipboard_image::ClipboardImagePaste::system()
             },
             pending_user_messages: PendingUserMessages::default(),
             btw: BtwRequests::default(),

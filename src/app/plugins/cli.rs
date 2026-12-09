@@ -2,7 +2,7 @@
 use super::{
     InstalledPluginEntry, MarketplaceEntry, MarketplaceSourceEntry, PluginsInventorySnapshot,
 };
-use crate::app::claude_cli;
+use crate::app::platform::claude_cli;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;

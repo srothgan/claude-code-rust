@@ -767,4 +767,4 @@ impl TextInputOverlay for SettingOverlayState {
     }
 }
 
-pub(super) use crate::app::keys::is_printable_text_modifiers as accepts_text_input;
+pub(super) use crate::app::input::keys::is_printable_text_modifiers as accepts_text_input;

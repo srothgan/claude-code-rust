@@ -133,7 +133,7 @@ pub(super) fn execute_confirmed_mcp_server_action(app: &mut App, action: McpServ
 fn execute_mcp_server_action(app: &mut App, server_name: &str, action: McpServerActionKind) {
     match action {
         McpServerActionKind::RefreshSnapshot => {
-            crate::app::session_runtime::request_runtime_reload(app);
+            crate::app::session::runtime::request_runtime_reload(app);
             refresh_mcp_snapshot(app);
         }
         McpServerActionKind::Authenticate => {
@@ -379,12 +379,12 @@ fn execute_mcp_auth_redirect_overlay_action(app: &mut App) {
     };
     match action {
         McpAuthRedirectAction::Refresh => {
-            crate::app::session_runtime::request_runtime_reload(app);
+            crate::app::session::runtime::request_runtime_reload(app);
             refresh_mcp_snapshot(app);
             app.config.clear_overlay();
         }
         McpAuthRedirectAction::CopyUrl => {
-            match crate::app::clipboard::copy_text(&overlay.redirect.auth_url) {
+            match crate::app::platform::clipboard::copy_text(&overlay.redirect.auth_url) {
                 Ok(()) => {
                     app.config.set_overlay_info("Copied auth URL to clipboard.");
                 }

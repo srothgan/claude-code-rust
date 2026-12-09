@@ -17,7 +17,7 @@ fn fixture() -> (App, CommandReceiver) {
 
 fn submit(app: &mut App, text: &str) {
     app.input.set_text(text);
-    crate::app::input_submit::submit_input(app);
+    crate::app::input::submit::submit_input(app);
 }
 
 async fn received(commands: &mut CommandReceiver) -> CommandEnvelope {
@@ -402,7 +402,7 @@ fn footer_words(app: &App) -> std::collections::BTreeSet<String> {
         .draw(|frame| {
             frame.render_widget(
                 Paragraph::new(
-                    crate::ui::footer_rows::serialize_footer_rows(app, 120).rows[0].clone(),
+                    crate::ui::rows::footer::serialize_footer_rows(app, 120).rows[0].clone(),
                 ),
                 Rect::new(2, 4, 120, 1),
             );

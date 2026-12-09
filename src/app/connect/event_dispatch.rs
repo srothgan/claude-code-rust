@@ -9,7 +9,7 @@ use crate::agent::events::ClientEvent;
 use crate::agent::model;
 use crate::agent::types;
 use crate::agent::wire::EventEnvelope;
-use crate::error::AppError;
+use crate::support::error::AppError;
 use tokio::sync::mpsc;
 
 use super::bridge_lifecycle::emit_connection_failed;

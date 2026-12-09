@@ -213,7 +213,7 @@ fn open_repo(repo: &Repo) -> App {
     app.session_runtime.conn = Some(std::rc::Rc::new(connection));
     app.session_runtime.session_id = Some(crate::agent::model::SessionId::new("active-session"));
     app.input.set_text("/diff");
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
     assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::Diff));
     assert!(app.input.text().is_empty());
     assert!(commands.try_recv().is_err(), "Git review must not send SDK commands");

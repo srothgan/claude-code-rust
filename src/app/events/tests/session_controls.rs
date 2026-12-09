@@ -16,7 +16,7 @@ fn session_app() -> (App, CommandReceiver) {
     app.session_runtime.config_options.insert("effortLevel".to_owned(), serde_json::json!("high"));
     app.input.set_text(DRAFT);
     let _ = app.input.set_cursor_col(4);
-    app.input.image_payloads = vec![crate::app::clipboard_image::ImageAttachment {
+    app.input.image_payloads = vec![crate::app::platform::clipboard_image::ImageAttachment {
         data: IMAGE.to_owned(),
         mime_type: "image/png".to_owned(),
     }];
@@ -301,10 +301,10 @@ async fn session_shortcuts_preserve_usable_file_and_slash_completion() {
             app.cwd_raw = fixture.path().to_string_lossy().into_owned();
             app.file_index.root = Some(fixture.path().to_path_buf());
             app.file_index.respect_gitignore = app.config.respect_gitignore_effective();
-            app.file_index.status = crate::app::file_index::FileIndexStatus::Complete;
+            app.file_index.status = crate::app::input::file_index::FileIndexStatus::Complete;
             app.file_index.entries.insert(
                 "fixture.txt".into(),
-                crate::app::file_index::FileCandidate {
+                crate::app::input::file_index::FileCandidate {
                     rel_path: "fixture.txt".into(),
                     rel_path_lower: "fixture.txt".into(),
                     basename_lower: "fixture.txt".into(),
@@ -362,7 +362,7 @@ async fn session_shortcuts_preserve_usable_file_and_slash_completion() {
 #[tokio::test(flavor = "current_thread")]
 async fn session_shortcuts_do_nothing_in_a_fullscreen_view() {
     let (mut app, mut commands) = session_app();
-    app.trust.status = crate::app::trust::TrustStatus::Trusted;
+    app.trust.status = crate::app::dialogs::trust::TrustStatus::Trusted;
     dispatch(&mut app, |app| crate::app::config::open(app).expect("trusted config action")).await;
     assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::Config));
     dispatch(&mut app, press_every_session_shortcut).await;
@@ -441,8 +441,8 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
     assert_composer_intact(&app);
 }
 
-fn fixture_image() -> crate::app::clipboard_image::ImageAttachment {
-    crate::app::clipboard_image::ImageAttachment {
+fn fixture_image() -> crate::app::platform::clipboard_image::ImageAttachment {
+    crate::app::platform::clipboard_image::ImageAttachment {
         data: IMAGE.into(),
         mime_type: "image/png".into(),
     }

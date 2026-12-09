@@ -158,11 +158,14 @@ fn timer_flushed_typing_repaints_and_submits_the_complete_draft() {
     app.session_runtime.activate_session(model::SessionId::new("session-1"));
     app.status = AppStatus::Ready;
     let started = Instant::now();
-    assert_eq!(app.paste.burst.on_char('g', started), paste_burst::CharAction::Passthrough('g'));
+    assert_eq!(
+        app.paste.burst.on_char('g', started),
+        input::paste_burst::CharAction::Passthrough('g')
+    );
     app.input.set_text("g");
     assert_eq!(
         app.paste.burst.on_char('o', started + Duration::from_millis(1)),
-        paste_burst::CharAction::Consumed
+        input::paste_burst::CharAction::Consumed
     );
     app.surface_dirty.chat.repaint = false;
     let action =
@@ -172,7 +175,7 @@ fn timer_flushed_typing_repaints_and_submits_the_complete_draft() {
 
     assert_eq!(app.input.text(), "go");
     assert!(app.surface_dirty.chat.repaint);
-    input_submit::submit_input(&mut app);
+    input::submit::submit_input(&mut app);
     let BridgeCommand::Prompt { chunks, .. } =
         commands.try_recv().expect("prompt admitted").command
     else {

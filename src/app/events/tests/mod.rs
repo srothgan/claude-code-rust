@@ -3,14 +3,14 @@ use super::*;
 use crate::agent::error_handling::TurnErrorClass;
 use crate::agent::events::ClientEvent;
 use crate::agent::events::ServiceStatusSeverity;
-use crate::app::keymap::{
+use crate::app::input::keymap::{
     KeyAction, KeyBinding, KeyBindingSource, KeyContext, KeySpec, ResolvedKeymap, TerminalAction,
 };
 use crate::app::slash::{SlashCandidate, SlashContext, SlashState};
 use crate::app::{
     FocusOwner, FocusTarget, FullscreenView, InlinePermission, InlineQuestion, SurfaceMode,
     TerminalLifecycleState, TextBlockSpacing, ToolCallInfo, ToolCallScope, UsageSnapshot,
-    UsageSourceKind, mention,
+    UsageSourceKind, input::mention,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
@@ -552,7 +552,7 @@ fn streaming_long_markdown_table_does_not_leave_raw_pipe_row_tail() {
     );
 
     assert!(matches!(app.status, AppStatus::Running));
-    let serialized = crate::ui::inline_chat_rows::serialize_live_rows_now(
+    let serialized = crate::ui::rows::inline_chat::serialize_live_rows_now(
         &mut app,
         180,
         &std::collections::BTreeSet::new(),
@@ -564,7 +564,7 @@ fn streaming_long_markdown_table_does_not_leave_raw_pipe_row_tail() {
         .flat_map(|segment| segment.ids.iter().cloned())
         .collect::<std::collections::BTreeSet<_>>();
     let remaining =
-        crate::ui::inline_chat_rows::serialize_live_rows_now(&mut app, 180, &committed_ids);
+        crate::ui::rows::inline_chat::serialize_live_rows_now(&mut app, 180, &committed_ids);
     let remaining_text = remaining
         .rows()
         .iter()
@@ -609,7 +609,7 @@ fn canonical_messages_contain_text(app: &App, expected: &str) -> bool {
 }
 
 fn live_rows_contain_text(app: &mut App, expected: &str) -> bool {
-    crate::ui::inline_chat_rows::serialize_live_rows_now(
+    crate::ui::rows::inline_chat::serialize_live_rows_now(
         app,
         120,
         &std::collections::BTreeSet::new(),
@@ -630,7 +630,7 @@ fn assert_no_session_overview_rows(app: &mut App) {
             _ => None,
         })
         .collect::<std::collections::BTreeSet<_>>();
-    let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
+    let rows = crate::ui::rows::inline_chat::serialize_live_rows_now(
         app,
         160,
         &std::collections::BTreeSet::new(),
@@ -1027,7 +1027,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
                 (vec!["prompt".to_owned()], "Explain <example>literal XML</example>".to_owned()),
             ]
         );
-        let rows = crate::ui::inline_chat_rows::serialize_live_rows_now(
+        let rows = crate::ui::rows::inline_chat::serialize_live_rows_now(
             &mut app,
             80,
             &std::collections::BTreeSet::new(),
@@ -1592,7 +1592,7 @@ fn classified_turn_error_auth_required_sets_exit_error_and_quits() {
 
     assert!(matches!(app.status, AppStatus::Error));
     assert!(app.shutdown_requested());
-    assert_eq!(app.exit_error, Some(crate::error::AppError::AuthRequired));
+    assert_eq!(app.exit_error, Some(crate::support::error::AppError::AuthRequired));
 }
 
 #[test]
@@ -1775,19 +1775,19 @@ fn fatal_event_sets_exit_error_and_quits() {
 
     handle_client_event(
         &mut app,
-        ClientEvent::FatalError(crate::error::AppError::ConnectionFailed),
+        ClientEvent::FatalError(crate::support::error::AppError::ConnectionFailed),
     );
 
     assert!(matches!(app.status, AppStatus::Error));
     assert!(app.shutdown_requested());
-    assert_eq!(app.exit_error, Some(crate::error::AppError::ConnectionFailed));
+    assert_eq!(app.exit_error, Some(crate::support::error::AppError::ConnectionFailed));
 }
 
 #[test]
 fn terminal_events_clear_active_turn_runtime_tracking() {
     for event in [
         ClientEvent::ConnectionFailed("bridge down".into()),
-        ClientEvent::FatalError(crate::error::AppError::ConnectionFailed),
+        ClientEvent::FatalError(crate::support::error::AppError::ConnectionFailed),
     ] {
         let mut app = make_test_app();
         app.status = AppStatus::Running;
@@ -2411,7 +2411,7 @@ fn completion_key(app: &mut App, code: KeyCode) {
 }
 
 fn assert_completion_menu(app: &App, candidates: &[&str], selected: Option<&str>) -> String {
-    let rows = crate::ui::input_rows::build_composer_hint_rows(app);
+    let rows = crate::ui::rows::input::build_composer_hint_rows(app);
     let mut visible = Vec::new();
     let mut selected_names = Vec::new();
     for row in &rows {
@@ -2443,7 +2443,7 @@ fn await_file_completion(app: &mut App, query: &str, candidates: &[&str]) {
     let mut expected = candidates.to_vec();
     expected.sort_unstable();
     loop {
-        crate::app::file_index::drain_events(app);
+        crate::app::input::file_index::drain_events(app);
         if let Some(menu) = &app.mention {
             let mut actual =
                 menu.candidates.iter().map(|item| item.rel_path.as_str()).collect::<Vec<_>>();
@@ -2467,11 +2467,11 @@ fn file_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     app.cwd_raw = fixture.path().to_string_lossy().into_owned();
     app.file_index.root = Some(fixture.path().to_path_buf());
     app.file_index.respect_gitignore = app.config.respect_gitignore_effective();
-    app.file_index.status = crate::app::file_index::FileIndexStatus::Complete;
+    app.file_index.status = crate::app::input::file_index::FileIndexStatus::Complete;
     for path in ["review-a.rs", "review-b.rs", "refactor.rs", "other.txt"] {
         app.file_index.entries.insert(
             path.to_owned(),
-            crate::app::file_index::FileCandidate {
+            crate::app::input::file_index::FileCandidate {
                 rel_path: path.to_owned(),
                 rel_path_lower: path.to_owned(),
                 basename_lower: path.to_owned(),
@@ -2481,7 +2481,7 @@ fn file_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     }
     app.input.set_text("open @re keep suffix");
     app.input.set_cursor(0, 5);
-    assert!(crate::ui::input_rows::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
 
     for _ in 0..3 {
         completion_key(&mut app, KeyCode::Right);
@@ -2494,7 +2494,7 @@ fn file_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     assert_eq!(app.input.text(), "open @rev keep suffix");
 
     completion_key(&mut app, KeyCode::End);
-    assert!(crate::ui::input_rows::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
     completion_key(&mut app, KeyCode::Home);
     for _ in 0..9 {
         completion_key(&mut app, KeyCode::Right);
@@ -2503,7 +2503,7 @@ fn file_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     assert_completion_menu(&app, &["review-a.rs", "review-b.rs"], None);
     completion_key(&mut app, KeyCode::Esc);
     completion_key(&mut app, KeyCode::F(12));
-    assert!(crate::ui::input_rows::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
     assert_eq!(app.input.text(), "open @rev keep suffix");
 
     completion_key(&mut app, KeyCode::Left);
@@ -2541,7 +2541,7 @@ fn agent_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     );
     app.input.set_text("ask &re keep suffix");
     app.input.set_cursor(0, 4);
-    assert!(crate::ui::input_rows::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
 
     for _ in 0..3 {
         completion_key(&mut app, KeyCode::Right);
@@ -2552,7 +2552,7 @@ fn agent_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     assert_eq!(app.input.text(), "ask &rev keep suffix");
 
     completion_key(&mut app, KeyCode::End);
-    assert!(crate::ui::input_rows::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
     completion_key(&mut app, KeyCode::Home);
     for _ in 0..8 {
         completion_key(&mut app, KeyCode::Right);
@@ -2560,7 +2560,7 @@ fn agent_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     assert_completion_menu(&app, &["&review-a", "&review-b"], None);
     completion_key(&mut app, KeyCode::Esc);
     completion_key(&mut app, KeyCode::F(12));
-    assert!(crate::ui::input_rows::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
     assert_eq!(app.input.text(), "ask &rev keep suffix");
 
     completion_key(&mut app, KeyCode::Left);
@@ -3090,7 +3090,7 @@ fn show_config_slash_menu(app: &mut App) {
             secondary: Some("Open settings".into()),
         }],
         placeholder: None,
-        dialog: crate::app::dialog::DialogState::default(),
+        dialog: crate::app::dialogs::dialog::DialogState::default(),
     });
 }
 
@@ -3307,7 +3307,7 @@ fn connecting_state_allows_drafting_but_blocks_submission() {
     );
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     handle_terminal_event(&mut app, Event::Paste(" pasted".into()));
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
 
     assert_eq!(app.input.text(), "seedx");
     assert_eq!(app.paste.pending_text, " pasted");
@@ -3373,7 +3373,7 @@ fn ctrl_c_clears_local_draft_before_quitting() {
     app.input.set_text("draft");
     app.pending_submit = Some(app.input.snapshot());
     app.paste.pending_text = "queued paste".to_owned();
-    app.input.image_payloads.push(crate::app::clipboard_image::ImageAttachment {
+    app.input.image_payloads.push(crate::app::platform::clipboard_image::ImageAttachment {
         data: "image-data".to_owned(),
         mime_type: "image/png".to_owned(),
     });
@@ -3414,7 +3414,10 @@ fn terminal_event_outcome_carries_runtime_command() {
     );
 
     assert!(outcome.changed);
-    assert_eq!(outcome.runtime_command, Some(crate::app::keys::RuntimeCommand::SuspendProcess));
+    assert_eq!(
+        outcome.runtime_command,
+        Some(crate::app::input::keys::RuntimeCommand::SuspendProcess)
+    );
     #[cfg(unix)]
     {
         let mut app = make_test_app();
@@ -3429,7 +3432,10 @@ fn terminal_event_outcome_carries_runtime_command() {
             &mut app,
             Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL)),
         );
-        assert_eq!(outcome.runtime_command, Some(crate::app::keys::RuntimeCommand::SuspendProcess));
+        assert_eq!(
+            outcome.runtime_command,
+            Some(crate::app::input::keys::RuntimeCommand::SuspendProcess)
+        );
         assert_eq!(app.input.text(), "edited draf");
     }
 }
@@ -3531,7 +3537,7 @@ fn conpty_release_only_accent_survives_input_and_prompt_dispatch() {
     }
     assert_eq!(app.input.text(), "e\u{301}");
 
-    crate::app::input_submit::submit_input(&mut app);
+    crate::app::input::submit::submit_input(&mut app);
 
     let crate::agent::wire::BridgeCommand::Prompt { chunks, .. } =
         commands.try_recv().expect("prompt admitted").command
@@ -3568,9 +3574,10 @@ fn trusted_view_accept_key_does_not_edit_chat_input() {
     app.input.set_text("seed");
     app.cwd_raw = dir.path().join("project").to_string_lossy().to_string();
     app.trust.preferences_path = Some(path);
-    app.trust.status = crate::app::trust::TrustStatus::Untrusted;
-    app.trust.project_key =
-        crate::app::trust::store::normalize_project_key(std::path::Path::new(&app.cwd_raw));
+    app.trust.status = crate::app::dialogs::trust::TrustStatus::Untrusted;
+    app.trust.project_key = crate::app::dialogs::trust::store::normalize_project_key(
+        std::path::Path::new(&app.cwd_raw),
+    );
 
     handle_terminal_event(
         &mut app,
@@ -3980,7 +3987,7 @@ fn select_slash_for_render(app: &mut App, target: &str) {
 }
 
 fn assert_selected_slash_row(app: &App, target: &str) {
-    let rows = crate::ui::input_rows::build_composer_hint_rows(app);
+    let rows = crate::ui::rows::input::build_composer_hint_rows(app);
     let selected =
         rows.iter().filter(|r| r.spans.iter().any(|s| s.content.trim() == ">")).collect::<Vec<_>>();
     let [row] = selected.as_slice() else { panic!("one visible selected candidate required") };
@@ -4041,14 +4048,14 @@ fn slash_completion_rows_follow_scrolling_and_deliberate_selection() {
         app.input.set_cursor(0, 0);
         completion_key(&mut app, KeyCode::Right);
         assert!(
-            !crate::ui::input_rows::build_composer_hint_rows(&app)
+            !crate::ui::rows::input::build_composer_hint_rows(&app)
                 .iter()
                 .any(|r| r.to_string().contains(target))
         );
         select_slash_for_render(&mut app, target);
         assert_selected_slash_row(&app, target);
         assert!(
-            !crate::ui::input_rows::build_composer_hint_rows(&app)
+            !crate::ui::rows::input::build_composer_hint_rows(&app)
                 .iter()
                 .any(|r| r.to_string().contains("/aaa-00"))
         );
@@ -4057,7 +4064,7 @@ fn slash_completion_rows_follow_scrolling_and_deliberate_selection() {
         assert!(app.pending_submit.is_none());
         if target == "/docs" {
             assert!(
-                crate::ui::input_rows::build_composer_hint_rows(&app)
+                crate::ui::rows::input::build_composer_hint_rows(&app)
                     .iter()
                     .any(|r| r.to_string().contains("commands"))
             );
@@ -4089,10 +4096,10 @@ fn opaque_sdk_argument_help_renders_the_active_commands_hint() {
         app.input.set_text(input);
         app.input.set_cursor(0, 0);
         completion_key(&mut app, KeyCode::End);
-        assert!(crate::ui::input_rows::build_composer_hint_rows(&app).is_empty());
+        assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
         for _ in 0..2 {
             completion_key(&mut app, KeyCode::Tab);
-            let rows = crate::ui::input_rows::build_composer_hint_rows(&app);
+            let rows = crate::ui::rows::input::build_composer_hint_rows(&app);
             assert!(rows.iter().any(|r| r.to_string().contains(expected)));
             assert!(rows.iter().all(|r| !r.to_string().contains(other)));
             assert!(
@@ -4114,7 +4121,7 @@ fn await_correlated_file_search(app: &mut App, query: &str, expected: &[&str]) {
             .file_index_event_rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .expect("correlated matcher result");
-        let crate::app::file_index::FileIndexEvent::MatchResult(result) = event else {
+        let crate::app::input::file_index::FileIndexEvent::MatchResult(result) = event else {
             panic!("the completed fixture index only emits matcher results");
         };
         // A matcher can answer before loading its initial index. The normal
@@ -4122,7 +4129,7 @@ fn await_correlated_file_search(app: &mut App, query: &str, expected: &[&str]) {
         let settled = result.query == query
             && result.generation == app.file_index.generation
             && result.index_version == app.file_index.index_version
-            && result.status == crate::app::file_index::FileIndexStatus::Complete;
+            && result.status == crate::app::input::file_index::FileIndexStatus::Complete;
         // Use the same consumer as file_index::drain_events, including its
         // sequence check. Requeueing could drain a newer result unseen here.
         if mention::apply_match_result(app, result) && settled {
@@ -4148,11 +4155,11 @@ fn spaced_file_completion_distinguishes_literal_paths_from_selected_matches() {
         app.cwd_raw = fixture.path().to_string_lossy().into_owned();
         app.file_index.root = Some(fixture.path().to_path_buf());
         app.file_index.respect_gitignore = app.config.respect_gitignore_effective();
-        app.file_index.status = crate::app::file_index::FileIndexStatus::Complete;
+        app.file_index.status = crate::app::input::file_index::FileIndexStatus::Complete;
         for path in ["docs/manual path.md", "docs/manual peer.md", "other.txt"] {
             app.file_index.entries.insert(
                 path.into(),
-                crate::app::file_index::FileCandidate {
+                crate::app::input::file_index::FileCandidate {
                     rel_path: path.into(),
                     rel_path_lower: path.into(),
                     basename_lower: path.rsplit('/').next().unwrap().into(),

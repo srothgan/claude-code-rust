@@ -92,7 +92,7 @@ impl App {
     }
 
     pub fn reconcile_trust_state_from_preferences_and_cwd(&mut self) {
-        crate::app::trust::refresh(self);
+        crate::app::dialogs::trust::refresh(self);
     }
 
     pub(crate) fn shift_active_turn_assistant_for_insert(&mut self, idx: usize) {

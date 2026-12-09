@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn update_fields_and_selection_follow_the_install_method_and_real_keys() {
-        use crate::install_method::InstallMethod;
+        use crate::env::install_method::InstallMethod;
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         for (method, expected_method, next_label) in [
             (InstallMethod::Npm, "npm", "Skip now"),

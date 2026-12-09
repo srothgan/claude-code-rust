@@ -3,9 +3,9 @@
 
 use super::{app_with_bridge_connection, make_test_app};
 use crate::agent::wire::BridgeCommand;
-use crate::app::clipboard_image::{ClipboardImagePaste, ClipboardRead, ImageAttachment};
 use crate::app::events::handle_terminal_event;
-use crate::app::{App, AppStatus, MessageRole, SurfaceMode, SystemSeverity, input_submit};
+use crate::app::platform::clipboard_image::{ClipboardImagePaste, ClipboardRead, ImageAttachment};
+use crate::app::{App, AppStatus, MessageRole, SurfaceMode, SystemSeverity, input::submit};
 use base64::Engine as _;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use pretty_assertions::assert_eq;
@@ -249,7 +249,7 @@ fn clipboard_images_keep_cursor_association_and_exact_prompt_payloads() {
             if multi { "[Image #2]\u{e9} [Image #1]\u{5c3e}" } else { "\u{e9} [Image #1]\u{5c3e}" };
         assert_eq!(app.input.text(), expected);
         assert!(commands.try_recv().is_err());
-        input_submit::submit_input(&mut app);
+        submit::submit_input(&mut app);
         assert_prompt_payload(
             commands.try_recv().expect("clipboard Prompt").command,
             expected,
@@ -261,7 +261,7 @@ fn clipboard_images_keep_cursor_association_and_exact_prompt_payloads() {
         super::handle_client_event(&mut app, super::turn_complete(None));
         no_prompt(&mut commands);
         app.input.set_text("distinct next prompt");
-        input_submit::submit_input(&mut app);
+        submit::submit_input(&mut app);
         assert_prompt_payload(
             commands.try_recv().expect("next Prompt").command,
             "distinct next prompt",
@@ -327,7 +327,7 @@ fn clipboard_failure_preserves_prior_content_and_allows_a_successful_retry() {
         assert!(commands.try_recv().is_err());
         app.clipboard_paste.read = green_image;
         handle_terminal_event(&mut app, ctrl_v(KeyEventKind::Press));
-        input_submit::submit_input(&mut app);
+        submit::submit_input(&mut app);
         assert_prompt_payload(
             commands.try_recv().expect("retry Prompt").command,
             "dr[Image #2]aft [Image #1]tail",
@@ -361,7 +361,7 @@ async fn fullscreen_clipboard_routing_preserves_the_composer_and_remains_reusabl
     assert_eq!(app.surface_mode, SurfaceMode::Chat);
     app.clipboard_paste.read = green_image;
     handle_terminal_event(&mut app, ctrl_v(KeyEventKind::Press));
-    input_submit::submit_input(&mut app);
+    submit::submit_input(&mut app);
     assert_prompt_payload(
         commands.try_recv().expect("post-Config Prompt").command,
         "dr[Image #2]aft [Image #1]tail",

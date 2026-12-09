@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The `micro` tier: runs the in-process render pipeline benchmark
-//! (`src/app/terminal_runtime/chat_session_render_bench.rs`), which needs crate-private
+//! (`src/app/terminal_runtime/chat_session/render_bench.rs`), which needs crate-private
 //! internals and so stays in the app crate, and converts its JSON into this tool's results
 //! format so both tiers are read and compared the same way.
 

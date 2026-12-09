@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::app::input_atoms::{self, InputAtomKind};
-use crate::app::mention;
-use crate::app::subagent;
+use crate::app::input::atoms::{self, InputAtomKind};
+use crate::app::input::mention;
+use crate::app::session::subagent;
 use crate::app::{App, FocusOwner};
 use crate::ui::theme;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use tui_textarea::{CursorRenderMode, TextArea};
 
-use super::message_layout::{MessageLayout, VERTICAL_PADDING as INPUT_VERTICAL_PAD};
+use crate::ui::message::layout::{MessageLayout, VERTICAL_PADDING as INPUT_VERTICAL_PAD};
 
 /// Maximum input content height (lines) before the surrounding vertical padding is added.
 const MAX_INPUT_HEIGHT: u16 = 12;
@@ -85,7 +85,7 @@ pub(crate) fn should_show_native_textarea_cursor(app: &App) -> bool {
 fn apply_textarea_highlights(
     textarea: &mut TextArea<'_>,
     lines: &[String],
-    file_index: &crate::app::file_index::FileIndexState,
+    file_index: &crate::app::input::file_index::FileIndexState,
     active_mention: Option<&mention::MentionState>,
     committed_mentions: &[mention::CommittedMentionSpan],
 ) {
@@ -134,7 +134,7 @@ fn apply_textarea_highlights(
             );
         }
 
-        for atom in input_atoms::resolve_line_atoms(row, line) {
+        for atom in atoms::resolve_line_atoms(row, line) {
             match atom.kind {
                 InputAtomKind::PasteBlock { .. } => textarea.custom_highlight(
                     ((row, atom.start_byte), (row, atom.end_byte)),

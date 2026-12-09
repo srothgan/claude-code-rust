@@ -90,7 +90,7 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
             crate::app::config::complete_footer_save(app, &request_id, revision, error);
         }
         ClientEvent::UpdateCheckCompleted { result } => {
-            crate::app::update_check::apply_check_result(app, &result);
+            crate::app::update::check::apply_check_result(app, &result);
         }
         ClientEvent::TerminalReleasedToChild { reason, ready_tx, cancel_tx } => {
             app.terminal_lifecycle = crate::app::TerminalLifecycleState::ReleasedToChild(reason);

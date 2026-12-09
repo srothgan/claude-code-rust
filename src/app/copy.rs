@@ -68,7 +68,7 @@ pub(crate) fn choices(app: &App) -> Vec<CopyChoice> {
 }
 
 pub(crate) fn open(app: &mut App) {
-    open_with(app, crate::app::clipboard::copy_text);
+    open_with(app, crate::app::platform::clipboard::copy_text);
 }
 
 fn open_with(app: &mut App, clipboard: impl FnOnce(&str) -> Result<(), String>) {
@@ -98,7 +98,7 @@ fn report_copy(app: &mut App, result: Result<(), String>) {
 }
 
 pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
-    handle_key_with(app, key, crate::app::clipboard::copy_text);
+    handle_key_with(app, key, crate::app::platform::clipboard::copy_text);
 }
 
 fn handle_key_with(

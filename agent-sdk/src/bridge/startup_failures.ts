@@ -32,7 +32,7 @@ export function startupFailureDetails(errors: unknown): string[] {
 }
 
 /**
- * Twin of `redact_text` in `src/cli/redaction.rs`, which is the reference: its
+ * Twin of `redact_text` in `src/cli/redaction/mod.rs`, which is the reference: its
  * table tests list the shapes both must cover, and a rule added to one is added
  * to the other.
  */

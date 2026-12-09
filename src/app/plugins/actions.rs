@@ -313,15 +313,15 @@ pub(crate) fn force_held_runtime_reload(app: &mut App) {
         Some("Reloading session plugins and rebuilding prompt cache...".to_owned());
     app.config.status_message =
         Some("Reloading session plugins and rebuilding prompt cache...".to_owned());
-    match crate::app::session_runtime::request_forced_runtime_reload(app) {
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Requested => {}
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Unavailable => {
+    match crate::app::session::runtime::request_forced_runtime_reload(app) {
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {}
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Unavailable => {
             apply_runtime_reload_failure(
                 app,
                 "the session is unavailable; the held reload was not applied",
             );
         }
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Failed => {
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Failed => {
             apply_runtime_reload_failure(
                 app,
                 "failed to request forced session runtime plugin reload",
@@ -337,12 +337,12 @@ pub(super) fn start_runtime_reload(app: &mut App, success_message: String) {
     app.plugins.pending_runtime_reload_success_message = Some(success_message);
     app.config.last_error = None;
     app.config.status_message = Some("Reloading session plugins...".to_owned());
-    match crate::app::session_runtime::request_runtime_reload(app) {
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Requested => {}
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Unavailable => {
+    match crate::app::session::runtime::request_runtime_reload(app) {
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {}
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Unavailable => {
             apply_runtime_reload_success(app);
         }
-        crate::app::session_runtime::RuntimeReloadRequestOutcome::Failed => {
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Failed => {
             apply_runtime_reload_failure(app, "failed to request session runtime plugin reload");
         }
     }
