@@ -1036,3 +1036,34 @@ fn unicode_composer_cursor_follows_focus_and_recovers_from_clipped_text() {
 }
 
 mod live_feedback;
+
+#[test]
+fn replay_steps_follow_replayed_rows_rather_than_item_count() {
+    const ITEMS: usize = 60;
+    let mut f = SessionFixture::new(80, 20);
+    for n in 0..ITEMS {
+        f.message(&format!("ITEM_{n:03}"));
+    }
+    f.replay();
+    let mut steps = 0usize;
+    for _ in 0..1000 {
+        f.session.apply_rebuild(&mut f.app);
+        f.session.update_with_budget(&mut f.app, Some(std::time::Duration::from_secs(60))).unwrap();
+        steps += 1;
+        if !f.session.has_pending_work() && !f.app.surface_dirty.chat.repaint {
+            break;
+        }
+    }
+    assert!(!f.session.has_pending_work());
+    let transcript = f.io.transcript();
+    let order: Vec<_> = transcript
+        .iter()
+        .filter_map(|row| row.find("ITEM_").map(|i| row[i..].trim().to_owned()))
+        .collect();
+    let expected: Vec<_> = (0..ITEMS).map(|n| format!("ITEM_{n:03}")).collect();
+    assert_eq!(order, expected);
+    let budget = crate::ui::layout_control::replay_row_budget(20);
+    let row_bound = transcript.len().div_ceil(budget) + 2;
+    assert!(steps <= row_bound, "{steps} replay steps for {} rows exceed {row_bound}", transcript.len());
+    assert!(steps < ITEMS, "{steps} replay steps for {ITEMS} items");
+}

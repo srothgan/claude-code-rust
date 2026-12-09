@@ -138,6 +138,10 @@ readline
           send({ event: 'user_message_queued', session_id: SESSION, message_uuid: message.message_uuid });
         } else startReply(message.message_uuid);
         break;
+      case 'get_status_snapshot':
+        // An API-key account, which reports no plan: the welcome must still settle on it.
+        send({ event: 'status_snapshot', session_id: SESSION, account: { api_key_source: 'user' }, request_id: message.request_id });
+        break;
       case 'cancel_turn':
         send({ event: 'turn_interrupt_receipt', session_id: SESSION, still_queued: queued.slice(), request_id: message.request_id });
         break;

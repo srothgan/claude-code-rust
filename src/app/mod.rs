@@ -342,10 +342,7 @@ fn update_pending_surface(
         terminal_runtime::terminal_size().context("failed to read terminal size before draw")?;
     let frame = crate::perf_trace::FrameTimer::start();
     events::reconcile_terminal_size(app, width, height);
-    terminal_runtime.apply_surface_rebuilds(app)?;
-    if terminal_runtime.has_pending_surface_work(app) {
-        terminal_runtime.update_active_surface(app)?;
-    }
+    terminal_runtime.render_active_surface(app)?;
     if let Some(frame) = frame {
         frame.finish();
     }

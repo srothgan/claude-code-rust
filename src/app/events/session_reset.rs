@@ -63,7 +63,8 @@ pub(super) fn reset_for_conversation(
     app.focus = super::super::FocusManager::default();
     clear_cached_active_session_title(app);
     reset_messages_for_new_session(app, false);
-    app.chat_render.reset();
+    app.chat_render.reset_for_new_session();
+    app.request_chat_visible_rebuild();
     app.mention = None;
     app.slash.clear();
     app.subagent = None;
@@ -159,7 +160,9 @@ fn reset_interaction_state_for_new_session(app: &mut App) {
 }
 
 fn reset_render_state_for_new_session(app: &mut App) {
-    app.chat_render.reset();
+    // The previous session's rows leave the screen with its transcript.
+    app.chat_render.reset_for_new_session();
+    app.request_chat_visible_rebuild();
     app.mention = None;
     crate::app::input::file_index::reset(app);
     app.slash.clear();
@@ -294,6 +297,32 @@ mod tests {
         );
 
         assert!(app.shutdown_requested());
+    }
+
+    #[test]
+    fn session_reset_keeps_terminal_facts_and_rebuilds_the_visible_screen() {
+        let mut app = App::test_default();
+        app.chat_render.terminal_width = 132;
+        app.chat_render.terminal_height = 41;
+        app.chat_render.line_wrap_disabled = true;
+        app.chat_render.live_rows_visible = 3;
+
+        reset_for_new_session(
+            &mut app,
+            model::SessionId::new("session-2"),
+            model::CurrentModel::new("test", "test", "test").authoritative(true),
+            None,
+            model::FastModeSnapshot::new(model::FastModeState::Off, None),
+            ChatResetKind::InitialConnection,
+        );
+
+        assert_eq!((app.chat_render.terminal_width, app.chat_render.terminal_height), (132, 41));
+        assert!(app.chat_render.line_wrap_disabled);
+        assert_eq!(app.chat_render.live_rows_visible, 0, "session render state is cleared");
+        assert_eq!(
+            app.surface_dirty.chat.take_rebuild(),
+            crate::app::lifecycle::ChatRebuildKind::VisibleScreen
+        );
     }
     #[test]
     fn connecting_paste_survives_acknowledgement_before_input_drain_finalization() {

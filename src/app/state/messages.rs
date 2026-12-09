@@ -80,15 +80,23 @@ impl ChatMessage {
     }
 
     #[must_use]
-    pub fn welcome(version: &str, subscription: &str, cwd: &str, session_id: &str) -> Self {
+    /// A welcome card. `None` marks a value that is still loading: the
+    /// subscription until the status snapshot arrives, the session id until
+    /// the session connects.
+    pub fn welcome(
+        version: &str,
+        subscription: Option<&str>,
+        cwd: &str,
+        session_id: Option<&str>,
+    ) -> Self {
         Self::new(
             MessageRole::Welcome,
             vec![MessageBlock::Welcome(WelcomeBlock {
                 id: MessageBlockId::new(),
                 version: version.to_owned(),
-                subscription: subscription.to_owned(),
+                subscription: subscription.map(str::to_owned),
                 cwd: cwd.to_owned(),
-                session_id: session_id.to_owned(),
+                session_id: session_id.map(str::to_owned),
                 tip_seed: random_welcome_tip_seed(),
                 cache: BlockCache::default(),
             })],
@@ -407,9 +415,12 @@ pub enum SystemSeverity {
 pub struct WelcomeBlock {
     pub id: MessageBlockId,
     pub version: String,
-    pub subscription: String,
+    /// The account's plan, or its login method when it has none; `None`
+    /// until the status snapshot arrives.
+    pub subscription: Option<String>,
     pub cwd: String,
-    pub session_id: String,
+    /// `None` until the session connects.
+    pub session_id: Option<String>,
     pub tip_seed: u64,
     pub cache: BlockCache,
 }

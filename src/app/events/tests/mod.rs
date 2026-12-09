@@ -214,9 +214,9 @@ enum BlockSnapshot {
     },
     Welcome {
         version: String,
-        subscription: String,
+        subscription: Option<String>,
         cwd: String,
-        session_id: String,
+        session_id: Option<String>,
         tip_seed: u64,
     },
     ImageAttachment {

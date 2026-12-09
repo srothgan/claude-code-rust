@@ -182,9 +182,9 @@ pub(crate) fn welcome_lifecycle_app(
     });
     let message = ChatMessage::welcome(
         "8.6.4",
-        if ready { "Orchid" } else { "-" },
+        ready.then_some("Orchid"),
         "/garden",
-        if ready { "sid-47" } else { "-" },
+        ready.then_some("sid-47"),
     );
     let MessageBlock::Welcome(block) = &message.blocks[0] else {
         panic!("welcome fixture");

@@ -98,8 +98,12 @@ fn history_notice(app: &mut App, dropped: &str) -> ChatMessageId {
 #[test]
 fn tracked_retention_preserves_newer_history_and_updates_one_notice_on_later_pruning() {
     let mut app = App::test_default();
-    let welcome =
-        ChatMessage::welcome("fixture-version", "fixture-plan", "/fixture", "fixture-session");
+    let welcome = ChatMessage::welcome(
+        "fixture-version",
+        Some("fixture-plan"),
+        "/fixture",
+        Some("fixture-session"),
+    );
     let welcome_id = welcome.id;
     app.push_message_tracked(welcome);
     old_history(&mut app);

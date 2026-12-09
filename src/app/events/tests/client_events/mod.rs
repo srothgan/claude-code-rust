@@ -12,7 +12,7 @@ mod picker_audit;
 #[test]
 fn connected_updates_cwd_and_clears_resuming_marker() {
     let mut app = make_test_app();
-    app.push_message_tracked(ChatMessage::welcome(env!("CARGO_PKG_VERSION"), "-", "/test", "-"));
+    app.push_message_tracked(ChatMessage::welcome(env!("CARGO_PKG_VERSION"), None, "/test", None));
     app.set_pending_session_resume("resume-123".into(), Some("resume-at-1".into()));
 
     handle_client_event(

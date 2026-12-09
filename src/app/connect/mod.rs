@@ -168,9 +168,9 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         settings_home_override: home_override,
         transcript: Transcript::new(vec![super::ChatMessage::welcome(
             env!("CARGO_PKG_VERSION"),
-            "-",
+            None,
             &cwd_display,
-            "-",
+            None,
         )]),
         session_runtime: SessionRuntimeState::default(),
         sdk_inventory: SdkInventoryState::default(),

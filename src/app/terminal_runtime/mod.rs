@@ -15,7 +15,7 @@ mod tracked_cursor_backend;
 pub(crate) mod viewport;
 
 use self::chat_session::{ChatTerminalSeed, ChatTerminalSeedProvenance, ChatTerminalSession};
-use self::chat_terminal::NativeTerminalIo;
+use self::chat_terminal::{NativeTerminalIo, TerminalIo};
 use self::fullscreen_session::FullscreenTerminalSession;
 pub(super) use self::input::{CapturedTerminalEvent, TerminalInput};
 use self::modes::{ModeIo, TerminalModes, chat_startup_actions, enter_fullscreen_actions};
@@ -224,17 +224,26 @@ impl<I: RuntimeIo> TerminalRuntime<I> {
         Ok(())
     }
 
-    pub(crate) fn apply_surface_rebuilds(&mut self, app: &mut App) -> anyhow::Result<()> {
+    /// Applies a pending chat rebuild and draws the active surface when it has work. On the chat
+    /// surface the rebuild's clearing and the draw reach the terminal as one synchronized update,
+    /// so the terminal never shows the cleared screen on its own.
+    pub(crate) fn render_active_surface(&mut self, app: &mut App) -> anyhow::Result<()> {
         match self.session_mut()? {
             SurfaceTerminalSession::Chat(session) => {
-                session.apply_rebuild(app);
-                Ok(())
+                let io = session.io().clone();
+                io.synchronized(|| self.render_pass(app))
             }
-            SurfaceTerminalSession::Fullscreen(_) => Ok(()),
+            SurfaceTerminalSession::Fullscreen(_) => self.render_pass(app),
         }
     }
 
-    pub(crate) fn update_active_surface(&mut self, app: &mut App) -> anyhow::Result<()> {
+    fn render_pass(&mut self, app: &mut App) -> anyhow::Result<()> {
+        if let SurfaceTerminalSession::Chat(session) = self.session_mut()? {
+            session.apply_rebuild(app);
+        }
+        if !self.has_pending_surface_work(app) {
+            return Ok(());
+        }
         match self.session_mut()? {
             SurfaceTerminalSession::Chat(session) => session.update(app),
             SurfaceTerminalSession::Fullscreen(session) => session.draw(app),

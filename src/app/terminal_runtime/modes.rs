@@ -3,6 +3,8 @@
 use super::chat_terminal::NativeTerminalIo;
 use super::panic_hook::restore_once;
 use crossterm::cursor::{Hide, SetCursorStyle, Show};
+#[cfg(unix)]
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::event::{DisableFocusChange, EnableFocusChange};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crossterm::event::{
@@ -108,6 +110,10 @@ impl<I: ModeIo> TerminalModes<I> {
                 }
                 TerminalModeAction::EnableFocusChange => self.io.command(EnableFocusChange),
                 TerminalModeAction::DisableFocusChange => self.io.command(DisableFocusChange),
+                #[cfg(unix)]
+                TerminalModeAction::EnableBracketedPaste => self.io.command(EnableBracketedPaste),
+                #[cfg(unix)]
+                TerminalModeAction::DisableBracketedPaste => self.io.command(DisableBracketedPaste),
                 TerminalModeAction::HideCursor => self.io.command(Hide),
                 TerminalModeAction::ShowCursor => self.io.command(Show),
                 TerminalModeAction::SetBlinkingBarCursor => {
@@ -163,6 +169,13 @@ pub(super) enum TerminalModeAction {
     LeaveAlternateScreen,
     EnableFocusChange,
     DisableFocusChange,
+    /// Unix terminals deliver a paste as one `Event::Paste`. Windows consoles
+    /// strip the markers unless VT input mode is on, which loses key fidelity,
+    /// so Windows pastes stay with the key-burst detector.
+    #[cfg(unix)]
+    EnableBracketedPaste,
+    #[cfg(unix)]
+    DisableBracketedPaste,
     HideCursor,
     ShowCursor,
     SetBlinkingBarCursor,
@@ -180,6 +193,8 @@ const CHAT_STARTUP_ACTIONS: &[TerminalModeAction] = &[
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     TerminalModeAction::PushKeyboardEnhancement,
     TerminalModeAction::EnableFocusChange,
+    #[cfg(unix)]
+    TerminalModeAction::EnableBracketedPaste,
     TerminalModeAction::DisableLineWrap,
     TerminalModeAction::SetBlinkingBarCursor,
     TerminalModeAction::ShowCursor,
@@ -204,6 +219,8 @@ const SHUTDOWN_RESTORE_ACTIONS: &[TerminalModeAction] = &[
     TerminalModeAction::ShowCursor,
     TerminalModeAction::EnableLineWrap,
     TerminalModeAction::DisableFocusChange,
+    #[cfg(unix)]
+    TerminalModeAction::DisableBracketedPaste,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     TerminalModeAction::PopKeyboardEnhancement,
     TerminalModeAction::DisableRawMode,
@@ -214,6 +231,8 @@ const RELEASE_TO_CHILD_ACTIONS: &[TerminalModeAction] = &[
     TerminalModeAction::ShowCursor,
     TerminalModeAction::EnableLineWrap,
     TerminalModeAction::DisableFocusChange,
+    #[cfg(unix)]
+    TerminalModeAction::DisableBracketedPaste,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     TerminalModeAction::PopKeyboardEnhancement,
     TerminalModeAction::DisableRawMode,

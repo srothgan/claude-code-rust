@@ -2,8 +2,10 @@
 
 //! Stdout for the chat terminal. Std's stdout is line buffered with a 1 KiB buffer, so one drawn
 //! frame reaches the terminal in many writes, and each write on the Windows console is a
-//! `WriteConsoleW` call with a UTF-16 conversion. Inside a synchronized update this writer
-//! collects the whole frame and writes it at once when the outermost update ends.
+//! `WriteConsoleW` call with a UTF-16 conversion. While a frame is open this writer collects
+//! everything written to it and, when the outermost frame ends, writes it at once as one
+//! synchronized update. Nested frames join the outermost one, so a pass that clears and then
+//! draws reaches the terminal as a single update.
 
 use std::cell::RefCell;
 use std::io::{self, Write};
@@ -11,6 +13,10 @@ use std::io::{self, Write};
 /// Frames larger than this release their buffer afterwards, so one transcript replay does not
 /// keep megabytes allocated for the rest of the session.
 const RETAINED_FRAME_CAPACITY: usize = 1 << 20;
+
+/// Begin and end synchronized update (mode 2026), as crossterm's `SynchronizedUpdate` writes them.
+const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";
+const END_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026l";
 
 /// Collects writes while at least one frame is open and passes them through otherwise.
 pub(super) struct FrameBuffer<W: Write> {
@@ -20,20 +26,33 @@ pub(super) struct FrameBuffer<W: Write> {
 }
 
 impl<W: Write> FrameBuffer<W> {
-    pub(super) fn new(sink: W) -> Self {
+    /// A buffer whose outermost frames each reach the sink as one synchronized update.
+    pub(super) fn synchronized(sink: W) -> Self {
         Self { sink, depth: 0, bytes: Vec::new() }
     }
 
     pub(super) fn begin(&mut self) {
+        if self.depth == 0 {
+            self.bytes.extend_from_slice(BEGIN_SYNCHRONIZED_UPDATE);
+        }
         self.depth += 1;
     }
 
-    /// Closes a frame. Closing the outermost frame writes everything it collected.
+    /// Closes a frame. Closing the outermost frame writes everything it collected as one
+    /// synchronized update. A frame that collected nothing writes nothing.
     pub(super) fn end(&mut self) -> io::Result<()> {
-        self.depth = self.depth.saturating_sub(1);
-        if self.depth > 0 || self.bytes.is_empty() {
+        if self.depth == 0 {
             return Ok(());
         }
+        self.depth -= 1;
+        if self.depth > 0 {
+            return Ok(());
+        }
+        if self.bytes.len() == BEGIN_SYNCHRONIZED_UPDATE.len() {
+            self.bytes.clear();
+            return Ok(());
+        }
+        self.bytes.extend_from_slice(END_SYNCHRONIZED_UPDATE);
         let result = self.sink.write_all(&self.bytes).and_then(|()| self.sink.flush());
         if self.bytes.capacity() > RETAINED_FRAME_CAPACITY {
             self.bytes = Vec::new();
@@ -80,7 +99,7 @@ impl Write for CountingStdout {
 
 thread_local! {
     static STDOUT_FRAME: RefCell<FrameBuffer<CountingStdout>> =
-        RefCell::new(FrameBuffer::new(CountingStdout(io::stdout())));
+        RefCell::new(FrameBuffer::synchronized(CountingStdout(io::stdout())));
 }
 
 /// Stdout through the thread's frame buffer. Writes outside an open frame go straight to stdout.
@@ -97,8 +116,9 @@ impl Write for FrameWriter {
     }
 }
 
-/// An open stdout frame. Dropping it without `finish`, for example during a panic, still writes
-/// the collected bytes so later output is not held back.
+/// An open stdout frame: one synchronized update when it is the outermost frame. Dropping it
+/// without `finish`, for example during a panic, still writes the collected bytes so later
+/// output is not held back.
 pub(super) struct StdoutFrame {
     open: bool,
 }
@@ -199,7 +219,7 @@ mod tests {
 
     #[test]
     fn writes_pass_through_outside_a_frame() {
-        let mut buffer = FrameBuffer::new(WriteLog::default());
+        let mut buffer = FrameBuffer::synchronized(WriteLog::default());
         buffer.write_all(b"before").unwrap();
         buffer.flush().unwrap();
         assert_eq!(buffer.sink().writes, [b"before".to_vec()]);
@@ -208,7 +228,7 @@ mod tests {
 
     #[test]
     fn nested_frames_write_once_in_order_when_the_outermost_ends() {
-        let mut buffer = FrameBuffer::new(WriteLog::default());
+        let mut buffer = FrameBuffer::synchronized(WriteLog::default());
         buffer.begin();
         buffer.write_all(b"one ").unwrap();
         buffer.begin();
@@ -218,12 +238,28 @@ mod tests {
         assert!(buffer.sink().writes.is_empty(), "an inner frame must not write");
         buffer.write_all(b"three").unwrap();
         buffer.end().unwrap();
-        assert_eq!(buffer.sink().writes, [b"one two three".to_vec()]);
+        assert_eq!(buffer.sink().writes, [b"[?2026hone two three[?2026l".to_vec()]);
         assert_eq!(buffer.sink().flushes, 1);
 
         buffer.end().unwrap();
         buffer.write_all(b" after").unwrap();
-        assert_eq!(buffer.sink().bytes(), b"one two three after");
+        assert_eq!(buffer.sink().bytes(), b"[?2026hone two three[?2026l after");
+    }
+
+    #[test]
+    fn a_frame_that_wrote_nothing_reaches_the_terminal_as_nothing() {
+        let mut buffer = FrameBuffer::synchronized(WriteLog::default());
+        buffer.begin();
+        buffer.begin();
+        buffer.end().unwrap();
+        buffer.end().unwrap();
+        assert!(buffer.sink().writes.is_empty());
+        assert_eq!(buffer.sink().flushes, 0);
+
+        buffer.begin();
+        buffer.write_all(b"next").unwrap();
+        buffer.end().unwrap();
+        assert_eq!(buffer.sink().bytes(), b"[?2026hnext[?2026l");
     }
 
     #[test]
@@ -236,9 +272,10 @@ mod tests {
         line_buffered.sync_update(|out| draw_frame(out, area, &text)).unwrap();
         let line_buffered = line_buffered.into_inner().unwrap();
 
-        let mut framed = FrameBuffer::new(WriteLog::default());
+        // The frame owner writes crossterm's synchronized update markers itself.
+        let mut framed = FrameBuffer::synchronized(WriteLog::default());
         framed.begin();
-        framed.sync_update(|out| draw_frame(out, area, &text)).unwrap();
+        draw_frame(&mut framed, area, &text);
         framed.end().unwrap();
         let framed = framed.sink();
 
@@ -255,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_large_frame_releases_its_buffer() {
-        let mut buffer = FrameBuffer::new(io::sink());
+        let mut buffer = FrameBuffer::synchronized(io::sink());
         buffer.begin();
         buffer.write_all(&vec![b'x'; super::RETAINED_FRAME_CAPACITY + 1]).unwrap();
         buffer.end().unwrap();

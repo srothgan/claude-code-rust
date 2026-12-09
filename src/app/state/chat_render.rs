@@ -61,8 +61,15 @@ impl TerminalSizeChange {
 }
 
 impl ChatRenderState {
-    pub fn reset(&mut self) {
-        *self = Self::default();
+    /// Clears render state that belongs to the session. The terminal size and line-wrap mode
+    /// describe the terminal, so a new session keeps them.
+    pub fn reset_for_new_session(&mut self) {
+        *self = Self {
+            terminal_width: self.terminal_width,
+            terminal_height: self.terminal_height,
+            line_wrap_disabled: self.line_wrap_disabled,
+            ..Self::default()
+        };
     }
 
     pub const fn terminal_size(&self) -> TerminalSize {

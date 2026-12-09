@@ -68,8 +68,8 @@ fn lifecycle_welcome_values_release_ordered_history_across_widths() {
     let MessageBlock::Welcome(welcome) = &mut app.transcript.messages_mut()[0].blocks[0] else {
         panic!("welcome");
     };
-    welcome.subscription = "Orchid".into();
-    welcome.session_id = "sid-47".into();
+    welcome.subscription = Some("Orchid".into());
+    welcome.session_id = Some("sid-47".into());
     for width in [36, 120, 36] {
         let rows = rows_at(&mut app, width, now);
         let (welcome, text) = output_region(&rows, &id);
