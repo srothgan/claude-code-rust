@@ -72,6 +72,9 @@ pub(super) fn handle_connected_client_event(app: &mut App, event: ConnectedEvent
     app.sync_welcome_snapshot();
     if !history_updates.is_empty() {
         load_resume_history(app, &history_updates);
+        // The loaded transcript goes through the capped replay; the shell output above
+        // the app stays in scrollback.
+        app.request_chat_history_replay_rebuild();
     }
     maybe_emit_fast_mode_disabled_notice(app, None);
     clear_pending_command(app);

@@ -74,10 +74,17 @@ pub(crate) fn serialize_live_rows_at(
     serialized
 }
 
+/// The blank-line spacing a message gets from the message rendered before it. Rows laid out with
+/// equal spacing are identical, so they can be reused by another traversal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MessageSpacing(Option<TopLevelInlineBlockKind>);
+
 /// Resumable traversal. Completed messages can be inserted before later messages
 /// are laid out; no transcript-sized row vector is required by replay.
 pub(crate) struct LiveRowsCursor {
     next_message: usize,
+    /// Exclusive message bound of a single-message traversal, which also skips detached rows.
+    end_message: Option<usize>,
     previous_block_kind: Option<TopLevelInlineBlockKind>,
     detached_done: bool,
     assistant: Option<Box<AssistantRowsCursor>>,
@@ -92,11 +99,54 @@ impl LiveRowsCursor {
     pub(crate) fn new(now: Instant) -> Self {
         Self {
             next_message: 0,
+            end_message: None,
             previous_block_kind: None,
             detached_done: false,
             assistant: None,
             now,
         }
+    }
+
+    /// Starts at `msg_idx`, spacing it as if the message before it rendered.
+    pub(crate) fn at_message(app: &App, msg_idx: usize, now: Instant) -> Self {
+        let previous_block_kind = msg_idx
+            .checked_sub(1)
+            .and_then(|previous| app.transcript.messages().get(previous))
+            .map(|message| message_block_kind(&message.role));
+        Self { next_message: msg_idx, previous_block_kind, ..Self::new(now) }
+    }
+
+    /// Lays out only `msg_idx`, spaced as [`Self::at_message`] would.
+    pub(crate) fn single_message(app: &App, msg_idx: usize, now: Instant) -> Self {
+        Self { end_message: Some(msg_idx + 1), ..Self::at_message(app, msg_idx, now) }
+    }
+
+    /// The index of the next message to lay out.
+    pub(crate) const fn next_message(&self) -> usize {
+        self.next_message
+    }
+
+    /// Whether no message is partly laid out.
+    pub(crate) const fn between_messages(&self) -> bool {
+        self.assistant.is_none()
+    }
+
+    /// The spacing the next message is laid out with.
+    pub(crate) const fn spacing(&self) -> MessageSpacing {
+        MessageSpacing(self.previous_block_kind)
+    }
+
+    /// Steps over the next message, whose rows were laid out elsewhere and left `after` as the
+    /// spacing for the message that follows.
+    pub(crate) fn advance_past(&mut self, after: MessageSpacing) {
+        debug_assert!(self.between_messages(), "cannot skip a message that is being laid out");
+        self.next_message += 1;
+        self.previous_block_kind = after.0;
+    }
+
+    fn message_end(&self, app: &App) -> usize {
+        let len = app.transcript.messages().len();
+        self.end_message.map_or(len, |end| end.min(len))
     }
 
     pub(crate) fn next(
@@ -118,7 +168,7 @@ impl LiveRowsCursor {
         let mut row_boundaries = Vec::new();
         // The welcome hello animates and holds the welcome back by time; nothing else reads `now`.
         let mut reads_clock = false;
-        if self.next_message < app.transcript.messages().len() {
+        if self.next_message < self.message_end(app) {
             let msg_idx = self.next_message;
             let role = app.transcript.messages()[msg_idx].role.clone();
             let block_kind = message_block_kind(&role);
@@ -166,6 +216,9 @@ impl LiveRowsCursor {
                 block_kind,
                 rendered_message,
             );
+        } else if self.end_message.is_some() {
+            self.detached_done = true;
+            return None;
         } else {
             append_detached_tool_interactions(
                 app,
@@ -200,7 +253,9 @@ impl LiveRowsCursor {
         excluded_ids: &BTreeSet<HistoryOutputId>,
         control: &LayoutControl<'_>,
     ) {
-        while let Some(message) = app.transcript.messages().get(self.next_message) {
+        let end = self.message_end(app);
+        while self.next_message < end {
+            let message = &app.transcript.messages()[self.next_message];
             let block_kind = message_block_kind(&message.role);
             if !message_is_committed(app, self.next_message, excluded_ids) {
                 return;
@@ -346,28 +401,78 @@ fn assistant_message_is_committed(
 ) -> bool {
     let message = &app.transcript.messages()[msg_idx];
     excluded_ids.contains(&HistoryOutputId::AssistantPadding(message.id))
-        && message.blocks.iter().all(|block| match block {
-            MessageBlock::Text(text) => {
-                text.text.is_empty() || excluded_ids.contains(&HistoryOutputId::Block(text.id))
-            }
-            MessageBlock::Notice(notice) => {
-                excluded_ids.contains(&HistoryOutputId::Block(notice.id))
-            }
-            MessageBlock::BtwExchange(exchange) => {
-                excluded_ids.contains(&HistoryOutputId::Block(exchange.id))
-            }
-            MessageBlock::ToolCall(tool) => {
-                tool.display().hidden_unless_focused_interaction()
-                    || excluded_ids.contains(&HistoryOutputId::ToolCall(tool.id.clone()))
-            }
-            MessageBlock::ToolResult { id, tool } => {
-                tool.display().hidden_unless_focused_interaction()
-                    || excluded_ids.contains(&HistoryOutputId::Block(*id))
-            }
-            MessageBlock::Welcome(_)
-            | MessageBlock::ImageAttachment(_)
-            | MessageBlock::UserDialog(_) => true,
-        })
+        && message
+            .blocks
+            .iter()
+            .filter_map(assistant_block_history_id)
+            .all(|id| excluded_ids.contains(&id))
+}
+
+/// The id under which an assistant block's rows enter scrollback, or `None` when the block
+/// renders no rows of its own.
+fn assistant_block_history_id(block: &MessageBlock) -> Option<HistoryOutputId> {
+    match block {
+        MessageBlock::Text(text) => {
+            (!text.text.is_empty()).then_some(HistoryOutputId::Block(text.id))
+        }
+        MessageBlock::Notice(notice) => Some(HistoryOutputId::Block(notice.id)),
+        MessageBlock::BtwExchange(exchange) => Some(HistoryOutputId::Block(exchange.id)),
+        MessageBlock::ToolCall(tool) => (!tool.display().hidden_unless_focused_interaction())
+            .then(|| HistoryOutputId::ToolCall(tool.id.clone())),
+        MessageBlock::ToolResult { id, tool } => {
+            (!tool.display().hidden_unless_focused_interaction())
+                .then_some(HistoryOutputId::Block(*id))
+        }
+        MessageBlock::Welcome(_)
+        | MessageBlock::ImageAttachment(_)
+        | MessageBlock::UserDialog(_) => None,
+    }
+}
+
+/// Every id the message's rows can enter scrollback under. Confirming them marks the message
+/// committed without laying it out, which is how a capped replay leaves it out of scrollback.
+pub(crate) fn message_history_ids(app: &App, msg_idx: usize) -> Vec<HistoryOutputId> {
+    let message = &app.transcript.messages()[msg_idx];
+    match message.role {
+        MessageRole::Welcome => welcome_output_ids(message),
+        MessageRole::User | MessageRole::System(_) => vec![HistoryOutputId::Message(message.id)],
+        MessageRole::Assistant => [
+            HistoryOutputId::AssistantLabel(message.id),
+            HistoryOutputId::AssistantThinking(message.id),
+            HistoryOutputId::AssistantDuration(message.id),
+            HistoryOutputId::AssistantPadding(message.id),
+        ]
+        .into_iter()
+        .chain(message.blocks.iter().filter_map(assistant_block_history_id))
+        .collect(),
+    }
+}
+
+/// The notice that replaces the conversation a capped replay left out of scrollback.
+pub(crate) fn scrollback_cut_notice(app: &App, msg_idx: usize, width: u16) -> SerializedLiveRows {
+    let keys = crate::ui::rows::input::chat_action_keys(
+        app,
+        crate::app::input::keymap::AppAction::ScrollChatUp,
+    );
+    let text = if keys.is_empty() {
+        "Earlier messages are not in scrollback".to_owned()
+    } else {
+        format!("Earlier messages are not in scrollback · {keys} shows the full conversation")
+    };
+    let notice = Line::from(Span::styled(text, Style::default().fg(theme::DIM)));
+    let rows = wrap_lines_to_physical_rows(&[notice], width);
+    let segments = live_boundaries_to_segments(
+        vec![LiveRowBoundary {
+            ids: vec![HistoryOutputId::ScrollbackCut],
+            msg_idx,
+            block_idx: None,
+            kind: LiveRowBoundaryKind::Message,
+            start_row: 0,
+            commit_ready: true,
+        }],
+        rows.len(),
+    );
+    SerializedLiveRows::new(rows, segments)
 }
 
 #[cfg(all(test, debug_assertions))]

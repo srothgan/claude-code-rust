@@ -198,7 +198,10 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         plugins: PluginsState::default(),
         recent_sessions: Vec::new(),
         session_picker: SessionPickerState::default(),
-        chat_render: super::ChatRenderState::default(),
+        chat_render: super::ChatRenderState {
+            scrollback_rows: cli.scrollback_rows,
+            ..super::ChatRenderState::default()
+        },
         code_rows_cache: crate::ui::CodeRowsCache::default(),
         assistant_handoff_memo: crate::ui::AssistantHandoffMemo::default(),
         copy_picker: None,

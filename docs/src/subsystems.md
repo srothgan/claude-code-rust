@@ -36,7 +36,9 @@ A frame's cost must not grow with the transcript or with the block being streame
 
 ## Resize replay
 
-A resize can interrupt insertion into native scrollback. Replaying a second time must retain the history already visible to the reader. [Terminal resize regressions](https://github.com/srothgan/claude-code-rust/blob/main/tests/terminal_resize.rs)
+A resize can interrupt insertion into native scrollback. Replaying a second time must retain the history already visible to the reader.
+
+A replay writes at most the scrollback limit of committed rows, taken from the end of the transcript, under one notice that marks the cut; a message larger than the limit loses its top rows. Its cost must depend on that limit, not on the transcript: messages before the cut are never laid out, and their ids are confirmed with the replay so live rows never show them. The streaming reply stays live. Launching into a saved session writes its history through the same capped replay, below the shell output already in scrollback, which it never clears. Reading mode and export are not limited. [Capped replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session/audit_tests.rs) [Terminal resize regressions](https://github.com/srothgan/claude-code-rust/blob/main/tests/terminal_resize.rs)
 
 ## Transcript reading
 

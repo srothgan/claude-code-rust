@@ -1067,3 +1067,193 @@ fn replay_steps_follow_replayed_rows_rather_than_item_count() {
     assert!(steps <= row_bound, "{steps} replay steps for {} rows exceed {row_bound}", transcript.len());
     assert!(steps < ITEMS, "{steps} replay steps for {ITEMS} items");
 }
+
+const SCROLLBACK_CUT: &str = "Earlier messages are not in scrollback";
+
+/// History after a purge replay of the transcript `build` creates, with `cap` scrollback rows.
+fn replayed_history(cap: u32, build: impl Fn(&mut SessionFixture)) -> (SessionFixture, Vec<String>) {
+    let mut f = SessionFixture::new(80, 20);
+    f.app.chat_render.scrollback_rows = crate::app::ScrollbackRows::new(cap).unwrap();
+    build(&mut f);
+    f.replay();
+    // A generous time slice keeps the long uncapped baseline within the settle limit.
+    for _ in 0..1000 {
+        f.session.apply_rebuild(&mut f.app);
+        f.session.update_with_budget(&mut f.app, Some(std::time::Duration::from_secs(60))).unwrap();
+        if !f.session.has_pending_work() && !f.app.surface_dirty.chat.repaint {
+            break;
+        }
+    }
+    assert!(!f.session.has_pending_work());
+    let history = f.history();
+    (f, history)
+}
+
+fn items(f: &mut SessionFixture) {
+    for n in 0..200 {
+        f.message(&format!("ITEM_{n:03}"));
+    }
+}
+
+/// The rows from the cut notice to the end, checked against the uncapped replay's tail.
+fn assert_capped_tail(capped: &[String], full: &[String], cap: usize) -> usize {
+    assert_eq!(occurrences(full, SCROLLBACK_CUT), 0);
+    let start = capped.iter().position(|row| row.contains(SCROLLBACK_CUT)).expect("cut notice");
+    assert_eq!(occurrences(capped, SCROLLBACK_CUT), 1);
+    assert!(capped[..start].iter().all(String::is_empty), "{:?}", &capped[..start]);
+    assert_eq!(capped.len() - start, cap);
+    let tail = &capped[start + 1..];
+    assert_eq!(tail, &full[full.len() - tail.len()..]);
+    start
+}
+
+#[test]
+fn replay_under_the_scrollback_limit_writes_the_whole_transcript_without_a_notice() {
+    let (_, history) = replayed_history(1_000, items);
+    for n in 0..200 {
+        assert_eq!(occurrences(&history, &format!("ITEM_{n:03}")), 1);
+    }
+    assert_eq!(occurrences(&history, SCROLLBACK_CUT), 0);
+}
+
+#[test]
+fn capped_replay_writes_only_the_newest_rows_under_one_notice() {
+    let (_, full) = replayed_history(crate::app::ScrollbackRows::MAX, items);
+    let (_, capped) = replayed_history(100, items);
+    assert!(full.len() > 300);
+    assert_capped_tail(&capped, &full, 100);
+    assert_eq!(occurrences(&capped, "ITEM_199"), 1);
+    assert_eq!(occurrences(&capped, "ITEM_000"), 0);
+}
+
+#[test]
+fn capped_replay_trims_the_top_of_a_message_larger_than_the_limit() {
+    let build = |f: &mut SessionFixture| {
+        f.message("BEFORE");
+        let lines = (0..300).map(|n| format!("LINE_{n:03}")).collect::<Vec<_>>();
+        f.message(&lines.join("\n\n"));
+    };
+    let (_, full) = replayed_history(crate::app::ScrollbackRows::MAX, build);
+    let (_, capped) = replayed_history(100, build);
+    assert_capped_tail(&capped, &full, 100);
+    assert_eq!(occurrences(&capped, "LINE_299"), 1);
+    assert_eq!(occurrences(&capped, "LINE_000"), 0);
+    assert_eq!(occurrences(&capped, "BEFORE"), 0);
+}
+
+#[test]
+fn rows_left_out_by_a_capped_replay_stay_out_while_new_output_commits() {
+    let (mut f, _) = replayed_history(100, items);
+    f.message("AFTER_CUT");
+    f.settle();
+    let transcript = f.io.transcript();
+    assert_eq!(occurrences(&transcript, "ITEM_000"), 0);
+    assert_eq!(occurrences(&transcript, "ITEM_199"), 1);
+    assert_eq!(occurrences(&f.history(), "AFTER_CUT"), 1);
+    assert_eq!(occurrences(&transcript, SCROLLBACK_CUT), 1);
+}
+
+#[test]
+fn capped_resize_replay_keeps_the_streaming_reply_live() {
+    let (mut f, _) = replayed_history(100, items);
+    f.message("STREAMING_REPLY");
+    f.app.bind_active_turn_assistant(200);
+    f.app.status = AppStatus::Running;
+    f.settle();
+    f.resize(60, 20);
+    let history = f.history();
+    let start = history.iter().position(|row| row.contains(SCROLLBACK_CUT)).expect("cut notice");
+    assert!(history.len() - start <= 100);
+    assert_eq!(occurrences(&history, "STREAMING_REPLY"), 0);
+    assert_eq!(occurrences(&history, "ITEM_199"), 1);
+    assert_eq!(occurrences(&f.live(), "STREAMING_REPLY"), 1);
+}
+
+#[test]
+fn reading_mode_shows_the_conversation_a_capped_replay_left_out() {
+    let (mut f, history) = replayed_history(100, items);
+    assert_eq!(occurrences(&history, "ITEM_000"), 0);
+    f.oldest();
+    assert_eq!(occurrences(&f.live(), "ITEM_000"), 1, "{:?}", f.live());
+}
+
+#[test]
+fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_above() {
+    use crate::agent::model::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
+    let chunk = |text: String| ContentChunk::new(ContentBlock::Text(TextContent::new(text)));
+    let history = (0..200)
+        .flat_map(|n| {
+            [
+                SessionUpdate::UserMessageChunk(chunk(format!("ASK_{n:03}"))),
+                SessionUpdate::AgentMessageChunk(chunk(format!("ANSWER_{n:03}"))),
+            ]
+        })
+        .collect();
+    let io = TestIo::new(80, 20);
+    io.seed_row(0, "SHELL_OUTPUT");
+    let mut f = SessionFixture::new(80, 20);
+    f.session.terminal = ChatTerminal::with_io(1, io.clone());
+    f.io = io;
+    f.app.chat_render.scrollback_rows = crate::app::ScrollbackRows::new(100).unwrap();
+    let crate::agent::events::ClientEvent::Connected { session_id, cwd, current_model, .. } =
+        crate::app::test_support::session_connection("test-session", std::path::Path::new("."))
+    else {
+        unreachable!()
+    };
+    crate::app::events::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::Connected {
+            session_id,
+            cwd,
+            current_model,
+            available_models: vec![],
+            mode: None,
+            fast_mode_state: crate::agent::model::FastModeState::Off,
+            fast_mode_disabled_reason: None,
+            ultracode: None,
+            history_updates: history,
+        },
+    );
+    f.settle();
+    let history = f.history();
+    assert_eq!(history.first().map(String::as_str), Some("SHELL_OUTPUT"), "{history:?}");
+    let start = history.iter().position(|row| row.contains(SCROLLBACK_CUT)).expect("cut notice");
+    assert_eq!(history.len() - start, 100, "{history:?}");
+    assert_eq!(occurrences(&history, "ANSWER_199"), 1);
+    assert_eq!(occurrences(&history, "ASK_000"), 0);
+}
+
+#[test]
+fn replay_spaces_messages_after_one_that_renders_nothing_like_a_full_layout() {
+    use crate::app::{ChatMessage, MessageBlock, MessageRole, TextBlock};
+    let build = |f: &mut SessionFixture| {
+        // A welcome message without its block renders no rows, so the first question gets
+        // no gap below it.
+        f.app.push_message_tracked(ChatMessage::new(MessageRole::Welcome, Vec::new(), None));
+        for n in 0..20 {
+            f.app.push_message_tracked(ChatMessage::new(
+                MessageRole::User,
+                vec![MessageBlock::Text(TextBlock::from_complete(&format!("ASK_{n:02}")))],
+                None,
+            ));
+            f.message(&format!("ANSWER_{n:02}"));
+        }
+    };
+    let mut expected = SessionFixture::new(80, 20);
+    build(&mut expected);
+    let expected: Vec<String> = crate::ui::rows::inline_chat::serialize_live_rows_at(
+        &mut expected.app,
+        80,
+        &BTreeSet::new(),
+        std::time::Instant::now(),
+        &LayoutControl::uninterrupted(),
+    )
+    .rows()
+    .iter()
+    .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>())
+    .map(|row| row.trim_end().to_owned())
+    .collect();
+    let (_, history) = replayed_history(1_000, build);
+    assert_eq!(occurrences(&history, SCROLLBACK_CUT), 0);
+    assert_eq!(history, expected);
+}

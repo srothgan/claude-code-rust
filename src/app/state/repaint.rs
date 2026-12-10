@@ -19,6 +19,10 @@ impl App {
         self.surface_dirty.chat.request_fullscreen_return_rebuild();
     }
 
+    pub(crate) fn request_chat_history_replay_rebuild(&mut self) {
+        self.surface_dirty.chat.request_history_replay_rebuild();
+    }
+
     pub(crate) fn request_chat_purge_replay_rebuild(&mut self, options: ChatPurgeReplayOptions) {
         self.surface_dirty.chat.request_purge_replay_rebuild(options);
     }

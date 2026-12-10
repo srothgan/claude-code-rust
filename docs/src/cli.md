@@ -129,6 +129,7 @@ Use `-h` or `--help` for help and `-V` or `--version` for the installed version.
 | `--append-system-prompt <TEXT>` | Append instructions to the system prompt for new sessions. |
 | `--append-system-prompt-file <PATH>` | Read the appended system prompt instructions from a file. |
 | `--no-update-check` | Disable startup update checks. |
+| `--scrollback-rows <ROWS>` | Limit the rows of earlier conversation written back to terminal scrollback when the chat is redrawn, from 100 to 100000 (default 1000). Also read from `CLAUDE_RUST_SCROLLBACK_ROWS`; the flag wins. See [Scrollback limit](settings.md#scrollback-limit). |
 | `-C, --dir <DIR>` | Run in a specific working directory, which must exist and be readable and searchable. |
 | `--bridge-script <PATH>` | Use a specific Agent SDK bridge script, which must be a readable file. |
 | `--enable-logs` | Add detailed info-level diagnostics to the always-on warning and error log. |

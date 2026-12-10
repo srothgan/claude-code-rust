@@ -315,6 +315,10 @@ impl TerminalTest {
         command.env("FAKE_BRIDGE_SCENARIO", scenario);
         command.env("FAKE_BRIDGE_JOURNAL", &journal);
         command.env("FAKE_BRIDGE_RELEASE_FILE", &release_file);
+        // These tests check that a replay restores the whole transcript, so they
+        // run with the largest scrollback limit. A test that removes this variable
+        // runs with the default limit.
+        command.env("CLAUDE_RUST_SCROLLBACK_ROWS", "100000");
         for name in removed_env {
             command.env_remove(name);
         }
@@ -4129,3 +4133,36 @@ mod replay_audit;
 
 #[path = "support/terminal_command_audit.rs"]
 mod command_audit;
+
+#[test]
+fn resize_with_the_default_scrollback_limit_keeps_only_the_newest_rows() {
+    let mut test = TerminalTest::start_without_env(
+        "resize-replay",
+        2_000,
+        None,
+        &[],
+        false,
+        &["CLAUDE_RUST_SCROLLBACK_ROWS"],
+    );
+    test.submit("LIMIT_PROLOGUE_END", "LIMIT_PROLOGUE_END");
+    test.wait_turn_finished("streamed line 2000");
+    test.wait_ordered_reply(2_000);
+    test.resize_and_wait_for_draw(24, 61);
+    test.wait_until("the capped replay shows the cut notice and the newest line", |test| {
+        let rows = test.transcript_rows();
+        rows.iter().any(|row| row.contains("Earlier messages are not in scrollback"))
+            && rows.iter().any(|row| row.trim_end().ends_with("streamed line 2000"))
+    });
+    let rows = test.transcript_rows();
+    assert!(
+        !rows.iter().any(|row| row.contains("LIMIT_PROLOGUE_END")),
+        "the prompt above the limit must not be replayed:\n{}",
+        rows.join("\n"),
+    );
+    assert!(
+        !rows.iter().any(|row| row.trim_end().ends_with("streamed line 1")),
+        "the oldest reply rows must not be replayed:\n{}",
+        rows.join("\n"),
+    );
+    test.finish_replay();
+}

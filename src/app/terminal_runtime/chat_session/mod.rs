@@ -12,7 +12,9 @@ use crate::ui::layout_control::{LayoutControl, REPLAY_ROW_BUDGET};
 use crate::ui::rows::footer::serialize_footer_rows;
 use crate::ui::rows::inline_chat::LiveRowBoundaryKind;
 use crate::ui::rows::inline_chat::serialize_live_rows_at;
-use crate::ui::rows::inline_chat::{LiveRowsCursor, SerializedLiveRows};
+use crate::ui::rows::inline_chat::{
+    LiveRowsCursor, MessageSpacing, SerializedLiveRows, message_history_ids, scrollback_cut_notice,
+};
 use crate::ui::rows::input::{blocked_input_lines, build_btw_status_rows};
 use crate::ui::rows::live::inputs::LiveRowsInputs;
 use crate::ui::theme;
@@ -69,6 +71,19 @@ pub(super) struct ComposerCache {
 
 struct ReplayPreparation {
     cursor: LiveRowsCursor,
+    /// Finds where a replay capped at the scrollback limit starts; `None` once it is known or
+    /// when the whole transcript is replayed.
+    tail: Option<TailSearch>,
+    /// Rows the tail search laid out, oldest message last, replayed instead of laying the tail
+    /// out again while the transcript and width they were measured at are unchanged.
+    measured: Vec<MeasuredMessage>,
+    measured_content_revision: u64,
+    measured_width: u16,
+    /// Leading rows of the first replayed message that are still to be left out.
+    trim_rows: usize,
+    /// Ids of the rows left out of scrollback, confirmed with the replay so the live view
+    /// treats them as committed.
+    skipped_ids: Vec<HistoryOutputId>,
     reading_rows: SerializedLiveRows,
     finished: bool,
     mutable_seen: bool,
@@ -78,13 +93,204 @@ struct ReplayPreparation {
 
 impl ReplayPreparation {
     fn new(app: &App) -> Self {
+        let now = Instant::now();
+        let reading = app.chat_render.viewport.is_reading();
+        // Reading mode shows the whole conversation, so only scrollback replays are capped.
+        let tail =
+            app.transcript.messages().len().checked_sub(1).filter(|_| !reading).map(|last| {
+                TailSearch::new(app, last, app.chat_render.scrollback_rows.rows(), now)
+            });
         Self {
-            cursor: LiveRowsCursor::new(Instant::now()),
+            cursor: LiveRowsCursor::new(now),
+            tail,
+            measured: Vec::new(),
+            measured_content_revision: 0,
+            measured_width: 0,
+            trim_rows: 0,
+            skipped_ids: Vec::new(),
             reading_rows: SerializedLiveRows::new(Vec::new(), Vec::new()),
             finished: false,
             mutable_seen: false,
-            reading: app.chat_render.viewport.is_reading(),
+            reading,
             source_revision: app.transcript.topology_revision(),
+        }
+    }
+
+    /// Advances the search for the first replayed message. Once it is found, positions the
+    /// replay there and returns the notice rows when earlier rows are left out.
+    fn find_replay_start(
+        &mut self,
+        app: &mut App,
+        width: u16,
+        excluded_ids: &BTreeSet<HistoryOutputId>,
+        control: &LayoutControl<'_>,
+    ) -> Option<SerializedLiveRows> {
+        let search = self.tail.as_mut()?;
+        let notice = scrollback_cut_notice(app, search.message, width);
+        let history_rows = search.row_cap.saturating_sub(notice.rows().len());
+        let start = search.step(app, width, excluded_ids, history_rows, control)?;
+        self.measured_content_revision = search.content_revision;
+        self.measured_width = width;
+        self.tail = None;
+        self.cursor = LiveRowsCursor::at_message(app, start.message, Instant::now());
+        self.measured = start.measured;
+        if start.message == 0 && start.trim_rows == 0 {
+            return None;
+        }
+        self.trim_rows = start.trim_rows;
+        self.skipped_ids =
+            (0..start.message).flat_map(|idx| message_history_ids(app, idx)).collect();
+        Some(scrollback_cut_notice(app, start.message, width))
+    }
+
+    /// The next replayed rows: a message the tail search measured when its rows are still
+    /// valid, otherwise laid out by the cursor.
+    fn next_rows(
+        &mut self,
+        app: &mut App,
+        width: u16,
+        excluded_ids: &BTreeSet<HistoryOutputId>,
+        control: &LayoutControl<'_>,
+    ) -> Option<SerializedLiveRows> {
+        if self.measured_content_revision != app.transcript.content_revision()
+            || self.measured_width != width
+        {
+            // A message already partly replayed is finished from its measured rows.
+            self.measured.retain(|message| message.started);
+        }
+        loop {
+            let Some(next) = self.measured.last_mut() else {
+                return self.cursor.next(app, width, excluded_ids, control);
+            };
+            if next.started {
+                let chunk = next.chunks.pop();
+                if next.chunks.is_empty() {
+                    self.measured.pop();
+                }
+                if chunk.is_some() {
+                    return chunk;
+                }
+            } else if self.cursor.next_message() > next.index {
+                // The cursor laid this message out with the spacing it actually follows.
+                self.measured.pop();
+            } else if self.cursor.between_messages()
+                && self.cursor.next_message() == next.index
+                && self.cursor.spacing() == next.before
+            {
+                next.started = true;
+                self.cursor.advance_past(next.after);
+            } else {
+                // A message before this one rendered differently from what the tail search
+                // assumed, so this one is laid out again.
+                return self.cursor.next(app, width, excluded_ids, control);
+            }
+        }
+    }
+}
+
+/// One message laid out by the tail search, with the spacing it was laid out with and the
+/// spacing it leaves for the message after it.
+struct MeasuredMessage {
+    index: usize,
+    /// Layout chunks, first chunk last.
+    chunks: Vec<SerializedLiveRows>,
+    before: MessageSpacing,
+    after: MessageSpacing,
+    started: bool,
+}
+
+/// Measures messages from the newest backward until their committed rows reach the scrollback
+/// limit. Only that tail is laid out, so a replay costs the same however long the transcript is.
+struct TailSearch {
+    row_cap: usize,
+    /// The message being measured.
+    message: usize,
+    measuring: LiveRowsCursor,
+    /// Chunks of `message` laid out so far, in layout order.
+    measured: Vec<SerializedLiveRows>,
+    /// The messages after `message` that the replay emits, newest first.
+    kept_messages: Vec<MeasuredMessage>,
+    /// Committed rows from `message + 1` to the end of the replay.
+    kept: usize,
+    /// The transcript content the search started from; later changes make its rows stale.
+    content_revision: u64,
+    now: Instant,
+}
+
+struct ReplayStart {
+    message: usize,
+    trim_rows: usize,
+    /// Rows of the messages from `message` on, oldest last.
+    measured: Vec<MeasuredMessage>,
+}
+
+impl TailSearch {
+    fn new(app: &App, last: usize, row_cap: usize, now: Instant) -> Self {
+        Self {
+            row_cap,
+            message: last,
+            measuring: LiveRowsCursor::single_message(app, last, now),
+            measured: Vec::new(),
+            kept_messages: Vec::new(),
+            kept: 0,
+            content_revision: app.transcript.content_revision(),
+            now,
+        }
+    }
+
+    /// Returns the start once found, or `None` when layout yielded or was cancelled.
+    fn step(
+        &mut self,
+        app: &mut App,
+        width: u16,
+        excluded_ids: &BTreeSet<HistoryOutputId>,
+        history_rows: usize,
+        control: &LayoutControl<'_>,
+    ) -> Option<ReplayStart> {
+        loop {
+            while let Some(rows) = self.measuring.next(app, width, excluded_ids, control) {
+                self.measured.push(rows);
+                if control.yield_due() {
+                    return None;
+                }
+            }
+            if control.cancelled() {
+                return None;
+            }
+            let mut chunks = std::mem::take(&mut self.measured);
+            // Replay stops at the first mutable rows; everything after them stays live.
+            let mut stable = 0;
+            let mut mutable = false;
+            for chunk in &chunks {
+                stable += chunk.stable_row_count();
+                if chunk.stable_row_count() < chunk.rows().len() {
+                    mutable = true;
+                    break;
+                }
+            }
+            if mutable {
+                self.kept = stable;
+                self.kept_messages.clear();
+            } else {
+                self.kept += stable;
+            }
+            chunks.reverse();
+            self.kept_messages.push(MeasuredMessage {
+                index: self.message,
+                chunks,
+                before: LiveRowsCursor::at_message(app, self.message, self.now).spacing(),
+                after: self.measuring.spacing(),
+                started: false,
+            });
+            if self.kept >= history_rows || self.message == 0 {
+                return Some(ReplayStart {
+                    message: self.message,
+                    trim_rows: self.kept.saturating_sub(history_rows),
+                    measured: std::mem::take(&mut self.kept_messages),
+                });
+            }
+            self.message -= 1;
+            self.measuring = LiveRowsCursor::single_message(app, self.message, self.now);
         }
     }
 }
@@ -217,6 +423,14 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         self.preparation = None;
     }
 
+    /// Clears the visible screen and replays the transcript into scrollback below what the
+    /// terminal already holds, so a loaded session is capped like a purge replay.
+    fn clear_for_history_replay(&mut self, app: &mut App) {
+        self.reset_inline_terminal();
+        self.history.reset_for_replay();
+        self.preparation = Some(Box::new(ReplayPreparation::new(app)));
+    }
+
     pub(super) fn clear_for_purge_replay(
         &mut self,
         app: &mut App,
@@ -232,7 +446,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 error_message = %err,
             );
         }
-        self.history.reset_for_purge_replay();
+        self.history.reset_for_replay();
         self.preparation = Some(Box::new(ReplayPreparation::new(app)));
     }
 
@@ -279,6 +493,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             ChatRebuildKind::MutableViewport => self.clear_mutable_viewport(),
             ChatRebuildKind::FullscreenReturn => self.reattach_after_fullscreen(),
             ChatRebuildKind::VisibleScreen => self.clear(),
+            ChatRebuildKind::HistoryReplay => self.clear_for_history_replay(app),
             ChatRebuildKind::PurgeReplay(options) => self.clear_for_purge_replay(app, options),
         }
     }
@@ -409,8 +624,22 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 return Some(Rc::new(rows));
             }
             let started = Instant::now();
+            if preparation.tail.is_some() {
+                let notice = preparation.find_replay_start(app, width, excluded_ids, control);
+                if preparation.tail.is_some() {
+                    return Some(Rc::new(rows));
+                }
+                if let Some(notice) = notice {
+                    rows.append(notice);
+                }
+            }
             let mut complete = false;
-            while let Some(mut next) = preparation.cursor.next(app, width, excluded_ids, control) {
+            while let Some(mut next) = preparation.next_rows(app, width, excluded_ids, control) {
+                if preparation.trim_rows > 0 {
+                    let (trimmed, ids) = next.drop_leading_rows(preparation.trim_rows);
+                    preparation.trim_rows -= trimmed;
+                    preparation.skipped_ids.extend(ids);
+                }
                 let has_mutable = next.stable_row_count() < next.rows().len();
                 if preparation.mutable_seen {
                     next.defer_commit();
@@ -755,13 +984,19 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         app: &mut App,
         outcome: &super::chat_terminal::ChatDrawOutcome,
     ) {
+        let preparation =
+            if outcome.flushed_history.replay_complete { self.preparation.take() } else { None };
         if outcome.flushed_history.replay_complete
             || !outcome.flushed_history.confirmed_ids.is_empty()
         {
-            self.history.confirm(outcome.flushed_history.confirmed_ids.clone());
+            let mut ids = outcome.flushed_history.confirmed_ids.clone();
+            // Rows a capped replay left out count as committed, so live rows never show them.
+            if let Some(preparation) = &preparation {
+                ids.extend(preparation.skipped_ids.iter().cloned());
+            }
+            self.history.confirm(ids);
         }
-        if outcome.flushed_history.replay_complete
-            && let Some(preparation) = self.preparation.take()
+        if let Some(preparation) = preparation
             && preparation.mutable_seen
             && !preparation.reading
         {
@@ -996,7 +1231,7 @@ impl HistoryCommitState {
         *self = Self::default();
     }
 
-    fn reset_for_purge_replay(&mut self) {
+    fn reset_for_replay(&mut self) {
         *self = Self { history_in_sync: false, ..Self::default() };
     }
 
@@ -1739,7 +1974,7 @@ mod tests {
         }
         let _ = app.surface_dirty.chat.take_rebuild();
         let mut history = HistoryCommitState::default();
-        history.reset_for_purge_replay();
+        history.reset_for_replay();
         let mut session = session_with_history(history);
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
         let rows = session
@@ -1782,7 +2017,7 @@ mod tests {
             ));
         }
         let mut history = HistoryCommitState::default();
-        history.reset_for_purge_replay();
+        history.reset_for_replay();
         let mut session = session_with_history(history);
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
         // An exhausted time slice stops preparation after the first item.
