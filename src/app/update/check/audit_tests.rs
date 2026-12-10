@@ -195,7 +195,6 @@ async fn cache_boundary_invalid_release_and_explicit_disable_control_real_reques
                 None
             };
             let tasks = tokio::task::LocalSet::new();
-            let disabled = if disabled { update_check_disabled(true) } else { false };
             tasks
                 .run_until(async {
                     start_update_check_with_clock(&app, disabled, &endpoint, || Some(NOW));

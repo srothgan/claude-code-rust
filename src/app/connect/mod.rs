@@ -135,24 +135,23 @@ pub(in crate::app) fn create_app_with_settings_and_home(
     let cwd = cli.startup_cwd();
     let (event_tx, event_rx) = mpsc::channel(CLIENT_EVENT_QUEUE_CAPACITY);
     let (file_index_event_tx, file_index_event_rx) = super::input::file_index::event_channel();
-    let (update_prompt, update_install_failure) =
-        if super::update::check::update_check_disabled(cli.no_update_check) {
-            (None, None)
-        } else {
-            (
-                settings::update_prompt_candidate(
-                    &loaded_settings.settings,
-                    env!("CARGO_PKG_VERSION"),
-                    super::update::check::unix_now_secs().unwrap_or(0),
-                )
-                .map(super::UpdatePromptState::from),
-                settings::automatic_install_failure(
-                    &loaded_settings.settings,
-                    env!("CARGO_PKG_VERSION"),
-                )
-                .map(str::to_owned),
+    let (update_prompt, update_install_failure) = if cli.no_update_check {
+        (None, None)
+    } else {
+        (
+            settings::update_prompt_candidate(
+                &loaded_settings.settings,
+                env!("CARGO_PKG_VERSION"),
+                super::update::check::unix_now_secs().unwrap_or(0),
             )
-        };
+            .map(super::UpdatePromptState::from),
+            settings::automatic_install_failure(
+                &loaded_settings.settings,
+                env!("CARGO_PKG_VERSION"),
+            )
+            .map(str::to_owned),
+        )
+    };
 
     let home = home_override.clone().or_else(dirs::home_dir);
     let cwd_display = super::platform::cwd::display(&cwd, home.as_deref());

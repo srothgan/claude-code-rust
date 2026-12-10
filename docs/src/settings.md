@@ -184,7 +184,7 @@ Automatic updates is an app preference saved as `updates.autoInstall`. It defaul
 | Off | A newer version opens the update window at startup, with manual installation choices. |
 | On | The window is skipped. A newer version is installed in the background after a normal exit, using the installation method of the running app (script or npm). |
 
-Update checks run in both modes and are cached for 24 hours. `--no-update-check` and `CLAUDE_RUST_NO_UPDATE_CHECK` disable checking and therefore automatic installation.
+Update checks run in both modes and are cached for 24 hours. `--no-update-check` and `CLAUDE_RUST_NO_UPDATE_CHECK` disable checking and therefore automatic installation. The variable takes `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; any other value stops the launch with an error.
 
 Automatic installation is skipped for source builds and unrecognized installations, after a forced shutdown, and after an application error. The setting is read again at exit, so switching it Off during a session cancels the pending installation.
 

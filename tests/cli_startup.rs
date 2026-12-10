@@ -399,3 +399,56 @@ fn scrollback_rows_reject_values_outside_the_range_from_the_flag_or_the_environm
         );
     }
 }
+
+#[test]
+fn no_update_check_reads_the_flag_or_the_environment_variable() {
+    use clap::CommandFactory;
+    let command = Cli::command();
+    let argument = command
+        .get_arguments()
+        .find(|argument| argument.get_id() == "no_update_check")
+        .expect("no update check argument");
+    assert_eq!(
+        argument.get_env().and_then(|name| name.to_str()),
+        Some("CLAUDE_RUST_NO_UPDATE_CHECK")
+    );
+    // The environment is only read when the flag is absent, so this holds however the test runs.
+    let cli = Cli::try_parse_from(["claude-rs", "--no-update-check"]).expect("parse");
+    assert!(cli.no_update_check);
+}
+
+#[test]
+fn no_update_check_rejects_an_environment_value_that_is_not_a_boolean() {
+    let run = |args: &[&str], env: &str| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_claude-rs"))
+            .args(args)
+            .args(["completions", "bash"])
+            .env("CLAUDE_RUST_NO_UPDATE_CHECK", env)
+            .output()
+            .expect("run claude-rs")
+    };
+    for value in ["maybe", "2"] {
+        let output = run(&[], value);
+        assert_eq!(output.status.code(), Some(2), "{value}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("--no-update-check"), "{stderr}");
+    }
+    for (args, value) in [
+        (&[][..], "1"),
+        (&[][..], "TRUE"),
+        (&[][..], "yes"),
+        (&[][..], "on"),
+        (&[][..], "0"),
+        (&[][..], "false"),
+        (&[][..], "off"),
+        // The flag wins over an invalid environment value.
+        (&["--no-update-check"][..], "maybe"),
+    ] {
+        let output = run(args, value);
+        assert!(
+            output.status.success(),
+            "{args:?} {value}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

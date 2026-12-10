@@ -82,8 +82,14 @@ pub struct Cli {
     #[command(flatten)]
     pub session_config: SessionConfigArgs,
 
-    /// Disable startup update checks.
-    #[arg(long)]
+    /// Disable startup update checks and therefore automatic installation.
+    ///
+    /// The environment variable takes a boolean: 1, true, yes, on or 0, false, no, off.
+    #[arg(
+        long,
+        env = "CLAUDE_RUST_NO_UPDATE_CHECK",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
     pub no_update_check: bool,
 
     /// Rows of earlier conversation written back to terminal scrollback when the chat is redrawn
