@@ -652,6 +652,7 @@ mod tests {
             session_config: crate::SessionConfigArgs::default(),
             command: None,
             no_update_check: false,
+            scrollback_rows: crate::app::ScrollbackRows::DEFAULT,
             dir: Some(project_root.to_path_buf()),
             bridge_script: None,
             enable_logs: false,

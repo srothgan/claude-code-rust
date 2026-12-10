@@ -82,9 +82,27 @@ pub struct Cli {
     #[command(flatten)]
     pub session_config: SessionConfigArgs,
 
-    /// Disable startup update checks.
-    #[arg(long)]
+    /// Disable startup update checks and therefore automatic installation.
+    ///
+    /// The environment variable takes a boolean: 1, true, yes, on or 0, false, no, off.
+    #[arg(
+        long,
+        env = "CLAUDE_RUST_NO_UPDATE_CHECK",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
     pub no_update_check: bool,
+
+    /// Rows of earlier conversation written back to terminal scrollback when the chat is redrawn
+    /// on connect, resume, session switch or resize (100 to 100000).
+    ///
+    /// Older messages stay available in reading mode (Page Up) and in `/export`.
+    #[arg(
+        long,
+        value_name = "ROWS",
+        env = "CLAUDE_RUST_SCROLLBACK_ROWS",
+        default_value_t = app::ScrollbackRows::DEFAULT
+    )]
+    pub scrollback_rows: app::ScrollbackRows,
 
     /// Working directory (defaults to cwd)
     #[arg(long, short = 'C')]

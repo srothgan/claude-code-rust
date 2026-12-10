@@ -32,7 +32,7 @@ pub use autocomplete::AutocompleteKind;
 pub use block_cache::BlockCache;
 pub(crate) use btw::{BtwRequestState, BtwRequests};
 pub use cache_metrics::CacheMetrics;
-pub use chat_render::{ChatRenderState, TerminalSize, TerminalSizeChange};
+pub use chat_render::{ChatRenderState, ScrollbackRows, TerminalSize, TerminalSizeChange};
 pub use messages::{
     BtwExchangeBlock, ChatMessage, ChatMessageId, HistoryOutputId, ImageAttachmentBlock,
     MessageBlock, MessageBlockId, MessageRole, NoticeBlock, NoticeDedupKey, RateLimitIncidentKey,

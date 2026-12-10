@@ -36,7 +36,7 @@ Ask a follow-up:
 Which file should I read first to understand the main workflow?
 ```
 
-Finished output remains in your terminal's scrollback. Use `Page Up` to read earlier output inside the app and `Ctrl+End` to return to the latest output. `Esc` cancels an active turn; it does not undo work already completed.
+Finished output remains in your terminal's scrollback; after a redraw, such as a resize or resume, scrollback keeps the newest 1,000 rows (see [Scrollback limit](settings.md#scrollback-limit)). Use `Page Up` to read earlier output inside the app and `Ctrl+End` to return to the latest output. `Esc` cancels an active turn; it does not undo work already completed.
 
 Enter `/help` to open built-in help. Close the fullscreen view with `Esc` to return to the conversation. For multiline input and context-specific controls, see [Keyboard shortcuts](shortcuts.md).
 

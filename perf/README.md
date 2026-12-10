@@ -23,9 +23,14 @@ Commands:
 |---|---|
 | `run [--bin PATH] [--suite S]… [--scenario N]… [--runs 10] [--warmup 1] [--runtime PATH] [--out FILE]` | Measures one binary. Default binary is `target/release/claude-rs[.exe]`. |
 | `ab --base PATH --head PATH [same options] [--out-dir DIR]` | Measures two binaries interleaved, alternating which goes first each iteration, so machine drift hits both. Writes `base.json`, `head.json` and `compare.md`. |
+| `sweep --var KEY=V1,V2… [--var …] [--bin PATH] [same options] [--out-dir DIR]` | Measures one binary with its defaults and once per combination of the `--var` values, interleaved like `ab`. Writes one JSON file per variant and `sweep.md`, a table of every variant against `default`. |
 | `compare BASE HEAD [--out FILE] [--fail-on-regression]` | Markdown table of two result files. |
 | `micro [--runs 1] [--bytes 15000] [--out FILE]` | Runs the in-process render bench and converts it into the same results format. |
 | `list` | Lists every scenario. |
+
+`run`, `ab` and `sweep` also take `--env KEY=VALUE` (repeatable), which every binary under test gets. Results record the extra environment in `env.vars`.
+
+`--pty COLSxROWS` sets the PTY start size (default `120x40`, recorded in `env.pty`). Resize targets are fractions of it, so at the default they are the sizes listed in `list`, and at other sizes they keep the same proportions.
 
 Both binaries in `ab` must contain the `CLAUDE_RS_PERF_TRACE` instrumentation; most metrics come from it.
 
@@ -44,6 +49,16 @@ Bun or Node to run the replay bridge. The tool looks at `--runtime`, then `CLAUD
 The bridge is the only stand-in. `replay-bridge.mjs` completes the handshake, optionally after a delay, restores a generated history, and replays each reply at a fixed rate (default 24 bytes every 2 ms, a realistic streaming pace). It logs when each reply starts and finishes, with wall-clock times that are lined up with the app trace through `main_entry`.
 
 Set `CLAUDE_RS_PERF_KEEP=1` to keep each run's temporary directory (trace, bridge log, app log) for inspection.
+
+## Tuning knobs
+
+Temporary environment variables that let `sweep` compare settings without rebuilding. Each is removed or turned into a real setting once a value is chosen.
+
+No knobs are active. Add one as a `CLAUDE_RS_PERF_*` variable read in `src/perf_trace.rs`, then compare its values:
+
+```sh
+cargo run --manifest-path perf/Cargo.toml --release -- sweep --var CLAUDE_RS_PERF_EXAMPLE=1,2 --suite resize --runs 5
+```
 
 ## App instrumentation: `CLAUDE_RS_PERF_TRACE`
 

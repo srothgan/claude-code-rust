@@ -4,8 +4,8 @@
 //! to the last frame it drew for it.
 
 use super::{
-    COLS, Ctx, QUIET, READY_TIMEOUT, ROWS, Scenario, TURN_TIMEOUT, finish, frame_samples, ms,
-    ready, submit, wait_turn,
+    Ctx, QUIET, READY_TIMEOUT, Scenario, TURN_TIMEOUT, finish, frame_samples, ms, ready, submit,
+    wait_turn,
 };
 use crate::harness::Session;
 use crate::report::Sample;
@@ -18,19 +18,19 @@ pub fn scenarios() -> Vec<Scenario> {
         Scenario {
             suite: "resize",
             name: "single",
-            about: "150-turn transcript, 120x40 to 90x30",
+            about: "150-turn transcript, shrunk to 3/4 (120x40 to 90x30)",
             run: single,
         },
         Scenario {
             suite: "resize",
             name: "storm",
-            about: "50 resizes in 1 s between two sizes",
+            about: "50 resizes in 1 s between the start size and 5/6 x 7/8 of it",
             run: storm,
         },
         Scenario {
             suite: "resize",
             name: "zoom-cycle",
-            about: "120x40, 60x20, 200x60, 120x40, settling after each",
+            about: "half, 5/3 x 3/2, then the start size (120x40: 60x20, 200x60, 120x40), settling after each",
             run: zoom_cycle,
         },
         Scenario {
@@ -64,7 +64,8 @@ fn resize_and_settle(session: &mut Session, cols: u16, rows: u16) -> Result<(u64
 fn single(ctx: &Ctx<'_>) -> Result<Vec<Sample>> {
     let mut session = transcript(ctx)?;
     let cpu_from = session.cpu_ms();
-    let (resized, last) = resize_and_settle(&mut session, 90, 30)?;
+    let (cols, rows) = ctx.scaled((3, 4), (3, 4));
+    let (resized, last) = resize_and_settle(&mut session, cols, rows)?;
     let frames: Vec<_> = session.trace().frames_after(resized).copied().collect();
     let mut samples = frame_samples(&frames);
     samples.push(Sample::internal("settle", "ms", ms(last - resized)));
@@ -76,8 +77,9 @@ fn storm(ctx: &Ctx<'_>) -> Result<Vec<Sample>> {
     let mut session = transcript(ctx)?;
     let cpu_from = session.cpu_ms();
     let start = session.trace().frames.last().map_or(0, |frame| frame.t_us);
+    let small = ctx.scaled((5, 6), (7, 8));
     for step in 0..50 {
-        let (cols, rows) = if step % 2 == 0 { (100, 35) } else { (COLS, ROWS) };
+        let (cols, rows) = if step % 2 == 0 { small } else { ctx.size };
         session.resize(cols, rows)?;
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -98,7 +100,7 @@ fn zoom_cycle(ctx: &Ctx<'_>) -> Result<Vec<Sample>> {
     let cpu_from = session.cpu_ms();
     let start = session.trace().frames.last().map_or(0, |frame| frame.t_us);
     let mut total = 0;
-    for (cols, rows) in [(60, 20), (200, 60), (COLS, ROWS)] {
+    for (cols, rows) in [ctx.scaled((1, 2), (1, 2)), ctx.scaled((5, 3), (3, 2)), ctx.size] {
         let (resized, last) = resize_and_settle(&mut session, cols, rows)?;
         total += last - resized;
     }
@@ -118,9 +120,10 @@ fn mid_stream(ctx: &Ctx<'_>) -> Result<Vec<Sample>> {
     ready(&mut session)?;
     let cpu_from = session.cpu_ms();
     let trigger = submit(&mut session, "go")?;
+    let small = ctx.scaled((3, 4), (3, 4));
     for step in 0..10 {
         std::thread::sleep(Duration::from_millis(150));
-        let (cols, rows) = if step % 2 == 0 { (90, 30) } else { (COLS, ROWS) };
+        let (cols, rows) = if step % 2 == 0 { small } else { ctx.size };
         session.resize(cols, rows)?;
     }
     wait_turn(&mut session, 1)?;

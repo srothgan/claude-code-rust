@@ -344,3 +344,111 @@ async fn wrapped_startup_errors_keep_their_typed_exit_and_report_without_startin
         assert_eq!(std::fs::read(script).unwrap(), b"throw new Error('must never run');");
     }
 }
+
+#[test]
+fn scrollback_rows_default_to_one_thousand_and_accept_the_flag() {
+    use clap::CommandFactory;
+    let command = Cli::command();
+    let argument = command
+        .get_arguments()
+        .find(|argument| argument.get_id() == "scrollback_rows")
+        .expect("scrollback rows argument");
+    assert_eq!(argument.get_default_values(), ["1000"]);
+    assert_eq!(
+        argument.get_env().and_then(|name| name.to_str()),
+        Some("CLAUDE_RUST_SCROLLBACK_ROWS")
+    );
+    // A flag value takes precedence over the environment, so this holds however the test runs.
+    let cli = Cli::try_parse_from(["claude-rs", "--scrollback-rows", "250"]).expect("parse");
+    assert_eq!(cli.scrollback_rows.rows(), 250);
+}
+
+#[test]
+fn scrollback_rows_reject_values_outside_the_range_from_the_flag_or_the_environment() {
+    let run = |args: &[&str], env: Option<&str>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_claude-rs"));
+        command.args(args).arg("completions").arg("bash").env_remove("CLAUDE_RUST_SCROLLBACK_ROWS");
+        if let Some(value) = env {
+            command.env("CLAUDE_RUST_SCROLLBACK_ROWS", value);
+        }
+        command.output().expect("run claude-rs")
+    };
+    for (args, env) in [
+        (&["--scrollback-rows", "99"][..], None),
+        (&["--scrollback-rows", "100001"][..], None),
+        (&[][..], Some("50")),
+        (&[][..], Some("many")),
+    ] {
+        let output = run(args, env);
+        assert_eq!(output.status.code(), Some(2), "{args:?} {env:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("--scrollback-rows"), "{stderr}");
+    }
+    for (args, env) in [
+        (&["--scrollback-rows", "100"][..], None),
+        (&["--scrollback-rows", "100000"][..], None),
+        (&[][..], Some("5000")),
+        // The flag wins over an invalid environment value.
+        (&["--scrollback-rows", "500"][..], Some("50")),
+    ] {
+        let output = run(args, env);
+        assert!(
+            output.status.success(),
+            "{args:?} {env:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn no_update_check_reads_the_flag_or_the_environment_variable() {
+    use clap::CommandFactory;
+    let command = Cli::command();
+    let argument = command
+        .get_arguments()
+        .find(|argument| argument.get_id() == "no_update_check")
+        .expect("no update check argument");
+    assert_eq!(
+        argument.get_env().and_then(|name| name.to_str()),
+        Some("CLAUDE_RUST_NO_UPDATE_CHECK")
+    );
+    // The environment is only read when the flag is absent, so this holds however the test runs.
+    let cli = Cli::try_parse_from(["claude-rs", "--no-update-check"]).expect("parse");
+    assert!(cli.no_update_check);
+}
+
+#[test]
+fn no_update_check_rejects_an_environment_value_that_is_not_a_boolean() {
+    let run = |args: &[&str], env: &str| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_claude-rs"))
+            .args(args)
+            .args(["completions", "bash"])
+            .env("CLAUDE_RUST_NO_UPDATE_CHECK", env)
+            .output()
+            .expect("run claude-rs")
+    };
+    for value in ["maybe", "2"] {
+        let output = run(&[], value);
+        assert_eq!(output.status.code(), Some(2), "{value}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("--no-update-check"), "{stderr}");
+    }
+    for (args, value) in [
+        (&[][..], "1"),
+        (&[][..], "TRUE"),
+        (&[][..], "yes"),
+        (&[][..], "on"),
+        (&[][..], "0"),
+        (&[][..], "false"),
+        (&[][..], "off"),
+        // The flag wins over an invalid environment value.
+        (&["--no-update-check"][..], "maybe"),
+    ] {
+        let output = run(args, value);
+        assert!(
+            output.status.success(),
+            "{args:?} {value}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

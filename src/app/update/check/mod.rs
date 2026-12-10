@@ -10,7 +10,6 @@ use serde::Deserialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing::{Instrument as _, info_span};
 
-const UPDATE_CHECK_DISABLE_ENV: &str = "CLAUDE_RUST_NO_UPDATE_CHECK";
 const UPDATE_CHECK_TTL_SECS: u64 = 24 * 60 * 60;
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(4);
 const GITHUB_LATEST_RELEASE_API_URL: &str =
@@ -39,11 +38,7 @@ struct LatestRelease {
 }
 
 pub fn start_update_check(app: &App, cli: &Cli) {
-    start_update_check_at(
-        app,
-        update_check_disabled(cli.no_update_check),
-        GITHUB_LATEST_RELEASE_API_URL,
-    );
+    start_update_check_at(app, cli.no_update_check, GITHUB_LATEST_RELEASE_API_URL);
 }
 
 fn start_update_check_at(app: &App, disabled: bool, endpoint: &str) {
@@ -145,7 +140,7 @@ fn automatic_update_action_with(
     cli: &Cli,
     install_method: impl FnOnce() -> InstallMethod,
 ) -> Option<crate::app::PostExitAction> {
-    if app.shutdown_forced() || update_check_disabled(cli.no_update_check) {
+    if app.shutdown_forced() || cli.no_update_check {
         return None;
     }
     let path = app.global_settings_path.as_deref()?;
@@ -176,15 +171,6 @@ fn automatic_update_action_with(
         latest_version: result.latest_version.clone(),
         method,
     })
-}
-
-pub(crate) fn update_check_disabled(no_update_check_flag: bool) -> bool {
-    if no_update_check_flag {
-        return true;
-    }
-    std::env::var(UPDATE_CHECK_DISABLE_ENV)
-        .ok()
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
 async fn resolve_latest_release(

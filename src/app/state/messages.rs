@@ -57,6 +57,8 @@ pub enum HistoryOutputId {
     Block(MessageBlockId),
     ToolCall(String),
     ToolInteraction(String),
+    /// The notice above a purge replay that left earlier rows out of scrollback.
+    ScrollbackCut,
 }
 
 pub struct ChatMessage {

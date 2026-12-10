@@ -78,6 +78,9 @@ pub enum ChatRebuildKind {
     MutableViewport,
     FullscreenReturn,
     VisibleScreen,
+    /// Clears the visible screen and writes the transcript to scrollback through the capped
+    /// replay, leaving the terminal's earlier scrollback in place.
+    HistoryReplay,
     PurgeReplay(ChatPurgeReplayOptions),
 }
 
@@ -104,6 +107,11 @@ impl ChatSurfaceDirtyState {
 
     pub fn request_fullscreen_return_rebuild(&mut self) {
         self.request_rebuild(ChatRebuildKind::FullscreenReturn);
+        self.repaint = true;
+    }
+
+    pub fn request_history_replay_rebuild(&mut self) {
+        self.request_rebuild(ChatRebuildKind::HistoryReplay);
         self.repaint = true;
     }
 
@@ -136,7 +144,8 @@ const fn rebuild_priority(kind: ChatRebuildKind) -> u8 {
         ChatRebuildKind::None => 0,
         ChatRebuildKind::MutableViewport | ChatRebuildKind::FullscreenReturn => 1,
         ChatRebuildKind::VisibleScreen => 2,
-        ChatRebuildKind::PurgeReplay(_) => 3,
+        ChatRebuildKind::HistoryReplay => 3,
+        ChatRebuildKind::PurgeReplay(_) => 4,
     }
 }
 
@@ -201,12 +210,16 @@ mod tests {
 
     #[test]
     fn coalesced_rebuilds_preserve_required_work_in_either_arrival_order() {
-        use ChatRebuildKind::{FullscreenReturn, MutableViewport, PurgeReplay, VisibleScreen};
+        use ChatRebuildKind::{
+            FullscreenReturn, HistoryReplay, MutableViewport, PurgeReplay, VisibleScreen,
+        };
         for (first, second, expected) in [
             (VisibleScreen, MutableViewport, "visible"),
             (VisibleScreen, FullscreenReturn, "visible"),
             (PurgeReplay(ChatPurgeReplayOptions::resize()), VisibleScreen, "purge"),
             (PurgeReplay(ChatPurgeReplayOptions::resize()), MutableViewport, "purge"),
+            (HistoryReplay, VisibleScreen, "history"),
+            (PurgeReplay(ChatPurgeReplayOptions::resize()), HistoryReplay, "purge"),
             (
                 PurgeReplay(ChatPurgeReplayOptions::session_replacement()),
                 PurgeReplay(ChatPurgeReplayOptions::resize()),
@@ -225,12 +238,14 @@ mod tests {
                         MutableViewport => dirty.request_mutable_rebuild(),
                         FullscreenReturn => dirty.request_fullscreen_return_rebuild(),
                         VisibleScreen => dirty.request_visible_screen_rebuild(),
+                        HistoryReplay => dirty.request_history_replay_rebuild(),
                         PurgeReplay(options) => dirty.request_purge_replay_rebuild(options),
                         ChatRebuildKind::None => unreachable!(),
                     }
                 }
                 match expected {
                     "visible" => assert_eq!(dirty.take_rebuild(), VisibleScreen),
+                    "history" => assert_eq!(dirty.take_rebuild(), HistoryReplay),
                     "purge" => assert!(matches!(dirty.take_rebuild(), PurgeReplay(_))),
                     _ => unreachable!(),
                 }

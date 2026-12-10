@@ -49,6 +49,27 @@ impl SerializedLiveRows {
         self.reads_clock |= next.reads_clock;
     }
 
+    /// Removes up to `count` leading rows and returns how many it removed, with the ids of the
+    /// segments it removed entirely. A segment cut partway keeps its remaining rows.
+    pub(crate) fn drop_leading_rows(&mut self, count: usize) -> (usize, Vec<HistoryOutputId>) {
+        let count = count.min(self.rows.len());
+        if count == 0 {
+            return (0, Vec::new());
+        }
+        self.rows.drain(..count);
+        let mut removed = Vec::new();
+        self.segments.retain_mut(|segment| {
+            if segment.end_row <= count {
+                removed.extend(segment.ids.iter().cloned());
+                return false;
+            }
+            segment.start_row = segment.start_row.saturating_sub(count);
+            segment.end_row -= count;
+            true
+        });
+        (count, removed)
+    }
+
     /// A preceding mutable segment prevents later chunks from entering scrollback.
     pub(crate) fn defer_commit(&mut self) {
         for segment in &mut self.segments {

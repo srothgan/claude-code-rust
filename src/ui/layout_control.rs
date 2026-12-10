@@ -5,9 +5,11 @@ use std::time::{Duration, Instant};
 
 pub(crate) const LAYOUT_TIME_SLICE: Duration = Duration::from_millis(4);
 
-pub(crate) fn replay_row_budget(height: u16) -> usize {
-    usize::from(height).saturating_mul(4).clamp(32, 160)
-}
+/// Rows one replay step lays out and inserts after a resize or session switch. Frame cost follows
+/// the row count, not the terminal size, so every terminal gets the same budget. Benchmarked at
+/// 80x24, 120x40 and 200x60: fewer rows multiply the frames and settle time on small terminals,
+/// and above about 200 rows the layout time slice bounds each frame instead.
+pub(crate) const REPLAY_ROW_BUDGET: usize = 240;
 
 /// Cancellation belongs to a layout attempt, including work nested inside one message.
 /// The caller supplies the observation mechanism; layout never owns terminal input.

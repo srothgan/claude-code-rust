@@ -133,6 +133,12 @@ The first five are Claude settings and can be saved at User, Project or Local sc
 
 **Scrolling.** `Page Up` pauses following and reads earlier output; `Page Down` reads later output. `Ctrl+End` jumps to the latest output and resumes following when Auto-scroll is On. With Auto-scroll Off it jumps once and then holds that position. The reading position survives new output and window resizing. The mouse wheel belongs to the terminal's own scrollback unless the terminal forwards mouse events to the app.
 
+### Scrollback limit
+
+When the app redraws the chat into the terminal, on connect, resume, session switch and resize, it writes back only the newest 1,000 rows of earlier conversation, so the redraw takes the same time however long the conversation is. A dimmed notice above those rows marks the cut. `Page Up` still reads the whole conversation inside the app, and `/export` writes all of it. Output that arrives during the session goes to scrollback in full; the limit applies only to redraws.
+
+Set the limit with `--scrollback-rows <ROWS>` or the `CLAUDE_RUST_SCROLLBACK_ROWS` environment variable, from 100 to 100000. The flag wins over the variable, and a value outside the range stops the launch with an error. The limit is separate from the memory limit that hides the oldest messages of very long sessions from the app itself.
+
 ## Footer
 
 For the editing procedure and keys, see [Customize the footer](configure.md#customize-the-footer).
@@ -178,7 +184,7 @@ Automatic updates is an app preference saved as `updates.autoInstall`. It defaul
 | Off | A newer version opens the update window at startup, with manual installation choices. |
 | On | The window is skipped. A newer version is installed in the background after a normal exit, using the installation method of the running app (script or npm). |
 
-Update checks run in both modes and are cached for 24 hours. `--no-update-check` and `CLAUDE_RUST_NO_UPDATE_CHECK` disable checking and therefore automatic installation.
+Update checks run in both modes and are cached for 24 hours. `--no-update-check` and `CLAUDE_RUST_NO_UPDATE_CHECK` disable checking and therefore automatic installation. The variable takes `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; any other value stops the launch with an error.
 
 Automatic installation is skipped for source builds and unrecognized installations, after a forced shutdown, and after an application error. The setting is read again at exit, so switching it Off during a session cancels the pending installation.
 

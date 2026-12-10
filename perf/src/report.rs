@@ -49,10 +49,19 @@ pub struct Env {
     pub runtime: String,
     pub pty: String,
     pub unix_time: u64,
+    /// Extra environment the runs had, as `KEY=VALUE`.
+    #[serde(default)]
+    pub vars: Vec<String>,
 }
 
 impl Env {
-    pub fn collect(label: &str, binary: &Path, runtime: &Path, pty: &str) -> Self {
+    pub fn collect(
+        label: &str,
+        binary: &Path,
+        runtime: &Path,
+        pty: &str,
+        vars: &[(String, String)],
+    ) -> Self {
         let mut system = sysinfo::System::new();
         system.refresh_cpu_all();
         let cpu =
@@ -67,6 +76,7 @@ impl Env {
             runtime: runtime.display().to_string(),
             pty: pty.to_owned(),
             unix_time: crate::harness::unix_micros() / 1_000_000,
+            vars: vars.iter().map(|(key, value)| format!("{key}={value}")).collect(),
         }
     }
 }
@@ -255,6 +265,66 @@ pub fn markdown(base: &Results, head: &Results, rows: &[Row]) -> String {
         ));
     }
     out.push_str("\nMedians of all samples. A change counts when it exceeds the tolerance (5 % internal metrics, 15 % harness-measured metrics, 2 % exact counts) and the sample spreads do not overlap (interquartile ranges from 8 samples per side, full ranges below).\n");
+    out
+}
+
+/// One table for a sweep: the first results are the default variant, every other column shows a
+/// variant's median, its change against the default and the same verdict `compare` gives.
+pub fn sweep_markdown(results: &[Results], tolerances: &Tolerances) -> String {
+    let Some((default, variants)) = results.split_first() else {
+        return String::new();
+    };
+    let columns: Vec<Vec<Row>> =
+        variants.iter().map(|variant| compare(default, variant, tolerances)).collect();
+    let mut out = String::new();
+    out.push_str("## claude-rs performance sweep\n\n");
+    out.push_str(&format!(
+        "{} on {} ({} CPUs), PTY {}, binary `{}`.\n\n",
+        default.env.os, default.env.cpu, default.env.cpus, default.env.pty, default.env.binary
+    ));
+    out.push_str("| Suite | Scenario | Metric | default |");
+    for variant in variants {
+        out.push_str(&format!(" {} |", variant.env.label));
+    }
+    out.push_str("\n|---|---|---|---:|");
+    out.push_str(&"---:|".repeat(variants.len()));
+    out.push('\n');
+    for metric in &default.results {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} {} |",
+            metric.suite,
+            metric.scenario,
+            metric.metric,
+            format_value(median(&metric.samples)),
+            metric.unit
+        ));
+        for column in &columns {
+            let cell = column.iter().find(|row| {
+                row.suite == metric.suite
+                    && row.scenario == metric.scenario
+                    && row.metric == metric.metric
+            });
+            match cell {
+                Some(row) => {
+                    let icon = match row.verdict {
+                        Verdict::Regression => "🔴 ",
+                        Verdict::Improvement => "🟢 ",
+                        Verdict::Unchanged => "",
+                    };
+                    out.push_str(&format!(
+                        " {icon}{} ({:+.1}%) |",
+                        format_value(row.head),
+                        row.change * 100.0
+                    ));
+                }
+                None => out.push_str(" – |"),
+            }
+        }
+        out.push('\n');
+    }
+    out.push_str(
+        "\nMedians. Changes are against `default`, with the tolerances and spread rule of `compare`.\n",
+    );
     out
 }
 

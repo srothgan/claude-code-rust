@@ -12,25 +12,31 @@ use unicode_width::UnicodeWidthStr;
 const MAX_PENDING_MESSAGE_PREVIEW_ROWS: usize = 3;
 
 pub(crate) fn reading_hint_line(app: &App) -> Line<'static> {
-    use crate::app::input::keymap::{AppAction, KeyAction, KeyContext};
-    let bindings = app.keymap.help_bindings_for_context(KeyContext::ChatInput);
+    use crate::app::input::keymap::AppAction;
     let mut parts = vec!["Reading output".to_owned()];
     for (action, label) in [
         (AppAction::ScrollChatUp, "earlier"),
         (AppAction::ScrollChatDown, "later"),
         (AppAction::FollowChat, "live"),
     ] {
-        let keys = bindings
-            .iter()
-            .filter(|binding| binding.action == KeyAction::App(action))
-            .map(|binding| crate::ui::help::format_help_key_spec(&binding.spec))
-            .collect::<Vec<_>>()
-            .join("/");
+        let keys = chat_action_keys(app, action);
         if !keys.is_empty() {
             parts.push(format!("{keys} {label}"));
         }
     }
     Line::from(Span::styled(parts.join(" · "), Style::default().fg(theme::DIM)))
+}
+
+/// The keys bound to `action` while typing in the chat, as help text shows them.
+pub(crate) fn chat_action_keys(app: &App, action: crate::app::input::keymap::AppAction) -> String {
+    use crate::app::input::keymap::{KeyAction, KeyContext};
+    app.keymap
+        .help_bindings_for_context(KeyContext::ChatInput)
+        .iter()
+        .filter(|binding| binding.action == KeyAction::App(action))
+        .map(|binding| crate::ui::help::format_help_key_spec(&binding.spec))
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 pub(crate) fn build_composer_hint_rows(app: &App) -> Vec<Line<'static>> {

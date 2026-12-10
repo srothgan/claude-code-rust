@@ -423,41 +423,44 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cached_code_rows_match_uncached_layout_while_a_fence_streams() {
+    /// Lays out `source` and returns the wrapped rows of each step, counting steps whose code
+    /// rows were replayed from the cache: those come back wrapped only.
+    fn code_layout(
+        source: &str,
+        width: u16,
+        cache: Option<&mut CodeRowsCache>,
+        replayed: &std::cell::Cell<usize>,
+    ) -> Vec<Vec<ratatui::text::Line<'static>>> {
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
-        // Replayed code rows come back wrapped only, so compare the wrapped rows of each step.
-        let replayed = std::cell::Cell::new(0);
-        let layout = |source: &str, width: u16, cache: Option<&mut CodeRowsCache>| {
-            let mut cursor = DocumentCursor::new(source, &control);
-            let mut rows = Vec::new();
-            match cache {
-                Some(cache) => {
-                    while let Some(chunk) =
-                        cursor.next_rows(source, width, None, true, &control, cache)
-                    {
-                        if chunk.lines.is_empty() && chunk.wrapped.is_some() {
-                            replayed.set(replayed.get() + 1);
-                        }
-                        let wrapped = chunk.wrapped.unwrap_or_else(|| {
-                            super::super::wrap::wrap_lines_with_control(
-                                &chunk.lines,
-                                width,
-                                &control,
-                            )
-                        });
-                        rows.push(wrapped);
+        let mut cursor = DocumentCursor::new(source, &control);
+        let mut rows = Vec::new();
+        let wrap = |lines: &[ratatui::text::Line<'static>]| {
+            super::super::wrap::wrap_lines_with_control(lines, width, &control)
+        };
+        match cache {
+            Some(cache) => {
+                while let Some(chunk) = cursor.next_rows(source, width, None, true, &control, cache)
+                {
+                    if chunk.lines.is_empty() && chunk.wrapped.is_some() {
+                        replayed.set(replayed.get() + 1);
                     }
-                }
-                None => {
-                    while let Some(lines) = cursor.next(source, width, None, true, &control) {
-                        let wrapped =
-                            super::super::wrap::wrap_lines_with_control(&lines, width, &control);
-                        rows.push(wrapped);
-                    }
+                    rows.push(chunk.wrapped.unwrap_or_else(|| wrap(&chunk.lines)));
                 }
             }
-            rows
+            None => {
+                while let Some(lines) = cursor.next(source, width, None, true, &control) {
+                    rows.push(wrap(&lines));
+                }
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn cached_code_rows_match_uncached_layout_while_a_fence_streams() {
+        let replayed = std::cell::Cell::new(0);
+        let layout = |source: &str, width: u16, cache: Option<&mut CodeRowsCache>| {
+            code_layout(source, width, cache, &replayed)
         };
         // A block comment and a raw string span lines, so resumed highlighter state matters.
         let body = "fn main() {\n    /* open comment\n       still comment */\n    let s = r#\"raw\n    string\"#;\n    let long_line_that_wraps = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";\n\n    println!(\"{s}\");\n}\n";
@@ -480,5 +483,78 @@ mod tests {
             }
         }
         assert!(replayed.get() > 0, "the cache replays code rows");
+    }
+
+    #[test]
+    fn a_code_layout_stopped_midway_leaves_its_lines_for_the_next_layout() {
+        let control = crate::ui::layout_control::LayoutControl::uninterrupted();
+        // Each comment spans two lines, so every line depends on the state before it.
+        let body = (0..12)
+            .map(|n| {
+                format!(
+                    "let value_{n} = {n}; /* {n}
+ */
+"
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        let source = format!("```rust\n{body}```\n");
+        let mut cache = CodeRowsCache::default();
+        // A replay step that yields inside the fence and is never resumed.
+        let mut stopped = DocumentCursor::new(&source, &control);
+        for _ in 0..10 {
+            stopped.next_rows(&source, 60, None, true, &control, &mut cache);
+        }
+        drop(stopped);
+        let replayed = std::cell::Cell::new(0);
+        for width in [60, 24] {
+            assert_eq!(
+                code_layout(&source, width, Some(&mut cache), &replayed),
+                code_layout(&source, width, None, &replayed),
+                "width {width}"
+            );
+        }
+        assert!(
+            replayed.get() >= 9,
+            "the stopped layout's lines are replayed, got {}",
+            replayed.get()
+        );
+    }
+
+    #[test]
+    fn a_fence_that_diverges_from_a_shared_cache_entry_keeps_its_own_highlighting() {
+        let control = crate::ui::layout_control::LayoutControl::uninterrupted();
+        let common = "let a = 1;\nlet b = 2;\n";
+        // The third lines have equal length, so the fourth starts at the same byte in both, but
+        // only the first fence opens a comment that the fourth line closes. A last line keeps
+        // the fourth one complete, since only complete lines are cached.
+        let first = format!("```rust\n{common}/* open\nx */ y\nz\n```\n");
+        let second = format!("```rust\n{common}// line\nx */ y\nz\n```\n");
+        let prefix = format!("```rust\n{common}```\n");
+        let mut cache = CodeRowsCache::default();
+        let unused = std::cell::Cell::new(0);
+        code_layout(&prefix, 40, Some(&mut cache), &unused);
+        // The second fence binds to the entry holding the common lines and replays the first
+        // one, then the first fence extends that entry before the second one lays out the rest.
+        let mut second_cursor = DocumentCursor::new(&second, &control);
+        let mut rows = Vec::new();
+        for _ in 0..2 {
+            let chunk = second_cursor.next_rows(&second, 40, None, true, &control, &mut cache);
+            rows.extend(chunk.map(|chunk| {
+                chunk.wrapped.unwrap_or_else(|| {
+                    super::super::wrap::wrap_lines_with_control(&chunk.lines, 40, &control)
+                })
+            }));
+        }
+        code_layout(&first, 40, Some(&mut cache), &unused);
+        while let Some(chunk) =
+            second_cursor.next_rows(&second, 40, None, true, &control, &mut cache)
+        {
+            rows.push(chunk.wrapped.unwrap_or_else(|| {
+                super::super::wrap::wrap_lines_with_control(&chunk.lines, 40, &control)
+            }));
+        }
+        assert_eq!(rows, code_layout(&second, 40, None, &unused));
     }
 }
