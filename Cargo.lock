@@ -4061,7 +4061,9 @@ dependencies = [
 
 [[package]]
 name = "tui-textarea-2"
-version = "0.13.2"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "538fed19b50b4503bc9cec7d65f33fe39a85fa385f9274c51f951382cafe239a"
 dependencies = [
  "crossterm",
  "portable-atomic",
