@@ -213,7 +213,16 @@ fn finish_standard_body(
     };
 
     if let Some(ref perm) = tc.pending_permission {
-        content_lines.extend(render_permission_lines(tc, perm));
+        let lines = render_permission_lines(tc, perm);
+        if perm.display.as_ref().is_some_and(|display| display.auto_mode_unchecked.is_some()) {
+            content_lines.extend(crate::ui::wrap::wrap_lines_with_control(
+                &lines,
+                content_width,
+                control,
+            ));
+        } else {
+            content_lines.extend(lines);
+        }
     }
     if let Some(ref question) = tc.pending_question {
         content_lines.extend(render_question_lines(question, content_width));

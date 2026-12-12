@@ -8,6 +8,7 @@ use crate::agent::client::{AgentConnection, BridgeClient};
 use crate::agent::events::ClientEvent;
 use crate::agent::wire::{BridgeCommand, BridgeEvent, CommandEnvelope};
 use crate::support::error::AppError;
+use std::io::IsTerminal as _;
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -242,7 +243,12 @@ async fn send_initialize_command(
         request_id: None,
         command: BridgeCommand::Initialize {
             cwd: params.cwd_raw.clone(),
-            metadata: std::collections::BTreeMap::new(),
+            metadata: std::collections::BTreeMap::from([(
+                "interactive_approvals".into(),
+                serde_json::Value::Bool(
+                    std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+                ),
+            )]),
         },
     };
     if let Err(err) = bridge.send(init_cmd).await {

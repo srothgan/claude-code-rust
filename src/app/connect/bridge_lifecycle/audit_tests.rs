@@ -10,6 +10,16 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+fn expected_initialize(params: &StartConnectionParams) -> Value {
+    json!({
+        "command": "initialize",
+        "cwd": params.cwd_raw,
+        "metadata": {
+            "interactive_approvals": std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+        }
+    })
+}
+
 struct Fixture(tempfile::TempDir);
 
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -255,7 +265,7 @@ async fn initialization_reports_the_original_structured_failure_once() {
     let commands = fixture.commands();
     let names: Vec<_> = commands.iter().map(|c| c["command"].as_str().unwrap()).collect();
     assert_eq!(names, ["initialize", "create_session", "shutdown"]);
-    assert_eq!(commands[0], json!({"command":"initialize","cwd":params.cwd_raw}));
+    assert_eq!(commands[0], expected_initialize(&params));
 }
 
 #[tokio::test]
@@ -409,7 +419,7 @@ async fn driver_sends_the_session_command_with_initialize_and_publishes_the_conn
                 () = &mut drive => panic!("driver exited before readiness"),
                 value = fixture.mark("initialize") => value,
             };
-            assert_eq!(initialize, json!({"command":"initialize","cwd":params.cwd_raw}));
+            assert_eq!(initialize, expected_initialize(&params));
             // The session command does not wait for the initialized reply, which the fixture
             // holds back until release.json exists.
             let session = tokio::select! {
@@ -478,7 +488,7 @@ async fn driver_reports_eof_before_ready_without_publishing_a_connection() {
     assert!(matches!(rx.try_recv(), Ok(ClientEvent::ConnectionFailed(_))));
     assert!(matches!(rx.try_recv(), Ok(ClientEvent::FatalError(AppError::BridgeStdoutClosed))));
     assert!(rx.try_recv().is_err());
-    assert_eq!(fixture.commands(), [json!({"command":"initialize","cwd":params.cwd_raw})]);
+    assert_eq!(fixture.commands(), [expected_initialize(&params)]);
 }
 
 #[tokio::test]

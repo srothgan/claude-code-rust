@@ -576,7 +576,11 @@ pub(super) mod test_support {
         rows
     }
 
-    pub(crate) fn assert_focused_option(rows: &[Line<'_>], labels: [&str; 3], focused: usize) {
+    pub(crate) fn assert_focused_option<const N: usize>(
+        rows: &[Line<'_>],
+        labels: [&str; N],
+        focused: usize,
+    ) {
         let styles: Vec<_> = labels
             .iter()
             .map(|label| {

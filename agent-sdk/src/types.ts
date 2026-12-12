@@ -510,6 +510,7 @@ export interface PermissionRequest {
 }
 
 export interface PermissionDisplay {
+  auto_mode_unchecked?: { tool_name: string; input: Json };
   title?: string;
   display_name?: string;
   description?: string;

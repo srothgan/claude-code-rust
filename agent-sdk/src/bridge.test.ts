@@ -13456,6 +13456,7 @@ type PermissionAuditRow = {
     session_id: string;
     request: {
       tool_call: { tool_call_id: string; raw_input: unknown };
+      display?: unknown;
       options: Array<{ option_id: string; kind: string; name: string }>;
     };
   };
@@ -13517,6 +13518,27 @@ function assertNativePermission(row: PermissionAuditRow, allowed: boolean) {
       false,
     );
 }
+test("unchecked auto calls require a fresh single-use choice and reject forged broad grants", async () => {
+  const rows = await permissionAudit("unchecked");
+  assert.equal(rows.length, 4);
+  for (const [index, row] of rows.entries()) {
+    assertNativePermission(row, index === 0);
+    assert.deepEqual(row.input, rows[0].input);
+    assert.deepEqual(row.request.request.display, {
+      auto_mode_unchecked: { tool_name: "Bash", input: row.input },
+      default_to_no: true,
+    });
+    assert.deepEqual(
+      row.request.request.options.map((option) => option.option_id),
+      ["allow_once", "reject_once"],
+    );
+    assert.equal(row.result.updatedPermissions, undefined);
+    assert.ok(row.peer);
+    assertNativePermission(row.peer, true);
+    assert.equal(row.peer.result.updatedPermissions, undefined);
+  }
+});
+
 test("installed ordinary permission callbacks settle only their addressed native caller for allow-once, deny and cancel", async () => {
   const rows = await permissionAudit("outcomes");
   assert.deepEqual(

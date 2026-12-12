@@ -66,6 +66,7 @@ import {
 import { ensureToolCallVisible, setToolCallStatus } from "./tool_calls.js";
 import { isToolSearchToolName } from "./tooling.js";
 import {
+  parseAskUserQuestionPrompts,
   requestExitPlanModeApproval,
   requestAskUserQuestionAnswers,
   EXIT_PLAN_MODE_TOOL_NAME,
@@ -230,6 +231,12 @@ export type SessionState = {
 };
 
 export const sessions = new Map<string, SessionState>();
+
+// The host opts in at initialization, before any create, resume or replacement.
+let interactiveApprovals = false;
+export function setInteractiveApprovals(enabled: boolean): void {
+  interactiveApprovals = enabled;
+}
 const pendingSessionCloseTasks = new Set<Promise<void>>();
 
 const DEFAULT_SETTING_SOURCES: SettingSource[] = ["user", "project", "local"];
@@ -476,6 +483,35 @@ export async function createSession(params: {
   const sessionIdForLogs = () => session?.sessionId ?? provisionalSessionId;
   const canUseTool: CanUseTool = async (toolName, inputData, options) => {
     const toolUseId = options.toolUseID;
+    const unchecked = options.autoModeUnchecked === true;
+    if (unchecked) {
+      // Hidden searches have no reviewable card. A plan must not pre-authorize
+      // later calls, and an empty questionnaire cannot collect an answer.
+      if (
+        !interactiveApprovals ||
+        !session?.connected ||
+        session.closing ||
+        sessions.get(session.sessionId) !== session ||
+        options.signal.aborted ||
+        !toolUseId ||
+        !toolName.trim() ||
+        session.hiddenToolUseIds.has(toolUseId) ||
+        session.pendingPermissions.has(toolUseId) ||
+        session.pendingQuestions.has(toolUseId) ||
+        isToolSearchToolName(toolName) ||
+        (toolName === EXIT_PLAN_MODE_TOOL_NAME &&
+          Array.isArray(inputData.allowedPrompts) &&
+          inputData.allowedPrompts.length > 0) ||
+        (toolName === ASK_USER_QUESTION_TOOL_NAME &&
+          parseAskUserQuestionPrompts(inputData).length === 0)
+      ) {
+        return {
+          behavior: "deny",
+          message: "Automatic review unavailable and this call cannot be approved individually.",
+          toolUseID: toolUseId,
+        };
+      }
+    }
     if (isToolSearchToolName(toolName)) {
       session?.hiddenToolUseIds.add(toolUseId);
       return {
@@ -484,8 +520,8 @@ export async function createSession(params: {
         toolUseID: toolUseId,
       };
     }
-    if (toolName === EXIT_PLAN_MODE_TOOL_NAME) {
-      const existing = ensureToolCallVisible(session, toolUseId, toolName, inputData);
+    const existing = ensureToolCallVisible(session, toolUseId, toolName, inputData);
+    if (!unchecked && toolName === EXIT_PLAN_MODE_TOOL_NAME) {
       return await requestExitPlanModeApproval(
         session,
         toolUseId,
@@ -494,9 +530,7 @@ export async function createSession(params: {
         options.signal,
       );
     }
-    const existing = ensureToolCallVisible(session, toolUseId, toolName, inputData);
-
-    if (toolName === ASK_USER_QUESTION_TOOL_NAME) {
+    if (!unchecked && toolName === ASK_USER_QUESTION_TOOL_NAME) {
       return await requestAskUserQuestionAnswers(
         session,
         toolUseId,
@@ -506,12 +540,19 @@ export async function createSession(params: {
       );
     }
 
-    const display = permissionDisplayFromCanUseOptions(options);
+    // A streamed tool preview can differ from the actual callback arguments.
+    const display: PermissionDisplay | undefined = unchecked
+      ? {
+          auto_mode_unchecked: { tool_name: toolName, input: inputData as Json },
+          default_to_no: true,
+        }
+      : permissionDisplayFromCanUseOptions(options);
     const request: PermissionRequest = {
       tool_call: existing,
       options: permissionOptionsFromSuggestions(
         options.suggestions,
         options.suppressAlwaysAllowRule === true,
+        unchecked,
       ),
       ...(display ? { display } : {}),
       ...(options.mcpServer &&
@@ -542,14 +583,14 @@ export async function createSession(params: {
         mcp_server_source: request.mcp_server?.source,
       },
     });
-    return await waitForAnswer<PermissionResult, PendingPermission>(
+    const result = await waitForAnswer<PermissionResult, PendingPermission>(
       session.pendingPermissions,
       toolUseId,
       (resolve) => ({
         resolve,
         toolName,
         inputData: inputData,
-        suggestions: options.suggestions,
+        suggestions: unchecked ? undefined : options.suggestions,
         offeredOptionIds: new Set(request.options.map((option) => option.option_id)),
       }),
       () => emitPermissionRequestEvent(session.sessionId, request),
@@ -560,6 +601,10 @@ export async function createSession(params: {
         return { behavior: "deny", message: "Permission cancelled", toolUseID: toolUseId };
       },
     );
+    if (unchecked && result.behavior === "allow" && toolName === ASK_USER_QUESTION_TOOL_NAME) {
+      return requestAskUserQuestionAnswers(session, toolUseId, inputData, existing, options.signal);
+    }
+    return result;
   };
 
   const claudeCodeExecutable = process.env.CLAUDE_CODE_EXECUTABLE;
@@ -1185,6 +1230,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
     ...(params.resumeDropsTurn ? { resumeDropsTurn: params.resumeDropsTurn } : {}),
     ...(params.forkSession ? { forkSession: true, sessionId: params.provisionalSessionId } : {}),
     canUseTool: params.canUseTool,
+    ...(interactiveApprovals ? { askWhenAutoModeCannotCheck: true } : {}),
     onElicitation: async (
       request: {
         mode?: string;

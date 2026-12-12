@@ -69,6 +69,7 @@ function splitPermissionSuggestionsByScope(
 export function permissionOptionsFromSuggestions(
   suggestions: PermissionUpdate[] | undefined,
   suppressAlwaysAllowRule = false,
+  unchecked = false,
 ): PermissionOption[] {
   const scoped = splitPermissionSuggestionsByScope(suggestions);
   const hasSessionScoped = scoped.session.length > 0;
@@ -77,14 +78,14 @@ export function permissionOptionsFromSuggestions(
   const options: PermissionOption[] = [
     { option_id: "allow_once", name: "Allow once", kind: "allow_once" },
   ];
-  if (hasSessionScoped) {
+  if (!unchecked && hasSessionScoped) {
     options.push({
       option_id: "allow_session",
       name: "Allow for session",
       kind: "allow_session",
     });
   }
-  if (!suppressAlwaysAllowRule && (!hasSessionScoped || hasPersistentScoped)) {
+  if (!unchecked && !suppressAlwaysAllowRule && (!hasSessionScoped || hasPersistentScoped)) {
     options.push({
       option_id: "allow_always",
       name: "Always allow",
