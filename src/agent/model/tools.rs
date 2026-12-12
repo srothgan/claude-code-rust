@@ -393,6 +393,7 @@ pub struct ToolOutputMetadata {
     pub skill: Option<SkillOutputMetadata>,
     /// Set when the text content is the file source of a Read, without line numbers.
     pub read: Option<ReadOutputMetadata>,
+    pub read_notice: Option<ReadNotice>,
     pub non_execution: Option<ToolNonExecutionMetadata>,
 }
 
@@ -455,6 +456,13 @@ pub struct WebFetchArtifactReadMetadata {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SkillOutputMetadata {
     pub background: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReadNotice {
+    NotText { reason: String },
+    NotebookPart { first_cell: u64, last_cell: u64, total_cells: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

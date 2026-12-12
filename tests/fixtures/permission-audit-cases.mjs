@@ -42,7 +42,7 @@ export async function runPermissionAudit({
     behavior: "allow",
     destination: "userSettings",
   };
-  const rows =
+  const ordinaryRows =
     mode === "outcomes"
       ? [
           { name: "once", outcome: { outcome: "selected", option_id: "allow_once" } },
@@ -96,16 +96,26 @@ export async function runPermissionAudit({
               { name: "absent-session", select: "allow_session" },
               { name: "unknown-choice", select: "unknown-independent-option" },
             ];
+  const rows =
+    mode === "unchecked"
+      ? ["allow_once", "allow_session", "allow_always", "reject_once"].map((select) => ({
+          name: "same-command",
+          select,
+          suggestions: [sessionRule, persistentRule],
+        }))
+      : ordinaryRows;
   const results = [];
   let sequence = 0;
   async function start(owner, options, name, row = {}) {
     const toolId = `permission-${mode}-${name}-${++sequence}`;
     const input = { command: `printf '${name} independent bytes'`, cwd: "/owned/project" };
+    if (mode === "unchecked") input.allowed_domains = ["docs.example.org"];
     const controller = new AbortController();
     const baseline = JSON.stringify({ input, suggestions: row.suggestions });
     const begin = events.length;
     const pending = options.canUseTool("Bash", input, {
       toolUseID: toolId,
+      ...(mode === "unchecked" ? { autoModeUnchecked: true } : {}),
       signal: controller.signal,
       suggestions: row.suggestions,
       suppressAlwaysAllowRule: row.suppressAlwaysAllowRule,
@@ -144,7 +154,14 @@ export async function runPermissionAudit({
     const work = await start(session, targetOptions, row.name, row);
     let sibling;
     try {
-      if (mode === "outcomes" || mode === "invalid") {
+      if (mode === "unchecked" && results.length) {
+        await respond(session.sessionId, results.at(-1).toolId, {
+          outcome: "selected",
+          option_id: "allow_once",
+        });
+        assert.ok(session.pendingPermissions.has(work.toolId));
+      }
+      if (mode === "outcomes" || mode === "invalid" || mode === "unchecked") {
         sibling = await start(peer, peerOptions, `${row.name}-peer`);
         let peerSettled = false;
         void sibling.pending.then(() => {

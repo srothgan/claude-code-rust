@@ -125,6 +125,7 @@ export async function inspectSettings(
     }),
   );
   // Only explicitly editable catalog values cross stdio, never opaque profile/auth data.
+  const managed = resolved.sources.find((source) => source.source === "managed")?.settings;
   const values = catalog.map((setting) => {
     const value = leaf(
       isAppSetting(setting) ? appDocument.document : resolved.effective,
@@ -133,10 +134,12 @@ export async function inspectSettings(
     const contributors = resolved.sources.filter(
       (source) => leaf(source.settings, setting.key_path) !== undefined,
     );
-    const managed = resolved.sources.find((source) => source.source === "managed")?.settings;
     const pluginOnly = managed?.strictPluginOnlyCustomization;
     const policy =
       contributors.some((source) => source.source === "managed") ||
+      (setting.id === "defaultEffort" && managed?.lockedEffortLevel !== undefined) ||
+      (setting.id === "sandbox.excludedCommands" &&
+        managed?.sandbox?.allowManagedExcludedCommandsOnly === true) ||
       (["permissions.allow", "permissions.ask", "permissions.deny"].includes(setting.id) &&
         managed?.allowManagedPermissionRulesOnly === true) ||
       (setting.id === "hooks" &&
@@ -153,6 +156,7 @@ export async function inspectSettings(
         managed?.sandbox?.filesystem?.allowManagedReadPathsOnly === true) ||
       (setting.id === "sandbox.filesystem.disabled" &&
         (managed?.sandbox?.filesystem !== undefined ||
+          managed?.sandbox?.credentials?.preset === "standard" ||
           managed?.sandbox?.credentials?.files?.some((entry) => entry.mode === "deny") === true));
     return {
       id: setting.id,

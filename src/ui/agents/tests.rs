@@ -587,6 +587,37 @@ fn long_titles_keep_their_status_inside_the_selected_list_row() {
 }
 
 #[test]
+fn running_agent_progress_follows_the_launch_and_then_the_active_child() {
+    let (mut app, _commands) = audit_agents();
+    let mut task = app.sdk_inventory.tasks[0].clone();
+    task.source_tool_call_id = Some("launch".into());
+    task.source_tool_call_run_id.clone_from(&task.run_id);
+    lifecycle(&mut app, vec![task], &[]);
+    for (id, name, title, parent, description) in [
+        ("launch", "Agent", "Review", None, "Inspecting parser"),
+        ("child", "Bash", "cargo test", Some("launch"), "Running tests"),
+    ] {
+        tool_call(&mut app, id, name, title, serde_json::json!({}), parent);
+        let metadata =
+            serde_json::from_value(serde_json::json!({"progress_description":description}))
+                .unwrap();
+        crate::app::test_support::deliver_update(
+            &mut app,
+            model::SessionUpdate::ToolCallUpdate(model::ToolCallUpdate::new(
+                id,
+                model::ToolCallUpdateFields::new().task_metadata(metadata),
+            )),
+        );
+        let pane = details(&drawn(&mut app, 140, 44));
+        let now = row_with(&pane, "Now:").1;
+        assert!(now.contains(description), "{now}");
+        if parent.is_some() {
+            assert!(now.contains(title) && !now.contains("Inspecting parser"));
+        }
+    }
+}
+
+#[test]
 fn selected_details_keep_invocation_activity_prompt_and_model_provenance_together() {
     let (mut app, mut commands) = audit_agents();
     tool_call(

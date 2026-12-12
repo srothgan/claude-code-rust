@@ -6,6 +6,8 @@ Use `/docs commands` in the app to render the live merged command list into chat
 
 For step-by-step use of resume, fork, export, copy and Git review, see [Work with conversations](conversations.md). This page owns command syntax, completion and current-session controls.
 
+In the `/` menu, each description uses up to 60 terminal columns and shortens to fit beside the command name. An ellipsis (`…`) marks a shortened description. If there is no room, the menu hides the description. Use `/docs commands` for the full text.
+
 ## App-Owned Commands
 
 | Command | Usage | Purpose |
@@ -22,7 +24,7 @@ For step-by-step use of resume, fork, export, copy and Git review, see [Work wit
 | `/diff` | `/diff` | Review Git changes and full file contents without changing files or the index. |
 | `/docs` | `/docs <mode\|models\|shortcuts\|commands\|agents>` | Render command, shortcut, model, mode, or subagent help into chat. |
 | `/agent` | `/agent <name\|reset>` | Change the main-thread agent for the active session. Applies on the next turn. |
-| `/effort` | `/effort <low\|medium\|high\|xhigh\|max\|reset>` | Change thinking effort for the active session. |
+| `/effort` | `/effort <low\|medium\|high\|xhigh\|max\|reset>` | Change thinking effort for the active session. If your organization locks effort, the menu explains the restriction and you cannot change or reset the level. |
 | `/thinking` | `/thinking <on\|off\|reset>` | Set the thinking preference for the active session or restore its inherited preference. |
 | `/ultracode` | `/ultracode <on\|off\|status>` | Enable, disable, or inspect Ultracode for the active session. |
 | `/fast` | `/fast [on\|off]` | Toggle fast mode or explicitly enable/disable it for the active session. |

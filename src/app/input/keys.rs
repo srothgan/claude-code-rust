@@ -203,6 +203,7 @@ fn should_ignore_key_during_paste(app: &mut App, key: KeyEvent) -> bool {
                 | AppAction::Quit
                 | AppAction::Redraw
                 | AppAction::CancelTurn
+                | AppAction::SendQueuedNow
         ))
     ) {
         return false;
@@ -299,6 +300,10 @@ fn execute_app_action(app: &mut App, action: AppAction) -> KeyOutcome {
             KeyOutcome::Handled(true)
         }
         AppAction::CancelTurn => handle_turn_control(app).into(),
+        AppAction::SendQueuedNow => {
+            crate::app::input::submit::send_queued_now(app);
+            KeyOutcome::Handled(true)
+        }
         AppAction::SubmitInput => handle_submit(app).into(),
         AppAction::FocusPromptOrAcceptSuggestion => (mention::commit_literal_if_active(app)
             || slash::request_completion(app)
@@ -742,7 +747,7 @@ fn step_mode(app: &mut App, step: Step) -> bool {
 /// Moves to the adjacent effort level the current model supports, stopping at
 /// the lowest and highest level. An unknown current effort requests nothing.
 fn step_effort(app: &mut App, step: Step) -> bool {
-    if !session_controls_ready(app) {
+    if app.effort_locked() || !session_controls_ready(app) {
         return false;
     }
     let Some(current) = app.session_effort() else {

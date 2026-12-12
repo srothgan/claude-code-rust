@@ -95,6 +95,10 @@ bridgeSdkLoader.deregister();
 const bridgeFixtureTimers = { setTimeout, clearTimeout };
 
 const STARTUP_REASONS = {
+  resume_target_not_found: true,
+  consumer_terms_review_in_terminal: true,
+  consumer_terms_accept_on_web: true,
+  org_signin_ended: true,
   initialize_fields_not_delivered: true,
   sideload_flags_disabled: true,
   managed_settings_not_delivered: true,
@@ -1018,12 +1022,15 @@ test("each invalidation immediately clears its own thinking and permits only leg
     }
   }
 });
-test("query EOF or throw clears delivered thinking without a terminal frame or manual invalidation", async () => {
-  for (const throws of [false, true]) {
+test("query EOF or throw clears thinking and retires the disconnected session", async () => {
+  for (const exit of ["eof", "transport", "error_result"]) {
     const session = makeSessionState();
+    session.sessionId = "disconnected-query";
+    sessions.set(session.sessionId, session);
     const frames = new AsyncQueue<import("@anthropic-ai/claude-agent-sdk").SDKMessage>();
     const thinking = bridgeDeferred<void>();
     session.query = {
+      close: () => frames.close(),
       initializationResult: async () => ({
         models: [],
         agents: [],
@@ -1041,7 +1048,17 @@ test("query EOF or throw clears delivered thinking without a terminal frame or m
       }),
       async *[Symbol.asyncIterator]() {
         for await (const frame of frames) yield frame;
-        if (throws) throw new Error("OWNED-STREAM-CAUSE");
+        if (exit === "transport") throw new Error("OWNED-STREAM-CAUSE");
+        if (exit === "error_result") {
+          yield {
+            type: "result",
+            subtype: "success",
+            is_error: true,
+            result: "REPEATED-ASSISTANT-TEXT",
+            permission_denials: [{ auto_mode_unchecked: "no_verdict" }],
+          };
+          throw Object.assign(new Error("REPEATED-ASSISTANT-TEXT"), { errorClass: "error_result" });
+        }
       },
     } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
     const events = await captureBridgeEventsAsync(
@@ -1092,10 +1109,14 @@ test("query EOF or throw clears delivered thinking without a terminal frame or m
       { session_id: session.sessionId, phase: "thinking" },
       { session_id: session.sessionId, phase: "working" },
     ]);
-    if (throws) {
-      const failures = events.filter((event) => event.event === "connection_failed");
-      assert.equal(failures.length, 1);
+    assert.equal(sessions.has(session.sessionId), false);
+    const failures = events.filter((event) => event.event === "connection_failed");
+    assert.equal(failures.length, 1);
+    if (exit === "transport") {
       assert.ok(String(failures[0]?.message).includes("OWNED-STREAM-CAUSE"));
+    } else if (exit === "error_result") {
+      assert.equal(events.filter((event) => event.event === "turn_error").length, 1);
+      assert.doesNotMatch(JSON.stringify(events), /REPEATED-ASSISTANT-TEXT/);
     }
   }
 });
@@ -4136,6 +4157,34 @@ test("parsed context requests publish independent bounded percentages and the re
   }
 });
 
+test("structured usage keeps display precision separate from limits and model identity", () => {
+  for (const invalid of [undefined, null, "22.3", NaN, Infinity, -0.1, 100.1]) {
+    const snapshot = normalizeStructuredUsage({
+      rate_limits: {
+        five_hour: { utilization: 100, utilization_precise: 99.9 },
+        seven_day: { utilization: 22, utilization_precise: invalid },
+        seven_day_opus: { utilization: null, utilization_precise: 5.5 },
+        model_scoped: [
+          { display_name: "Fable", utilization: 0, utilization_precise: 0 },
+          { display_name: "Other", utilization: 83, utilization_precise: 82.7 },
+          { display_name: "Fallback", utilization: 11, utilization_precise: invalid },
+        ],
+        extra_usage: { utilization: 4, utilization_precise: 4.1 },
+      },
+    });
+    assert.deepEqual(snapshot, {
+      five_hour: { utilization: 100, utilization_precise: 99.9 },
+      seven_day: { utilization: 22 },
+      model_scoped: [
+        { display_name: "Fable", utilization: 0, utilization_precise: 0 },
+        { display_name: "Other", utilization: 83, utilization_precise: 82.7 },
+        { display_name: "Fallback", utilization: 11 },
+      ],
+      extra_usage: { utilization: 4 },
+    });
+  }
+});
+
 test("structured usage normalizes named windows, aggregate costs and activity without erasing valid siblings", () => {
   const rows = [
     {
@@ -5426,6 +5475,67 @@ test("query launch options preserve distinct fresh, resumed and forked identitie
     } finally {
       input.close();
     }
+  }
+});
+
+test("send now requires advertised native support and correlates only the guarded interrupt", async () => {
+  for (const [mode, expected] of [
+    ["missing", "unavailable"],
+    ["unadvertised", "unavailable"],
+    ["stopped", "stopped"],
+    ["delivering", "delivering"],
+    ["nothing_waiting", "nothing_waiting"],
+    ["unrecognized", "unknown"],
+    ["reject", "unknown"],
+  ] as const) {
+    await withCommandTargets(async (target, sibling) => {
+      const calls: string[] = [];
+      target.sdkCapabilities = new Set(mode === "unadvertised" ? [] : ["interrupt_send_now_v1"]);
+      const native = {
+        close: () => {},
+        interrupt() {
+          calls.push("plain interrupt");
+        },
+        ...(mode === "missing"
+          ? {}
+          : {
+              async sendQueuedNow(id: string) {
+                assert.equal(this, native);
+                calls.push(id);
+                if (mode === "reject") throw new Error("transport lost");
+                return mode;
+              },
+            }),
+      };
+      target.query = native as unknown as SessionState["query"];
+      sibling.query = {
+        close: () => {},
+        sendQueuedNow: () => calls.push("sibling"),
+      } as unknown as SessionState["query"];
+      const session_id = target.sessionId,
+        message_uuid = "queued-c",
+        request_id = "operation";
+      const event = { event: "queued_send_status", session_id, message_uuid };
+      const scheduler = new BridgeCommandScheduler();
+      const events = await captureBridgeEventsAsync(async () => {
+        handleSdkMessage(target, {
+          type: "command_lifecycle",
+          state: "queued",
+          command_uuid: message_uuid,
+        } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+        const parsed = parseCommandEnvelope(
+          JSON.stringify({ command: "send_queued_now", session_id, message_uuid, request_id }),
+        );
+        await scheduleBridgeCommand(scheduler, parsed);
+        await scheduler.whenIdle();
+      });
+      const available = expected !== "unavailable";
+      assert.deepEqual(calls, available ? [message_uuid] : []);
+      assert.deepEqual(events, [
+        ...(available ? [{ ...event, status: "available" }] : []),
+        { ...event, request_id, status: expected },
+      ]);
+    });
   }
 });
 
@@ -6910,6 +7020,85 @@ test("handleSdkMessage uses assistant and result as correlation fallbacks and fo
   ]);
 });
 
+test("unchecked actions explain failure without treating the assistant reply as an API error", () => {
+  for (const [reason, explanation] of [
+    ["no_check_in_session", /unavailable in this session/],
+    ["no_verdict", /no decision/],
+    ["nobody_to_ask", /no reviewer/],
+    ["future_reason", /permission check/],
+  ] as const) {
+    const session = makeSessionState();
+    const text = "Please run /login to check your quota.";
+    const events = captureBridgeEvents(() => {
+      handleSdkMessage(session, {
+        type: "assistant",
+        uuid: "reply",
+        parent_tool_use_id: null,
+        message: { id: "response", role: "assistant", content: [{ type: "text", text }] },
+      } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+      handleResultMessage(session, {
+        subtype: "success",
+        is_error: true,
+        result: text,
+        queued_turn_count: 1,
+        permission_denials: [...Array(256).fill(null), { auto_mode_unchecked: reason }],
+      });
+      handleResultMessage(session, { subtype: "success", result: "next" });
+    });
+    const outcomes = events.filter((e) => e.event === "turn_error" || e.event === "turn_complete");
+    assert.deepEqual(
+      outcomes.map((e) => e.event),
+      ["turn_error", "turn_complete"],
+    );
+    assert.match(String(outcomes[0]?.message), explanation);
+    assert.equal(outcomes[0]?.error_kind, "other");
+    assert.equal(outcomes[0]?.queued_turn_count, 1);
+    assert.equal(
+      events.some((e) => e.event === "auth_required"),
+      false,
+    );
+    const replies = events.flatMap((event) => {
+      const update = event.update as { type?: string; content?: unknown } | undefined;
+      return update?.type === "agent_message_chunk" ? [update.content] : [];
+    });
+    assert.deepEqual(replies, [{ type: "text", text }]);
+    assert.doesNotMatch(String(outcomes[0]?.message), /quota/);
+    session.input.close();
+  }
+});
+
+test("API errors and successful retries keep their outcomes despite earlier unchecked actions", () => {
+  const session = makeSessionState();
+  const result = {
+    subtype: "success",
+    permission_denials: [{ auto_mode_unchecked: "no_check_in_session" }],
+  };
+  const events = captureBridgeEvents(() => {
+    handleResultMessage(session, {
+      ...result,
+      is_error: true,
+      terminal_reason: "api_error",
+      result: "API quota exceeded",
+    });
+    handleResultMessage(session, { ...result, is_error: false, result: "Finished" });
+  });
+  assert.deepEqual(
+    events.filter((e) => e.event === "turn_error" || e.event === "turn_complete"),
+    [
+      {
+        event: "turn_error",
+        session_id: session.sessionId,
+        message: "API quota exceeded",
+        error_kind: "plan_limit",
+        sdk_result_subtype: "success",
+        terminal_reason: "api_error",
+      },
+      { event: "turn_complete", session_id: session.sessionId },
+    ],
+  );
+  session.input.close();
+});
+
 test("permission denials fail only the denied open tool once before completion and preserve denied terminal and unrelated results", () => {
   const session = makeSessionState();
   session.sessionId = "denial-owner";
@@ -7526,6 +7715,173 @@ test("successive task patches publish complete retained metadata independently o
     publishedTool(all, session.sessionId, "retention-peer"),
     publishedTool(initial, session.sessionId, "retention-peer"),
   );
+});
+
+test("shell completion replaces progress once and preserves launch metadata and timing on replay", async () => {
+  const { restoreResumedToolState } = await import("./bridge/history.js");
+  for (const [duration, expected] of [
+    [1216, 1216],
+    [0, 0],
+    [-1, 500],
+    [Infinity, 500],
+    [Number.MAX_SAFE_INTEGER + 1, 500],
+    [undefined, 500],
+  ] as const) {
+    const session = makeSessionState();
+    const link = { task_id: "shell-job", tool_use_id: "shell", run_id: "run-b" };
+    const events = captureBridgeEvents(() => {
+      emitToolCall(session, "shell", "Bash", { command: "sleep 1", run_in_background: true });
+      handleTaskSystemMessage(session, "task_started", { ...link, is_backgrounded: true });
+      emitToolResultUpdate(session, "shell", false, "Started", {
+        backgroundTaskId: "shell-job",
+        backgroundCwdHint: "workdir",
+        stdout: "",
+        stderr: "",
+        interrupted: false,
+      });
+      emitToolProgressUpdate(session, "shell", { elapsedSeconds: 0.5 });
+      handleTaskSystemMessage(session, "task_updated", { ...link, patch: { status: "completed" } });
+      handleTaskSystemMessage(session, "task_notification", {
+        ...link,
+        status: "completed",
+        duration_ms: duration,
+        summary: "Finished",
+      });
+      handleTaskSystemMessage(session, "task_notification", {
+        ...link,
+        status: "completed",
+        duration_ms: 9999,
+        summary: "Duplicate",
+      });
+      emitToolProgressUpdate(session, "shell", { elapsedSeconds: 10 });
+    });
+    const final = publishedTool(events, session.sessionId, "shell");
+    assert.equal(final.status, "completed");
+    assert.match(String(final.raw_output), /Finished$/);
+    assert.deepEqual(final.output_metadata, {
+      bash: { background_cwd_hint: "workdir" },
+      timing: { duration_ms: expected, source: expected === 500 ? "progress" : "task" },
+    });
+    assert.equal(session.taskToolUseIds.has("shell-job"), false);
+  }
+  const replay = makeSessionState();
+  const base = { session_id: "fixture", parent_tool_use_id: null, parent_agent_id: null };
+  const updates = mapSessionMessagesToUpdates([
+    {
+      ...base,
+      type: "assistant",
+      uuid: "call",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "pwsh", name: "PowerShell", input: { command: "Get-Date" } },
+        ],
+      },
+    },
+    {
+      ...base,
+      type: "system",
+      uuid: "start",
+      message: {
+        subtype: "task_started",
+        task_id: "pwsh-job",
+        tool_use_id: "pwsh",
+        is_backgrounded: true,
+      },
+    },
+    {
+      ...base,
+      type: "system",
+      uuid: "finish",
+      message: {
+        subtype: "task_notification",
+        task_id: "pwsh-job",
+        status: "completed",
+        duration_ms: 3100,
+      },
+    },
+  ]);
+  restoreResumedToolState(replay, updates);
+  assert.deepEqual(replay.toolCalls.get("pwsh")?.output_metadata?.timing, {
+    duration_ms: 3100,
+    source: "task",
+  });
+  assert.equal(replay.toolCalls.get("pwsh")?.status, "completed");
+});
+
+for (const child of ["Monitor", "Bash", "PowerShell"]) {
+  test(`a synchronous agent's ${child} waits for its own stop and each task keeps its final duration`, () => {
+    const session = makeSessionState();
+    const agent = { task_id: "agent-job", tool_use_id: "agent", run_id: "agent-run" };
+    const monitor = {
+      task_id: "watch-job",
+      tool_use_id: "watch",
+      run_id: "watch-run",
+      parent_task_id: "agent-job",
+    };
+    const events = captureBridgeEvents(() => {
+      emitToolCall(session, "agent", "Agent", { run_in_background: false });
+      handleTaskSystemMessage(session, "task_started", { ...agent, is_backgrounded: false });
+      handleTaskSystemMessage(session, "task_progress", { ...agent, usage: { duration_ms: 474 } });
+      assert.equal(session.toolCalls.get("agent")?.output_metadata?.timing?.duration_ms, 474);
+      emitToolCall(session, "watch", child, { command: "sleep 20" }, "agent");
+      handleTaskSystemMessage(session, "task_started", { ...monitor, is_backgrounded: true });
+      emitToolResultUpdate(session, "watch", false, "Started in the background");
+      handleTaskSystemMessage(session, "task_updated", { ...monitor, patch: { status: "killed" } });
+      assert.equal(session.toolCalls.get("watch")?.status, "detached");
+      handleTaskSystemMessage(session, "task_notification", {
+        ...monitor,
+        status: "stopped",
+        duration_ms: 29,
+      });
+      handleTaskSystemMessage(session, "task_updated", {
+        ...agent,
+        patch: { status: "completed" },
+      });
+      handleTaskSystemMessage(session, "task_notification", {
+        ...agent,
+        status: "completed",
+        usage: { duration_ms: 1915 },
+      });
+      emitToolProgressUpdate(session, "agent", { elapsedSeconds: 4 });
+      emitToolResultUpdate(session, "agent", false, "Agent result");
+    });
+    assert.equal(publishedTool(events, session.sessionId, "watch").status, "killed");
+    assert.equal(publishedTool(events, session.sessionId, "agent").status, "completed");
+    assert.equal(session.toolCalls.get("watch")?.output_metadata?.timing?.duration_ms, 29);
+    assert.equal(session.toolCalls.get("agent")?.output_metadata?.timing?.duration_ms, 1915);
+    assert.equal(session.taskToolUseIds.size, 0);
+  });
+}
+
+test("unfinished tasks at resume settle inferred interruptions without inventing agent calls", () => {
+  for (const status of ["stopped", "failed"]) {
+    const session = makeSessionState();
+    session.tasksById.set("lost", {
+      task_id: "lost",
+      subject: "Watch",
+      status: "completed",
+      metadata: { terminal_status: "interrupted" },
+      blocks: [],
+      blocked_by: [],
+    });
+    const events = captureBridgeEvents(() =>
+      handleTaskSystemMessage(session, "task_notification", {
+        task_id: "lost",
+        status,
+        reason: "unfinished_at_resume",
+        ...(status === "stopped" ? { tool_use_id: "absent" } : { task_type: "local_workflow" }),
+      }),
+    );
+    const row = publishedTaskRows(events, session.sessionId, "lost").at(-1);
+    assert.equal(row?.status, "completed");
+    const metadata = row?.metadata as Record<string, unknown>;
+    assert.equal(metadata.terminal_status, status);
+    assert.equal(metadata.terminal_reason, "unfinished_at_resume");
+    assert.equal(metadata.task_type, status === "failed" ? "local_workflow" : undefined);
+    assert.equal(session.toolCalls.size, 0);
+    assert.equal(session.taskToolUseIds.size, 0);
+  }
 });
 
 test("Monitor and Workflow native acknowledgements remain detached through parent success and settle their own real outcomes", () => {
@@ -8786,6 +9142,116 @@ test("generic SDK status preserves observed fast knowledge while an explicit fas
   }
 });
 
+test("heartbeat descriptions stay on active owners until launch details or results supersede them", async () => {
+  const session = makeSessionState();
+  const { restoreResumedToolState } = await import("./bridge/history.js");
+  const beat = (id: string, description: string, parent?: string) =>
+    captureBridgeEvents(() =>
+      handleSdkMessage(session, {
+        type: "tool_progress",
+        tool_use_id: id,
+        tool_name: id.startsWith("live-") ? id.slice(5) : "Bash",
+        description,
+        elapsed_time_seconds: 3,
+        parent_tool_use_id: parent ?? null,
+        heartbeat: true,
+        uuid: crypto.randomUUID(),
+        session_id: session.sessionId,
+      } as import("@anthropic-ai/claude-agent-sdk").SDKMessage),
+    );
+  restoreResumedToolState(
+    session,
+    mapSessionMessagesToUpdates([
+      {
+        session_id: "fixture",
+        parent_tool_use_id: null,
+        parent_agent_id: null,
+        type: "assistant",
+        uuid: "launch-record",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "restored", name: "Bash", input: { command: "npm test" } },
+          ],
+        },
+      },
+    ]),
+  );
+  const restored = session.toolCalls.get("restored")!;
+  assert.equal(restored.task_metadata?.progress_description, undefined);
+  beat("restored", "Running suite");
+  assert.equal(restored.task_metadata?.progress_description, "Running suite");
+  for (const name of ["Bash", "PowerShell", "Monitor", "Agent", "Read"]) {
+    const id = `live-${name}`;
+    captureBridgeEvents(() =>
+      emitToolCall(session, id, name, { command: "echo original", description: "  " }),
+    );
+    const original = structuredClone(session.toolCalls.get(id)!);
+    const first = beat(id, "  Checking\n  \u754c  ");
+    const tool = session.toolCalls.get(id)!;
+    assert.equal(
+      tool.task_metadata?.progress_description,
+      name === "Read" ? undefined : "Checking \u754c",
+    );
+    assert.equal(tool.title, original.title);
+    assert.deepEqual(tool.raw_input, original.raw_input);
+    assert.deepEqual(tool.content, original.content);
+    assert.equal(tool.raw_output, original.raw_output);
+    assert.equal(publishedToolFrames(first, session.sessionId, id).length, 1);
+    assert.deepEqual(beat(id, "Checking \u754c"), []);
+    assert.deepEqual(beat(id, "   "), []);
+    assert.deepEqual(beat("missing-child", "child only", id), []);
+    assert.deepEqual(beat("missing", "orphan"), []);
+    assert.equal(session.toolCalls.has("missing-child"), false);
+    if (name === "Read") continue;
+    beat(id, "Second stage");
+    assert.equal(tool.task_metadata?.progress_description, "Second stage");
+    const refresh = captureBridgeEvents(() =>
+      emitToolCall(session, id, name, { description: "Launch wins" }),
+    );
+    assert.deepEqual(publishedToolFrames(refresh, session.sessionId, id)[0]?.task_metadata, {});
+    assert.deepEqual(beat(id, "Ignored"), []);
+    assert.equal(tool.task_metadata?.progress_description, undefined);
+  }
+  captureBridgeEvents(() => {
+    emitToolCall(session, "launch", "Agent", { prompt: "inspect" });
+  });
+  beat("launch", "Starting");
+  captureBridgeEvents(() =>
+    handleTaskSystemMessage(session, "task_started", {
+      task_id: "agent-task",
+      tool_use_id: "launch",
+      description: "Inspect parser",
+    }),
+  );
+  assert.equal(session.toolCalls.get("launch")?.task_metadata?.progress_description, undefined);
+  assert.deepEqual(beat("launch", "Ignored"), []);
+  session.hiddenToolUseIds.add("hidden-progress");
+  assert.deepEqual(beat("hidden-progress", "Hidden", "launch"), []);
+  captureBridgeEvents(() => {
+    emitToolCall(session, "watch", "Monitor", { command: "watch" });
+    emitToolResultUpdate(session, "watch", false, {
+      taskId: "independent",
+      timeoutMs: 30000,
+      persistent: false,
+    });
+  });
+  beat("watch", "Listening");
+  const watch = session.toolCalls.get("watch")!;
+  assert.equal(watch.status, "detached");
+  assert.equal(watch.task_metadata?.progress_description, "Listening");
+  captureBridgeEvents(() =>
+    handleTaskSystemMessage(session, "task_notification", {
+      task_id: "independent",
+      tool_use_id: "watch",
+      status: "completed",
+      summary: "Finished",
+    }),
+  );
+  assert.equal(watch.task_metadata?.progress_description, undefined);
+  assert.deepEqual(beat("watch", "Too late"), []);
+});
+
 test("advisory progress updates only admitted direct or parent tools and preserves detached and every terminal outcome", () => {
   const session = makeSessionState();
   session.sessionId = "advisory-progress-owner";
@@ -8887,6 +9353,7 @@ test("advisory progress updates only admitted direct or parent tools and preserv
       emitToolCall(session, id, "Bash", { command: "printf terminal" });
       emitToolProgressUpdate(session, id, {
         elapsedSeconds: 0.777,
+        description: "Temporary progress",
         subagentType: "terminal-subtype",
         subagentRetry: { state: "waiting", attempt: 1, max_retries: 2, retry_delay_ms: 300 },
       });
@@ -8916,6 +9383,7 @@ test("advisory progress updates only admitted direct or parent tools and preserv
       "terminal-subtype",
     );
     assert.equal((before.task_metadata as Record<string, unknown>).subagent_retry, undefined);
+    assert.equal((before.task_metadata as Record<string, unknown>).progress_description, undefined);
     const late = captureBridgeEvents(() => {
       emitToolProgressUpdate(session, id, {
         elapsedSeconds: 99,
@@ -8981,6 +9449,7 @@ test("task-addressed native progress routes to each independently linked executi
       handleSdkMessage(session, {
         type: "tool_progress",
         tool_use_id: row.heartbeat,
+        description: `Checking ${row.id}`,
         tool_name: "Agent",
         task_id: row.task,
         elapsed_time_seconds: row.seconds,
@@ -9009,6 +9478,7 @@ test("task-addressed native progress routes to each independently linked executi
     assert.deepEqual(frames[0]?.task_metadata, {
       blocked: false,
       parent_agent_id: "retained-parent-agent",
+      progress_description: `Checking ${row.id}`,
       subagent_type: row.type,
       subagent_retry: {
         state: "waiting",
@@ -9094,7 +9564,7 @@ test("retry progress preserves complete target metadata, rejects independently m
   assert.deepEqual(waitingFrames[0]?.output_metadata, {
     timing: { duration_ms: 5000, source: "progress" },
   });
-  for (const invalid of [
+  for (const [index, invalid] of [
     { ...native, attempt: -1 },
     { ...native, attempt: 1.5 },
     { ...native, attempt: undefined },
@@ -9104,12 +9574,12 @@ test("retry progress preserves complete target metadata, rejects independently m
     { ...native, retry_delay_ms: -1 },
     { ...native, retry_delay_ms: 1.5 },
     { ...native, retry_delay_ms: undefined },
-  ]) {
-    const events = send(invalid, true, 6);
+  ].entries()) {
+    const events = send(invalid, true, 6 + index / 1000);
     const frames = publishedToolFrames(events, session.sessionId, "retry-target");
     assert.equal(frames.length, 1);
     assert.deepEqual(frames[0]?.output_metadata, {
-      timing: { duration_ms: 6000, source: "progress" },
+      timing: { duration_ms: 6000 + index, source: "progress" },
     });
     if (frames[0]?.task_metadata)
       assert.deepEqual(frames[0].task_metadata, {
@@ -12016,6 +12486,107 @@ function controlModel(session: SessionState): void {
   ];
   refreshCurrentModel(session);
 }
+test("managed effort blocks reset and changes while keeping the capped observation and model capabilities", async () => {
+  await withCommandTargets(async (target) => {
+    controlModel(target);
+    const levels = [...target.currentModel!.supported_effort_levels];
+    const calls: unknown[] = [];
+    let locked = true;
+    const project = { source: "projectSettings", settings: { lockedEffortLevel: "low" } };
+    const policy = { source: "policySettings", settings: { lockedEffortLevel: "xhigh" } };
+    target.query = {
+      close() {},
+      async getSettings() {
+        return {
+          sources: locked ? [project, policy] : [project],
+          applied: { effort: "medium", model: "haiku" },
+        };
+      },
+      async applyFlagSettings(flags: unknown) {
+        calls.push(flags);
+      },
+    } as unknown as SessionState["query"];
+    const request = (effort: "high" | null) =>
+      dispatchControl({
+        command: "set_effort",
+        session_id: target.sessionId,
+        request_id: "managed-effort",
+        effort,
+      });
+    const blocked = await captureBridgeEventsAsync(async () => {
+      await request("high");
+      await request(null);
+    });
+    assert.deepEqual(calls, []);
+    assert.equal(
+      blocked.filter(
+        (event) =>
+          event.event === "slash_error" &&
+          event.request_id === "managed-effort" &&
+          String(event.message).includes("organization"),
+      ).length,
+      2,
+    );
+    assert.deepEqual(
+      configPublications(blocked, "effortLocked").map(
+        (e) => (e.update as { value: boolean }).value,
+      ),
+      [true],
+    );
+    assert.deepEqual(
+      configPublications(blocked, "effortLevel").map((e) => (e.update as { value: string }).value),
+      ["medium", "medium"],
+    );
+    assert.deepEqual(target.currentModel!.supported_effort_levels, levels);
+    locked = false;
+    const restored = await captureBridgeEventsAsync(async () => {
+      await refreshSessionEffort(target);
+      await request("high");
+    });
+    assert.deepEqual(
+      configPublications(restored, "effortLocked").map(
+        (e) => (e.update as { value: boolean }).value,
+      ),
+      [false],
+    );
+    assert.deepEqual(calls, [{ effortLevel: "high" }]);
+  });
+});
+
+test("a delayed policy read cannot restore a lock after newer settings lifted it", async () => {
+  const session = makeSessionState();
+  const older = bridgeDeferred<Record<string, unknown>>();
+  let first = true;
+  session.effortLocked = true;
+  session.query = {
+    async getSettings() {
+      if (first) {
+        first = false;
+        return older.promise;
+      }
+      return { sources: [], applied: { effort: "low" } };
+    },
+  } as unknown as SessionState["query"];
+  const events = await captureBridgeEventsAsync(async () => {
+    const held = refreshSessionEffort(session);
+    await refreshSessionEffort(session);
+    older.resolve({
+      sources: [{ source: "policySettings", settings: { lockedEffortLevel: "high" } }],
+      applied: { effort: "high" },
+    });
+    await held;
+  });
+  assert.equal(session.effortLocked, false);
+  assert.deepEqual(
+    configPublications(events, "effortLocked").map((e) => (e.update as { value: boolean }).value),
+    [false],
+  );
+  assert.deepEqual(
+    configPublications(events, "effortLevel").map((e) => (e.update as { value: string }).value),
+    ["low"],
+  );
+});
+
 test("effort commands apply the target native flags and publish independently observed levels including reset, refusal and recovery", async () => {
   await withCommandTargets(async (target, peer) => {
     controlModel(target);
@@ -13088,6 +13659,7 @@ type PermissionAuditRow = {
     session_id: string;
     request: {
       tool_call: { tool_call_id: string; raw_input: unknown };
+      display?: unknown;
       options: Array<{ option_id: string; kind: string; name: string }>;
     };
   };
@@ -13149,6 +13721,27 @@ function assertNativePermission(row: PermissionAuditRow, allowed: boolean) {
       false,
     );
 }
+test("unchecked auto calls require a fresh single-use choice and reject forged broad grants", async () => {
+  const rows = await permissionAudit("unchecked");
+  assert.equal(rows.length, 4);
+  for (const [index, row] of rows.entries()) {
+    assertNativePermission(row, index === 0);
+    assert.deepEqual(row.input, rows[0].input);
+    assert.deepEqual(row.request.request.display, {
+      auto_mode_unchecked: { tool_name: "Bash", input: row.input },
+      default_to_no: true,
+    });
+    assert.deepEqual(
+      row.request.request.options.map((option) => option.option_id),
+      ["allow_once", "reject_once"],
+    );
+    assert.equal(row.result.updatedPermissions, undefined);
+    assert.ok(row.peer);
+    assertNativePermission(row.peer, true);
+    assert.equal(row.peer.result.updatedPermissions, undefined);
+  }
+});
+
 test("installed ordinary permission callbacks settle only their addressed native caller for allow-once, deny and cancel", async () => {
   const rows = await permissionAudit("outcomes");
   assert.deepEqual(
@@ -13647,6 +14240,7 @@ test("live Read results publish exact source bytes and their own location while 
           numLines: 2,
           startLine: 63,
           totalLines: 201,
+          notText: "not_utf8",
         },
       },
       message: {
@@ -13685,6 +14279,10 @@ test("live Read results publish exact source bytes and their own location while 
   assert.deepEqual((target.output_metadata as { read?: unknown })?.read, {
     file_path: "C:/actual/source.txt",
     start_line: 63,
+  });
+  assert.deepEqual((target.output_metadata as { read_notice?: unknown })?.read_notice, {
+    kind: "not_text",
+    reason: "not_utf8",
   });
   const empty = publishedTool(events, session.sessionId, "read-empty");
   assert.equal(empty.status, "completed");
@@ -14855,6 +15453,11 @@ test("native terminal result ingress publishes one scoped outcome with literal s
       name: "budget",
       message: { subtype: "success", terminal_reason: "budget_exhausted" },
       expected: { event: "turn_complete", terminal_reason: "budget_exhausted" },
+    },
+    {
+      name: "five-hour-line",
+      message: { subtype: "success", terminal_reason: "five_hour_line_reached" },
+      expected: { event: "turn_complete", terminal_reason: "five_hour_line_reached" },
     },
     {
       name: "structured",

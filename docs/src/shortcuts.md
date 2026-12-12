@@ -49,9 +49,10 @@ In a transcript, `Up` and `Down` scroll, `Page Up` and `Page Down` scroll by a p
 
 | Shortcut | Action |
 | --- | --- |
-| `Enter` | Submit. |
+| `Enter` | Submit a message. During an active turn, queue it as a follow-up. |
+| `Alt+S` | Interrupt the current turn and [send all queued follow-ups](conversations.md#queue-follow-ups) in order. Keep the current draft and its attachments. |
 | `Shift+Enter`, `Ctrl+Enter` | Insert newline. |
-| `Esc` | Cancel the active assistant turn. |
+| `Esc` | Interrupt the active turn and clear unsent image attachments. Queued follow-ups can still run. |
 | `Ctrl+C` | Clear the local draft, or quit when the draft is empty. |
 | `Tab` | Focus prompts or accept suggestions. |
 | `Shift+Tab`, `Shift+Right` | Switch to the next permission mode, wrapping after the last. |

@@ -205,6 +205,12 @@ impl App {
     }
 
     #[must_use]
+    pub fn effort_locked(&self) -> bool {
+        self.session_runtime.config_options.get("effortLocked").and_then(serde_json::Value::as_bool)
+            == Some(true)
+    }
+
+    #[must_use]
     pub fn session_effort(&self) -> Option<model::EffortLevel> {
         self.session_runtime
             .config_options

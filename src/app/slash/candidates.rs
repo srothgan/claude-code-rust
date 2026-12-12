@@ -271,6 +271,9 @@ fn static_argument_candidates(command_name: &str) -> Vec<SlashCandidate> {
 }
 
 fn effort_argument_candidates(app: &App) -> Vec<SlashCandidate> {
+    if app.effort_locked() {
+        return Vec::new();
+    }
     let levels = app
         .session_runtime
         .current_model
@@ -440,6 +443,9 @@ fn placeholder_for_empty_candidates(
             if command == "/rewind" && *arg_index == 1 =>
         {
             Some("Select restore mode".to_owned())
+        }
+        SlashContext::Argument { command, .. } if command == "/effort" && app.effort_locked() => {
+            Some(super::EFFORT_LOCK_MESSAGE.to_owned())
         }
         SlashContext::Argument { command, .. } => {
             command_spec(command).map(|spec| spec.usage.to_owned()).or_else(|| {

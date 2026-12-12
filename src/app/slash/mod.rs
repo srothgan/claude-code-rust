@@ -148,6 +148,8 @@ pub(crate) fn app_owned_command_name(name: &str) -> Option<&'static str> {
     command_spec(&normalized).map(|spec| spec.name)
 }
 
+const EFFORT_LOCK_MESSAGE: &str = "Your organization controls session effort.";
+
 fn normalize_slash_name(name: &str) -> String {
     if name.starts_with('/') { name.to_owned() } else { format!("/{name}") }
 }

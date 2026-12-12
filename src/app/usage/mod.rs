@@ -3,7 +3,7 @@ mod cli;
 mod oauth;
 
 use crate::agent::events::ClientEvent;
-use crate::agent::types::StructuredUsageSnapshot;
+use crate::agent::types::{StructuredUsageSnapshot, StructuredUsageWindow};
 use crate::app::{
     App, ExtraUsage, SessionUsageSummary, UsageActivitySummary, UsageActivityWindow,
     UsageBehaviorAttribution, UsageNamedAttribution, UsageSnapshot, UsageSourceKind, UsageWindow,
@@ -91,13 +91,17 @@ pub(crate) fn apply_structured_sdk_result(
 
 fn map_structured_sdk_snapshot(snapshot: StructuredUsageSnapshot) -> UsageSnapshot {
     let rate_limits_available = snapshot.rate_limits_available != Some(false);
-    let map_window = |window: Option<crate::agent::types::StructuredUsageWindow>, label: &str| {
-        rate_limits_available.then_some(window).flatten().map(|window| UsageWindow {
-            label: label.to_owned(),
-            utilization: window.utilization.clamp(0.0, 100.0),
-            resets_at: window.resets_at.as_deref().and_then(oauth::parse_timestamp),
-            reset_description: None,
-        })
+    let sdk_window = |window: StructuredUsageWindow, label: String| UsageWindow {
+        label,
+        utilization: window.utilization.clamp(0.0, 100.0),
+        utilization_precise: window
+            .utilization_precise
+            .filter(|value| (0.0..=100.0).contains(value)),
+        resets_at: window.resets_at.as_deref().and_then(oauth::parse_timestamp),
+        reset_description: None,
+    };
+    let map_window = |window: Option<StructuredUsageWindow>, label: &str| {
+        window.filter(|_| rate_limits_available).map(|window| sdk_window(window, label.to_owned()))
     };
     let extra_usage =
         rate_limits_available.then_some(snapshot.extra_usage).flatten().map(|extra| {
@@ -113,12 +117,7 @@ fn map_structured_sdk_snapshot(snapshot: StructuredUsageSnapshot) -> UsageSnapsh
         snapshot
             .model_scoped
             .into_iter()
-            .map(|window| UsageWindow {
-                label: format!("7-day {}", window.display_name),
-                utilization: window.utilization.clamp(0.0, 100.0),
-                resets_at: window.resets_at.as_deref().and_then(oauth::parse_timestamp),
-                reset_description: None,
-            })
+            .map(|model| sdk_window(model.window, format!("7-day {}", model.display_name)))
             .collect()
     } else {
         Vec::new()

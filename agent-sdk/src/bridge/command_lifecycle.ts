@@ -23,6 +23,7 @@ import {
   closeAllSessions,
   closeSessionWithLogging,
   commitDeferredSession,
+  setInteractiveApprovals,
   createSession,
   detachSessionForClose,
   sessions,
@@ -204,6 +205,7 @@ async function initialize(
     failConnection(sdkVersionError, requestId);
     return;
   }
+  setInteractiveApprovals(command.metadata?.interactive_approvals === true);
   enterProjectDirectory(command.cwd, requestId);
   setSessionListingDir(command.cwd);
   writeEvent(

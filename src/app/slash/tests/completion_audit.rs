@@ -54,7 +54,7 @@ fn menu_region(app: &App) -> Vec<String> {
         .draw(|frame| {
             frame.render_widget(
                 ratatui::widgets::Paragraph::new(crate::ui::rows::input::build_composer_hint_rows(
-                    app,
+                    app, area.width,
                 )),
                 area,
             );

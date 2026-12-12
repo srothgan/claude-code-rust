@@ -872,6 +872,100 @@ test("buildToolResultFields marks ReadMcpResource error output as failed", () =>
   assertTextProjection(directory, "Error: directory permission denied", "failed");
 });
 
+test("Read reports Edit and Write restrictions separately from source and failure text", () => {
+  const base = createToolCall("read", "Read", { file_path: "requested", offset: 2 });
+  const content = "  preserved\r\n\tline two  \n";
+  for (const reason of ["utf16be", "utf32le", "not_utf8", "nul", "utf16le_odd_length", "future"]) {
+    const result = {
+      type: "text",
+      file: { filePath: "actual", startLine: 42, content, notText: reason },
+    };
+    const fields = buildToolResultFields(false, "model warning", base, result);
+    assertTextProjection(fields, content);
+    assert.deepEqual(fields.output_metadata, {
+      read: { file_path: "actual", start_line: 42 },
+      read_notice: { kind: "not_text", reason },
+    });
+    const error = buildToolResultFields(true, "read failed", base, result);
+    assertTextProjection(error, "read failed", "failed");
+    assert.equal(error.output_metadata?.read_notice, undefined);
+    const replaced = buildToolResultFields(false, "replacement", base, result, {
+      rewrittenByPlugin: true,
+    });
+    assertTextProjection(replaced, "replacement");
+    assert.equal(replaced.output_metadata?.read_notice, undefined);
+  }
+});
+
+test("notebook ranges use actual returned cells and only remove the SDK's separate range block", () => {
+  const base = createToolCall("book", "Read", { file_path: "demo.ipynb", offset: 99, limit: 35 });
+  const result = (part: unknown, length = 3) => ({
+    type: "notebook",
+    file: { filePath: "demo.ipynb", cells: Array(length).fill({}), part },
+  });
+  const part = { firstCell: 4, totalCells: 12 };
+  const source = "answer = 42\nThese are cells 4 to 6 of 12.";
+  for (const length of [1, 3]) {
+    const last = length === 1 ? 4 : 6;
+    const blocks = [
+      { type: "text", text: source },
+      { type: "text", text: `\nThese are cells 4 to ${last} of 12.` },
+    ];
+    const fields = buildToolResultFields(false, blocks, base, result(part, length));
+    assertTextProjection(fields, source);
+    assert.deepEqual(fields.output_metadata, {
+      read_notice: { kind: "notebook_part", first_cell: 4, last_cell: last, total_cells: 12 },
+    });
+    const error = buildToolResultFields(true, "unavailable", base, result(part, length));
+    assertTextProjection(error, "unavailable", "failed");
+    assert.equal(error.output_metadata?.read_notice, undefined);
+  }
+  for (const invalid of [
+    undefined,
+    {},
+    { firstCell: 0, totalCells: 12 },
+    { firstCell: 11, totalCells: 12 },
+    { firstCell: 1.5, totalCells: 12 },
+    { firstCell: 4, totalCells: Infinity },
+    { firstCell: 4, totalCells: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    const fields = buildToolResultFields(false, source, base, result(invalid));
+    assertTextProjection(fields, source);
+    assert.equal(fields.output_metadata?.read_notice, undefined);
+  }
+  const empty = buildToolResultFields(false, [], base, result(part, 0));
+  assertTextProjection(empty, "No cells returned.");
+  assert.equal(empty.output_metadata?.read_notice, undefined);
+});
+
+test("MCP directory omissions distinguish missing children from an empty listing and remote errors", () => {
+  const base = createToolCall("dir", "ReadMcpResourceDir", {});
+  const resources = [{ name: "docs", uri: "file://docs", mimeType: "inode/directory" }];
+  assertTextProjection(
+    buildToolResultFields(false, "fallback", base, { resources, leftOut: 1 }),
+    "docs - file://docs (directory)\n1 more resource omitted from directory listing.",
+  );
+  assertTextProjection(
+    buildToolResultFields(false, "fallback", base, { resources: [], leftOut: 14 }),
+    "14 more resources omitted from directory listing.",
+  );
+  for (const leftOut of [undefined, 0, -1, 1.5, "3", Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assertTextProjection(
+      buildToolResultFields(false, "fallback", base, { resources: [], leftOut }),
+      "No resources found.",
+    );
+  }
+  assertTextProjection(
+    buildToolResultFields(false, "fallback", base, {
+      resources,
+      leftOut: 3,
+      error: "access denied",
+    }),
+    "Error: access denied",
+    "failed",
+  );
+});
+
 test("MCP directory listings associate each name with its own URI and file or directory meaning", () => {
   const resources = [
     { name: "guide.md", uri: "file://docs/guide.md", mimeType: "text/markdown" },

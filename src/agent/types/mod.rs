@@ -18,6 +18,17 @@ pub use super::model::{
     WebFetchArtifactReadMetadata, WebFetchOutputMetadata,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueuedSendStatus {
+    Available,
+    Stopped,
+    Delivering,
+    NothingWaiting,
+    Unavailable,
+    Unknown,
+}
+
 /// Startup reasons are an open SDK vocabulary; unknown tokens must survive the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartupFailure {
@@ -68,14 +79,15 @@ pub struct ModeState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructuredUsageWindow {
     pub utilization: f64,
+    pub utilization_precise: Option<f64>,
     pub resets_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructuredModelUsageWindow {
     pub display_name: String,
-    pub utilization: f64,
-    pub resets_at: Option<String>,
+    #[serde(flatten)]
+    pub window: StructuredUsageWindow,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -575,6 +587,7 @@ pub enum TerminalReason {
     MaxTurns,
     BackgroundRequested,
     BudgetExhausted,
+    FiveHourLineReached,
     StructuredOutputRetryExhausted,
     ToolDeferredUnavailable,
     TurnSetupFailed,
@@ -600,6 +613,7 @@ impl TerminalReason {
             Self::MaxTurns => "max_turns",
             Self::BackgroundRequested => "background_requested",
             Self::BudgetExhausted => "budget_exhausted",
+            Self::FiveHourLineReached => "five_hour_line_reached",
             Self::StructuredOutputRetryExhausted => "structured_output_retry_exhausted",
             Self::ToolDeferredUnavailable => "tool_deferred_unavailable",
             Self::TurnSetupFailed => "turn_setup_failed",
@@ -832,6 +846,7 @@ mod tests {
             ("malformed_tool_use_exhausted", TerminalReason::MalformedToolUseExhausted),
             ("background_requested", TerminalReason::BackgroundRequested),
             ("budget_exhausted", TerminalReason::BudgetExhausted),
+            ("five_hour_line_reached", TerminalReason::FiveHourLineReached),
             ("structured_output_retry_exhausted", TerminalReason::StructuredOutputRetryExhausted),
             ("tool_deferred_unavailable", TerminalReason::ToolDeferredUnavailable),
             ("turn_setup_failed", TerminalReason::TurnSetupFailed),

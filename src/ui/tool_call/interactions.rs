@@ -17,7 +17,8 @@ pub(super) fn render_permission_lines(
     tc: &ToolCallInfo,
     perm: &InlinePermission,
 ) -> Vec<Line<'static>> {
-    if tc.is_exit_plan_mode_tool() || is_plan_approval_permission(perm) {
+    let unchecked = perm.display.as_ref().and_then(|display| display.auto_mode_unchecked.as_ref());
+    if unchecked.is_none() && (tc.is_exit_plan_mode_tool() || is_plan_approval_permission(perm)) {
         return render_plan_approval_lines(tc, perm);
     }
 
@@ -31,7 +32,32 @@ pub(super) fn render_permission_lines(
         return lines;
     }
 
-    if perm.subagent_context.is_none()
+    if let Some(action) = unchecked {
+        lines.push(Line::from(Span::styled(
+            "  Automatic review unavailable. Approval applies only to this call.",
+            Style::default().fg(theme::STATUS_WARNING).add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(Span::styled(
+            format!("  {}", action.tool_name),
+            Style::default().fg(Color::White),
+        )));
+        if let Some(fields) = action.input.as_object() {
+            for (key, value) in fields {
+                if key == "allowed_domains"
+                    && let Some(domains) = value.as_array()
+                {
+                    lines.push(Line::raw("    Requested domains"));
+                    lines.extend(domains.iter().map(|domain| Line::raw(format!("      {domain}"))));
+                } else {
+                    lines.push(Line::raw(format!(
+                        "    {} = {value}",
+                        serde_json::Value::String(key.clone())
+                    )));
+                }
+            }
+        }
+        lines.push(Line::default());
+    } else if perm.subagent_context.is_none()
         && let Some(display) = permission_display_lines(tc, perm)
     {
         lines.extend(display);
@@ -621,6 +647,36 @@ mod card_tests {
                         "plan options must retain their own rows"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn unchecked_auto_review_shows_the_callback_action_and_selects_deny() {
+        for name in ["Bash", "PowerShell", "ExitPlanMode"] {
+            let mut app = interaction_app(vec![tool(name)]);
+            let display = serde_json::from_value(serde_json::json!({
+                "default_to_no": true,
+                "auto_mode_unchecked": {"tool_name": name, "input": {
+                    "command": "echo actual", "allowed_domains": ["docs.example.org", "cdn.example.org:443"]
+                }}
+            })).unwrap();
+            let mut options = permission_options(false);
+            options.remove(1);
+            let _response = attach_permission(&mut app, "target", options, Some(display));
+            for width in [44, 120] {
+                let rows = interaction_card(&mut app, "target", width);
+                let visible = text(&rows).join("").replace([' ', '\u{2502}'], "");
+                for token in [
+                    "Automaticreviewunavailable",
+                    name,
+                    "echoactual",
+                    "docs.example.org",
+                    "cdn.example.org:443",
+                ] {
+                    assert!(visible.contains(token), "{visible}");
+                }
+                assert_focused_option(&rows, ["Allow once", "Reject request"], 1);
             }
         }
     }

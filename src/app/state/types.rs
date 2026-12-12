@@ -161,6 +161,8 @@ pub struct UsageActivitySummary {
 pub struct UsageWindow {
     pub label: String,
     pub utilization: f64,
+    /// Display only. A limited account can still report less than 100 here.
+    pub utilization_precise: Option<f64>,
     pub resets_at: Option<std::time::SystemTime>,
     pub reset_description: Option<String>,
 }

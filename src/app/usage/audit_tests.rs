@@ -15,6 +15,7 @@ fn cached(value: f64) -> UsageSnapshot {
         subscription_type: Some("fixture".into()),
         five_hour: Some(UsageWindow {
             label: "5-hour".into(),
+            utilization_precise: None,
             utilization: value,
             resets_at: Some(UNIX_EPOCH + Duration::from_secs(86_400)),
             reset_description: None,
@@ -47,6 +48,7 @@ fn reset_presentation_uses_exact_time_boundaries_and_description_precedence() {
     ] {
         let window = UsageWindow {
             label: "5-hour".into(),
+            utilization_precise: None,
             utilization: 1.0,
             resets_at: Some(now + Duration::from_secs(seconds)),
             reset_description: Some("must not override timestamp".into()),
@@ -74,6 +76,7 @@ fn visible_windows_preserve_each_value_reset_and_model_priority_without_inventin
     assert!(visible_windows(&snapshot).is_empty());
     let window = |label: &str, value, seconds| UsageWindow {
         label: label.into(),
+        utilization_precise: None,
         utilization: value,
         resets_at: Some(UNIX_EPOCH + Duration::from_secs(seconds)),
         reset_description: None,

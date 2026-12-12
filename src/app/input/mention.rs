@@ -1294,7 +1294,7 @@ mod tests {
         paths
     }
     fn search_menu(app: &App) -> Vec<String> {
-        crate::ui::rows::input::build_composer_hint_rows(app)
+        crate::ui::rows::input::build_composer_hint_rows(app, 120)
             .iter()
             .map(ToString::to_string)
             .collect()

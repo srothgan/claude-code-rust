@@ -855,6 +855,26 @@ mod tests {
     }
 
     #[test]
+    fn unchecked_permission_maps_the_actual_action_even_when_the_preview_differs() {
+        let mut fixture = permission_wire_fixture();
+        fixture["display"] = serde_json::json!({
+            "default_to_no": true,
+            "auto_mode_unchecked": {
+                "tool_name": "Bash",
+                "input": {"command": "run-build", "allowed_domains": ["docs.example.org"]}
+            }
+        });
+        let (request, _) =
+            map_permission_request("session-1", serde_json::from_value(fixture).unwrap());
+        let display = request.display.unwrap();
+        assert!(display.default_to_no);
+        let action = display.auto_mode_unchecked.unwrap();
+        assert_eq!(action.tool_name, "Bash");
+        assert_eq!(action.input["command"], "run-build");
+        assert_eq!(action.input["allowed_domains"], serde_json::json!(["docs.example.org"]));
+    }
+
+    #[test]
     fn mapped_permission_metadata_drives_the_actual_default_response() {
         use crate::app::test_support::{
             admit_tool, app_with_connection, assert_permission_response, press, request_permission,

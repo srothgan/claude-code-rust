@@ -83,6 +83,9 @@ fn keymap_help_rows(app: &App, context: KeyContext) -> Vec<(String, String)> {
 }
 
 fn should_show_help_binding(app: &App, context: KeyContext, binding: &ResolvedHelpBinding) -> bool {
+    if binding.action == KeyAction::App(AppAction::SendQueuedNow) {
+        return app.queued_send_target().is_some();
+    }
     if context == KeyContext::ChatInput
         && matches!(binding.action, KeyAction::App(AppAction::FocusPromptOrAcceptSuggestion))
         && app.pending_interaction_ids.is_empty()

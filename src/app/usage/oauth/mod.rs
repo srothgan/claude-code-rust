@@ -172,6 +172,7 @@ fn map_window(payload: Option<OAuthUsageWindowPayload>, label: &str) -> Option<U
     let utilization = payload.utilization?;
     Some(UsageWindow {
         label: label.to_owned(),
+        utilization_precise: None,
         utilization: utilization.clamp(0.0, 100.0),
         resets_at: payload.resets_at.as_ref().and_then(parse_timestamp_value),
         reset_description: None,

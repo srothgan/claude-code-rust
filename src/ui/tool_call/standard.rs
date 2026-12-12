@@ -73,6 +73,10 @@ pub(super) fn render_tool_call_title(
         if literal { vec![Span::raw(source.to_owned())] } else { markdown_inline_spans(source) }
     }));
     title_spans.extend(tool_output_badge_spans(tc));
+    if let Some(description) = tc.progress_description() {
+        title_spans
+            .push(Span::styled(format!("  \u{b7} {description}"), Style::default().fg(theme::DIM)));
+    }
 
     Line::from(truncate_spans_to_width(title_spans, usize::from(width)))
 }
@@ -213,7 +217,16 @@ fn finish_standard_body(
     };
 
     if let Some(ref perm) = tc.pending_permission {
-        content_lines.extend(render_permission_lines(tc, perm));
+        let lines = render_permission_lines(tc, perm);
+        if perm.display.as_ref().is_some_and(|display| display.auto_mode_unchecked.is_some()) {
+            content_lines.extend(crate::ui::wrap::wrap_lines_with_control(
+                &lines,
+                content_width,
+                control,
+            ));
+        } else {
+            content_lines.extend(lines);
+        }
     }
     if let Some(ref question) = tc.pending_question {
         content_lines.extend(render_question_lines(question, content_width));
@@ -614,7 +627,11 @@ fn render_text_content(
             path: read.map(|read| read.file_path.as_path()).or_else(|| read_syntax_path(tc)),
             language_fallback: (!title_lang.is_empty()).then_some(title_lang.as_str()),
         };
-        let cursor = read_cursor.get_or_insert_with(|| read::ReadCursor::new(&source, width));
+        let cursor = read_cursor.get_or_insert_with(|| {
+            let notice =
+                tc.output_metadata.as_ref().and_then(|metadata| metadata.read_notice.as_ref());
+            read::ReadCursor::new(&source, width, notice)
+        });
         let Poll::Ready(rendered) = cursor.poll(&source, control) else {
             return Poll::Pending;
         };

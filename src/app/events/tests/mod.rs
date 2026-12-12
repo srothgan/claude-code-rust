@@ -2411,7 +2411,7 @@ fn completion_key(app: &mut App, code: KeyCode) {
 }
 
 fn assert_completion_menu(app: &App, candidates: &[&str], selected: Option<&str>) -> String {
-    let rows = crate::ui::rows::input::build_composer_hint_rows(app);
+    let rows = crate::ui::rows::input::build_composer_hint_rows(app, 120);
     let mut visible = Vec::new();
     let mut selected_names = Vec::new();
     for row in &rows {
@@ -2481,7 +2481,7 @@ fn file_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     }
     app.input.set_text("open @re keep suffix");
     app.input.set_cursor(0, 5);
-    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app, 120).is_empty());
 
     for _ in 0..3 {
         completion_key(&mut app, KeyCode::Right);
@@ -2494,7 +2494,7 @@ fn file_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     assert_eq!(app.input.text(), "open @rev keep suffix");
 
     completion_key(&mut app, KeyCode::End);
-    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app, 120).is_empty());
     completion_key(&mut app, KeyCode::Home);
     for _ in 0..9 {
         completion_key(&mut app, KeyCode::Right);
@@ -2503,7 +2503,7 @@ fn file_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     assert_completion_menu(&app, &["review-a.rs", "review-b.rs"], None);
     completion_key(&mut app, KeyCode::Esc);
     completion_key(&mut app, KeyCode::F(12));
-    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app, 120).is_empty());
     assert_eq!(app.input.text(), "open @rev keep suffix");
 
     completion_key(&mut app, KeyCode::Left);
@@ -2541,7 +2541,7 @@ fn agent_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     );
     app.input.set_text("ask &re keep suffix");
     app.input.set_cursor(0, 4);
-    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app, 120).is_empty());
 
     for _ in 0..3 {
         completion_key(&mut app, KeyCode::Right);
@@ -2552,7 +2552,7 @@ fn agent_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     assert_eq!(app.input.text(), "ask &rev keep suffix");
 
     completion_key(&mut app, KeyCode::End);
-    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app, 120).is_empty());
     completion_key(&mut app, KeyCode::Home);
     for _ in 0..8 {
         completion_key(&mut app, KeyCode::Right);
@@ -2560,7 +2560,7 @@ fn agent_completion_keys_follow_the_current_token_and_preserve_the_suffix() {
     assert_completion_menu(&app, &["&review-a", "&review-b"], None);
     completion_key(&mut app, KeyCode::Esc);
     completion_key(&mut app, KeyCode::F(12));
-    assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
+    assert!(crate::ui::rows::input::build_composer_hint_rows(&app, 120).is_empty());
     assert_eq!(app.input.text(), "ask &rev keep suffix");
 
     completion_key(&mut app, KeyCode::Left);
@@ -3987,7 +3987,7 @@ fn select_slash_for_render(app: &mut App, target: &str) {
 }
 
 fn assert_selected_slash_row(app: &App, target: &str) {
-    let rows = crate::ui::rows::input::build_composer_hint_rows(app);
+    let rows = crate::ui::rows::input::build_composer_hint_rows(app, 120);
     let selected =
         rows.iter().filter(|r| r.spans.iter().any(|s| s.content.trim() == ">")).collect::<Vec<_>>();
     let [row] = selected.as_slice() else { panic!("one visible selected candidate required") };
@@ -4048,14 +4048,14 @@ fn slash_completion_rows_follow_scrolling_and_deliberate_selection() {
         app.input.set_cursor(0, 0);
         completion_key(&mut app, KeyCode::Right);
         assert!(
-            !crate::ui::rows::input::build_composer_hint_rows(&app)
+            !crate::ui::rows::input::build_composer_hint_rows(&app, 120)
                 .iter()
                 .any(|r| r.to_string().contains(target))
         );
         select_slash_for_render(&mut app, target);
         assert_selected_slash_row(&app, target);
         assert!(
-            !crate::ui::rows::input::build_composer_hint_rows(&app)
+            !crate::ui::rows::input::build_composer_hint_rows(&app, 120)
                 .iter()
                 .any(|r| r.to_string().contains("/aaa-00"))
         );
@@ -4064,7 +4064,7 @@ fn slash_completion_rows_follow_scrolling_and_deliberate_selection() {
         assert!(app.pending_submit.is_none());
         if target == "/docs" {
             assert!(
-                crate::ui::rows::input::build_composer_hint_rows(&app)
+                crate::ui::rows::input::build_composer_hint_rows(&app, 120)
                     .iter()
                     .any(|r| r.to_string().contains("commands"))
             );
@@ -4096,10 +4096,10 @@ fn opaque_sdk_argument_help_renders_the_active_commands_hint() {
         app.input.set_text(input);
         app.input.set_cursor(0, 0);
         completion_key(&mut app, KeyCode::End);
-        assert!(crate::ui::rows::input::build_composer_hint_rows(&app).is_empty());
+        assert!(crate::ui::rows::input::build_composer_hint_rows(&app, 120).is_empty());
         for _ in 0..2 {
             completion_key(&mut app, KeyCode::Tab);
-            let rows = crate::ui::rows::input::build_composer_hint_rows(&app);
+            let rows = crate::ui::rows::input::build_composer_hint_rows(&app, 120);
             assert!(rows.iter().any(|r| r.to_string().contains(expected)));
             assert!(rows.iter().all(|r| !r.to_string().contains(other)));
             assert!(

@@ -635,6 +635,18 @@ impl AgentConnection {
         Ok(PromptResponse { stop_reason: "end_turn".to_owned() })
     }
 
+    pub fn send_queued_now(
+        &self,
+        session_id: String,
+        message_uuid: String,
+        request_id: String,
+    ) -> anyhow::Result<()> {
+        self.send(CommandEnvelope {
+            request_id: Some(request_id),
+            command: BridgeCommand::SendQueuedNow { session_id, message_uuid },
+        })
+    }
+
     pub fn cancel(&self, session_id: String) -> anyhow::Result<()> {
         self.send(CommandEnvelope {
             request_id: None,
@@ -1139,6 +1151,7 @@ fn is_control_command(command: &BridgeCommand) -> bool {
     matches!(
         command,
         BridgeCommand::CancelTurn { .. }
+            | BridgeCommand::SendQueuedNow { .. }
             | BridgeCommand::PermissionResponse { .. }
             | BridgeCommand::QuestionResponse { .. }
             | BridgeCommand::UserDialogResponse { .. }

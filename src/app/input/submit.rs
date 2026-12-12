@@ -68,6 +68,36 @@ pub(in crate::app) fn submit_input(app: &mut App) {
     dispatch_submission(app, submission, inline_pastes);
 }
 
+impl App {
+    pub(crate) fn queued_send_target(&self) -> Option<&str> {
+        if self.turn.cancel_requested
+            || !matches!(self.status, AppStatus::Thinking | AppStatus::Running)
+        {
+            return None;
+        }
+        self.pending_user_messages.send_now_target()
+    }
+}
+
+pub(super) fn send_queued_now(app: &mut App) {
+    let Some(target) = app.queued_send_target() else {
+        return;
+    };
+    let (Some(conn), Some(session)) = (&app.session_runtime.conn, &app.session_runtime.session_id)
+    else {
+        return;
+    };
+    let request = uuid::Uuid::new_v4();
+    match conn.send_queued_now(session.to_string(), target.to_owned(), request.to_string()) {
+        Ok(()) => app.pending_user_messages.request_send_now(request),
+        Err(_) => crate::app::events::push_submission_feedback(
+            app,
+            crate::app::SystemSeverity::Error,
+            "Could not request Send now. Messages remain queued.",
+        ),
+    }
+}
+
 pub(in crate::app) fn request_cancel(app: &mut App) -> Result<(), String> {
     if !matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
         return Ok(());
@@ -1225,6 +1255,106 @@ mod tests {
     }
 
     #[test]
+    fn queued_send_now_waits_for_admission_and_preserves_batch_order_and_draft() {
+        use crate::agent::types::QueuedSendStatus as Status;
+        use crate::app::events::handle_client_event;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let key = |app: &mut App| {
+            crate::app::input::keys::dispatch_key_by_focus(
+                app,
+                KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT),
+            );
+        };
+        for outcome in [
+            Status::Stopped,
+            Status::Delivering,
+            Status::Unknown,
+            Status::NothingWaiting,
+            Status::Unavailable,
+        ] {
+            let (mut app, mut rx) = app_with_connection();
+            start_main_turn(&mut app, &mut rx);
+            deliver_main_text(&mut app, "Original");
+            let mut ids = Vec::new();
+            for text in ["hidden", "A", "B", "C"] {
+                app.input.set_text(text);
+                submit_input(&mut app);
+                let id = expect_prompt(&mut rx, text, &[], false);
+                handle_client_event(
+                    &mut app,
+                    ClientEvent::UserMessageQueued {
+                        session_id: "session-1".into(),
+                        message_uuid: id.clone(),
+                    },
+                );
+                ids.push(id);
+            }
+            let (_, pastes) = complex_draft(&mut app);
+            let draft = app.input.text();
+            let images = app.input.images();
+            for id in &ids {
+                key(&mut app);
+                assert!(rx.try_recv().is_err());
+                handle_client_event(
+                    &mut app,
+                    ClientEvent::QueuedSendStatus {
+                        session_id: "session-1".into(),
+                        message_uuid: id.clone(),
+                        request_id: None,
+                        status: Status::Available,
+                    },
+                );
+            }
+            key(&mut app);
+            key(&mut app);
+            let command = rx.try_recv().expect("one targeted interrupt");
+            assert!(
+                matches!(command.command,BridgeCommand::SendQueuedNow{session_id,message_uuid} if session_id=="session-1" && message_uuid==ids[3])
+            );
+            assert!(rx.try_recv().is_err());
+            let receipt = |request_id: Option<String>, status| ClientEvent::QueuedSendStatus {
+                session_id: "session-1".into(),
+                message_uuid: ids[3].clone(),
+                request_id,
+                status,
+            };
+            handle_client_event(
+                &mut app,
+                receipt(Some(uuid::Uuid::new_v4().to_string()), Status::Stopped),
+            );
+            assert!(!app.turn.cancel_requested);
+            if outcome == Status::Delivering {
+                start_queued(&mut app, &ids[0]);
+            }
+            let status = if outcome == Status::Delivering { Status::Stopped } else { outcome };
+            handle_client_event(&mut app, receipt(command.request_id.clone(), status));
+            assert_eq!(app.turn.cancel_requested, outcome == Status::Stopped);
+            assert_eq!(
+                app.pending_user_messages.len(),
+                if outcome == Status::Delivering { 3 } else { 4 }
+            );
+            key(&mut app);
+            assert!(rx.try_recv().is_err());
+            if outcome == Status::Stopped {
+                finish_main_turn(&mut app);
+            }
+            start_queued(&mut app, &ids[3]);
+            start_queued(&mut app, &ids[3]);
+            handle_client_event(&mut app, receipt(command.request_id, Status::Stopped));
+            assert!(!app.turn.cancel_requested);
+            assert!(app.pending_user_messages.is_empty());
+            let users = user_sources(&app);
+            assert_eq!(
+                users.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(),
+                ["main task", "hidden", "A", "B", "C"]
+            );
+            assert_eq!(app.input.text(), draft);
+            assert_eq!(app.input.images(), images);
+            assert_eq!(app.input.inline_pastes(), pastes);
+        }
+    }
+
+    #[test]
     fn submit_input_cancel_command_requests_manual_cancel() {
         let (mut app, mut rx) = app_with_connection();
         start_main_turn(&mut app, &mut rx);
@@ -1273,7 +1403,7 @@ mod tests {
         crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Esc);
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
         assert!(
-            crate::ui::rows::input::build_composer_hint_rows(&app)
+            crate::ui::rows::input::build_composer_hint_rows(&app, 120)
                 .iter()
                 .any(|r| r.to_string().contains("Suggestion: Write focused tests"))
         );

@@ -7,6 +7,10 @@ use std::collections::VecDeque;
 pub enum PendingUserMessageState {
     Sending,
     Queued,
+    Sendable,
+    Requested(uuid::Uuid),
+    Delivering,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,10 +94,66 @@ impl PendingUserMessages {
         let Some(message) = self.items.iter_mut().find(|pending| pending.uuid == uuid) else {
             return false;
         };
-        if message.state == PendingUserMessageState::Queued {
+        if message.state != PendingUserMessageState::Sending {
             return false;
         }
         message.state = PendingUserMessageState::Queued;
+        true
+    }
+
+    /// The SDK guards one UUID but interrupts for the whole waiting batch.
+    /// Require native admission of every preview, including hidden entries.
+    pub(crate) fn send_now_target(&self) -> Option<&str> {
+        let last = self.items.back()?;
+        self.items
+            .iter()
+            .all(|m| m.state == PendingUserMessageState::Sendable)
+            .then_some(&last.uuid)
+    }
+
+    pub(crate) fn sending_now(&self) -> bool {
+        self.items.iter().any(|m| {
+            matches!(
+                m.state,
+                PendingUserMessageState::Requested(_) | PendingUserMessageState::Delivering
+            )
+        })
+    }
+
+    pub(crate) fn request_send_now(&mut self, request: uuid::Uuid) {
+        if let Some(last) = self.items.back_mut() {
+            last.state = PendingUserMessageState::Requested(request);
+        }
+    }
+
+    /// Only lifecycle starts remove messages. Receipts never imply delivery.
+    pub(crate) fn apply_send_status(
+        &mut self,
+        id: &str,
+        request: Option<&str>,
+        status: crate::agent::types::QueuedSendStatus,
+    ) -> bool {
+        use crate::agent::types::QueuedSendStatus as Status;
+        use PendingUserMessageState as State;
+        let Some(message) = self.items.iter_mut().find(|m| m.uuid == id) else {
+            return false;
+        };
+        if status == Status::Available {
+            if message.state == State::Queued && request.is_none() {
+                message.state = State::Sendable;
+            }
+            return false;
+        }
+        let State::Requested(expected) = message.state else {
+            return false;
+        };
+        if request.and_then(|value| uuid::Uuid::parse_str(value).ok()) != Some(expected) {
+            return false;
+        }
+        message.state = match status {
+            Status::Stopped | Status::Delivering => State::Delivering,
+            _ => State::Unavailable,
+        };
         true
     }
 
@@ -102,6 +162,13 @@ impl PendingUserMessages {
         else {
             return Vec::new();
         };
+        // The next turn can start before its interrupt receipt. Once a member
+        // starts, a late "stopped" must never cancel that new turn.
+        for item in self.items.iter_mut().skip(last_idx + 1) {
+            if matches!(item.state, PendingUserMessageState::Requested(_)) {
+                item.state = PendingUserMessageState::Delivering;
+            }
+        }
         self.items.drain(..=last_idx).collect()
     }
 
@@ -118,7 +185,9 @@ impl PendingUserMessages {
         let mut matched = 0;
         for uuid in still_queued {
             if let Some(message) = self.items.iter_mut().find(|pending| pending.uuid == *uuid) {
-                message.state = PendingUserMessageState::Queued;
+                if message.state == PendingUserMessageState::Sending {
+                    message.state = PendingUserMessageState::Queued;
+                }
                 matched += 1;
             }
         }

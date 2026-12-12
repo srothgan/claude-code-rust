@@ -633,6 +633,10 @@ fn handle_effort_submit(app: &mut App, args: &[&str]) -> bool {
 
 /// Request a session-only effort change; `None` resets to the model default.
 pub(crate) fn request_effort_change(app: &mut App, effort: Option<EffortLevel>) -> bool {
+    if app.effort_locked() {
+        push_system_message(app, super::EFFORT_LOCK_MESSAGE);
+        return true;
+    }
     let Some((conn, sid)) = require_active_session(
         app,
         "Cannot switch effort: not connected yet.",

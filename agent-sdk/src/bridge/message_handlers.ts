@@ -1,3 +1,4 @@
+import { queuedSender } from "./command_dispatch.js";
 import {
   observeMainAgentStream,
   resetMainAgentActivity,
@@ -44,6 +45,8 @@ import {
   emitToolResultUpdate,
   finalizeOpenToolCalls,
   emitToolProgressUpdate,
+  toolNameFromMeta,
+  isTerminalToolStatus,
   ensureToolCallVisible,
   resolveTaskToolUseId,
   defersTaskNotificationCompletion,
@@ -778,10 +781,6 @@ export function flushPendingWorkerShutdown(session: SessionState): void {
   emitSystemNoticeUpdate(session, "warning", workerShutdownMessage(pending.reason));
 }
 
-function isTerminalToolStatus(status: ToolCallUpdateFields["status"]): boolean {
-  return status === "completed" || status === "failed" || status === "killed";
-}
-
 /** Fast check that a string looks like valid base64 (non-empty, correct charset & padding). */
 function isValidBase64(data: string): boolean {
   if (!data) return false;
@@ -855,6 +854,29 @@ export function taskSystemToolFields(
   subtype: string,
   msg: Record<string, unknown>,
 ): ToolCallUpdateFields | undefined {
+  const fields = taskLifecycleFields(toolCall, subtype, msg);
+  // Shell-backed tasks (including Monitor) report final elapsed time directly.
+  // Agent usage can also arrive on a progress frame without any display text.
+  const shellDuration =
+    subtype === "task_notification" ? nonNegativeIntegerField(msg, "duration_ms") : undefined;
+  const duration = Number.isSafeInteger(shellDuration)
+    ? shellDuration
+    : elapsedNumber(asRecordOrNull(msg.usage)?.duration_ms);
+  if (duration === undefined || !Number.isSafeInteger(Math.round(duration))) return fields;
+  return {
+    ...fields,
+    output_metadata: {
+      ...toolCall.output_metadata,
+      timing: { duration_ms: Math.round(duration), source: "task" },
+    },
+  };
+}
+
+function taskLifecycleFields(
+  toolCall: ToolCall,
+  subtype: string,
+  msg: Record<string, unknown>,
+): ToolCallUpdateFields | undefined {
   const messageTaskMetadata = sdkTaskMetadata(msg);
   if (subtype === "task_started") {
     // The launch description is not tool output; the row keeps its own content.
@@ -896,10 +918,14 @@ export function taskSystemToolFields(
     if (Object.keys(fields).length === 0) {
       return undefined;
     }
-    if (toolCall.status === "detached" && isTerminalToolStatus(fields.status)) {
+    if (
+      isTerminalToolStatus(fields.status) &&
+      (toolCall.status === "detached" ||
+        (fields.status === "completed" && defersTaskNotificationCompletion(toolCall)))
+    ) {
       // Completion patches precede the payload-bearing notification. Keep the
       // linkage and independent state until the final result arrives.
-      fields.status = "detached";
+      fields.status = toolCall.status;
     }
     return fields;
   }
@@ -1009,6 +1035,12 @@ export function handleTaskSystemMessage(
     return true;
   }
 
+  // A resumed process can report a lost shell or Monitor without a launch.
+  // Its task row is authoritative, but the missing invocation has no known tool kind.
+  if (msg.reason === "unfinished_at_resume" && !session.toolCalls.has(toolUseId)) {
+    unlinkTaskToolUse(session, taskId);
+    return true;
+  }
   const toolCall = ensureToolCallVisible(session, toolUseId, "Agent", {});
   const acceptsLifecycle = toolAcceptsTaskLifecycle(toolCall);
   if (!acceptsLifecycle) {
@@ -1017,7 +1049,10 @@ export function handleTaskSystemMessage(
     }
     return true;
   }
-  const fields = taskSystemToolFields(toolCall, subtype, msg);
+  // A launch subject can retire a live heartbeat even if status is unchanged.
+  const fields =
+    taskSystemToolFields(toolCall, subtype, msg) ??
+    (subtype === "task_started" && toolCall.task_metadata?.progress_description ? {} : undefined);
   // The task row is separate state with its own transition rule, so a tool
   // call that already finished does not decide whether its task settles.
   if (
@@ -1026,21 +1061,9 @@ export function handleTaskSystemMessage(
       fields ?? {},
       subtype as "task_started" | "task_progress" | "task_updated" | "task_notification",
     )
-  )
+  ) {
+    if (isTerminalToolStatus(toolCall.status)) unlinkTaskToolUse(session, taskId);
     return true;
-  const taskDuration = elapsedNumber(asRecordOrNull(msg.usage)?.duration_ms);
-  if (taskDuration !== undefined && Number.isSafeInteger(Math.round(taskDuration))) {
-    emitToolCallUpdate(
-      session,
-      toolUseId,
-      {
-        output_metadata: {
-          ...toolCall.output_metadata,
-          timing: { duration_ms: Math.round(taskDuration), source: "task" },
-        },
-      },
-      "progress",
-    );
   }
   if (toolCall.status === "pending") {
     emitToolCallUpdate(session, toolUseId, { status: "in_progress" }, "progress");
@@ -1505,6 +1528,27 @@ export function userMessageUuids(message: Record<string, unknown>): string[] {
   return uuids;
 }
 
+// The SDK leaves the final assistant reply in result when an unchecked action
+// fails the turn. Even denials without a visible tool can explain that failure.
+function uncheckedActionError(denials: unknown): string | undefined {
+  if (!Array.isArray(denials)) return undefined;
+  for (const denial of denials) {
+    const reason = trimmedStringField(asRecordOrNull(denial) ?? {}, "auto_mode_unchecked");
+    if (!reason) continue;
+    switch (reason) {
+      case "no_check_in_session":
+        return "An action was blocked because automatic review is unavailable in this session.";
+      case "no_verdict":
+        return "An action was blocked because automatic review returned no decision.";
+      case "nobody_to_ask":
+        return "An action required approval, but no reviewer was available.";
+      default:
+        return "An action was blocked because its permission check could not be completed.";
+    }
+  }
+  return undefined;
+}
+
 function reconcileResultPermissionDenials(
   session: SessionState,
   message: Record<string, unknown>,
@@ -1565,6 +1609,15 @@ function handleCommandLifecycleMessage(
 ): void {
   const state = trimmedStringField(message, "state");
   const commandUuid = trimmedStringField(message, "command_uuid");
+  if (state === "queued" && commandUuid && queuedSender(session)) {
+    writeEvent({
+      event: "queued_send_status",
+      session_id: session.sessionId,
+      message_uuid: commandUuid,
+      status: "available",
+    });
+    return;
+  }
   if (state !== "started") {
     return;
   }
@@ -1717,8 +1770,6 @@ export function handleResultMessage(session: SessionState, message: Record<strin
   const queuedTurnCount = nonNegativeIntegerField(message, "queued_turn_count");
 
   const subtype = typeof message.subtype === "string" ? message.subtype : "";
-  // SDKResultSuccess also carries API failures: is_error marks the result
-  // text as an error, and terminal_reason describes how the turn ended.
   if (subtype === "success" && message.is_error !== true && terminalReason !== "api_error") {
     session.lastAssistantError = undefined;
     finalizeOpenToolCalls(session, "completed");
@@ -1731,10 +1782,15 @@ export function handleResultMessage(session: SessionState, message: Record<strin
     return;
   }
 
+  const unchecked =
+    subtype === "success" && terminalReason !== "api_error" && !session.lastAssistantError
+      ? uncheckedActionError(message.permission_denials)
+      : undefined;
+  const resultText = unchecked ?? message.result;
   const errors =
     subtype === "success"
-      ? typeof message.result === "string" && message.result.trim().length > 0
-        ? [message.result]
+      ? typeof resultText === "string" && resultText.trim().length > 0
+        ? [resultText]
         : []
       : Array.isArray(message.errors) && message.errors.every((entry) => typeof entry === "string")
         ? (message.errors as string[])
@@ -1793,31 +1849,34 @@ export function handleResultMessage(session: SessionState, message: Record<strin
   session.lastAssistantError = undefined;
 }
 
+// Require an explicit wire decision for every new SDK reason, but tolerate newer runtimes.
+const TERMINAL_REASONS = {
+  blocking_limit: true,
+  rapid_refill_breaker: true,
+  prompt_too_long: true,
+  image_error: true,
+  model_error: true,
+  api_error: true,
+  malformed_tool_use_exhausted: true,
+  aborted_streaming: true,
+  aborted_tools: true,
+  stop_hook_prevented: true,
+  hook_stopped: true,
+  tool_deferred: true,
+  max_turns: true,
+  background_requested: true,
+  budget_exhausted: true,
+  five_hour_line_reached: true,
+  structured_output_retry_exhausted: true,
+  tool_deferred_unavailable: true,
+  turn_setup_failed: true,
+  completed: true,
+} satisfies Record<TerminalReason, true>;
+
 function terminalReasonFromValue(value: unknown): TerminalReason | undefined {
-  switch (value) {
-    case "blocking_limit":
-    case "rapid_refill_breaker":
-    case "prompt_too_long":
-    case "image_error":
-    case "model_error":
-    case "aborted_streaming":
-    case "aborted_tools":
-    case "stop_hook_prevented":
-    case "hook_stopped":
-    case "tool_deferred":
-    case "max_turns":
-    case "background_requested":
-    case "api_error":
-    case "malformed_tool_use_exhausted":
-    case "budget_exhausted":
-    case "structured_output_retry_exhausted":
-    case "tool_deferred_unavailable":
-    case "turn_setup_failed":
-    case "completed":
-      return value;
-    default:
-      return undefined;
-  }
+  return typeof value === "string" && Object.hasOwn(TERMINAL_REASONS, value)
+    ? (value as TerminalReason)
+    : undefined;
 }
 
 export function handleSdkMessage(session: SessionState, message: SDKMessage): void {
@@ -2338,8 +2397,20 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
         typeof msg.subagent_type === "string" && msg.subagent_type.trim()
           ? msg.subagent_type.trim()
           : undefined;
+      // Native tasks can issue a fresh heartbeat ID. Never borrow another
+      // invocation's description just because its timing routes to this task.
+      const ownsDescription =
+        resolvedToolUseId === toolUseId ||
+        (progressTarget?.source === "task" &&
+          resolvedToolUseId !== parentToolUseId &&
+          !session.toolCalls.has(toolUseId) &&
+          toolNameFromMeta(session.toolCalls.get(resolvedToolUseId)?.meta) === toolName);
       emitToolProgressUpdate(session, resolvedToolUseId, {
         elapsedSeconds: elapsedNumber(msg.elapsed_time_seconds),
+        description:
+          ownsDescription && typeof msg.description === "string"
+            ? msg.description.trim()
+            : undefined,
         ...(subagentRetry
           ? { subagentRetry }
           : hasSubagentRetry

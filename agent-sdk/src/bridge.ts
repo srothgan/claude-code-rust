@@ -253,7 +253,7 @@ export function buildPromptUserMessage(
   };
 }
 
-const EXPECTED_AGENT_SDK_VERSION = "0.3.332";
+const EXPECTED_AGENT_SDK_VERSION = "0.3.346";
 const require = createRequire(import.meta.url);
 
 export function resolveInstalledAgentSdkVersion(): string | undefined {
@@ -966,6 +966,7 @@ async function handleCommand(command: BridgeCommand, requestId?: string): Promis
       return;
     }
     case "prompt":
+    case "send_queued_now":
     case "cancel_turn":
     case "set_model":
     case "set_mode":

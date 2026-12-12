@@ -38,7 +38,7 @@ try {
   const wrapper = `
     export * from ${JSON.stringify(sdkUrl)};
     export const query = params => globalThis.pluginQuery(params);
-    export const resolveSettings = async () => ({effective:{}});
+    export const resolveSettings = async () => ({effective:{},sources:[]});
     export const getSessionInfo = () => globalThis.pluginTitle();
     export const listSessions = async () => [];
   `;

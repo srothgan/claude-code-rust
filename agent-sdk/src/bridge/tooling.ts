@@ -1,4 +1,11 @@
-import type { Json, ToolCall, ToolCallUpdateFields, ToolResultPresentation } from "../types.js";
+import type {
+  Json,
+  ReadNotice,
+  ReadOutputMetadata,
+  ToolCall,
+  ToolCallUpdateFields,
+  ToolResultPresentation,
+} from "../types.js";
 import { asRecordOrNull } from "./shared.js";
 import { appendResourceLinks } from "./resource_links.js";
 import {
@@ -655,6 +662,12 @@ function mcpResourceDirTextFromResult(
       lines.push(`${name} - ${uri}${suffix}`);
     }
 
+    const omitted = candidate.leftOut;
+    if (typeof omitted === "number" && Number.isSafeInteger(omitted) && omitted > 0) {
+      lines.push(
+        `${omitted} more ${omitted === 1 ? "resource" : "resources"} omitted from directory listing.`,
+      );
+    }
     return lines.length > 0 ? lines.join("\n") : "No resources found.";
   }
 
@@ -1260,18 +1273,65 @@ function fileUnchangedResultText(rawResult: unknown, rawContent: unknown): strin
   return "";
 }
 
-type ReadTextResult = { content: string; filePath: string; startLine: number };
+type ReadResult = {
+  content: string;
+  metadata?: { read?: ReadOutputMetadata; read_notice?: ReadNotice };
+};
 
-/** File source from a structured Read result, without line numbers or reminders. */
-function readTextResult(rawResult: unknown, rawContent: unknown): ReadTextResult | undefined {
+function notebookPart(file: Record<string, unknown>, rawContent: unknown): ReadResult | undefined {
+  const part = asRecordOrNull(file.part);
+  if (!part || !Array.isArray(file.cells)) return undefined;
+  const { firstCell, totalCells } = part;
+  if (
+    typeof firstCell !== "number" ||
+    !Number.isSafeInteger(firstCell) ||
+    firstCell < 1 ||
+    typeof totalCells !== "number" ||
+    !Number.isSafeInteger(totalCells) ||
+    totalCells < 0 ||
+    firstCell - 1 > totalCells ||
+    file.cells.length > totalCells - (firstCell - 1)
+  )
+    return undefined;
+  if (file.cells.length === 0) {
+    return { content: normalizeToolResultText(rawContent) || "No cells returned." };
+  }
+  const lastCell = firstCell - 1 + file.cells.length;
+  // The SDK also sends this exact note as a separate final model-facing block.
+  // Never strip a matching line from the cell text itself.
+  const tail = Array.isArray(rawContent) ? asRecordOrNull(rawContent.at(-1)) : undefined;
+  const body =
+    Array.isArray(rawContent) &&
+    rawContent.length > 1 &&
+    tail?.type === "text" &&
+    tail.text === `\nThese are cells ${firstCell} to ${lastCell} of ${totalCells}.`
+      ? rawContent.slice(0, -1)
+      : rawContent;
+  return {
+    content: normalizeToolResultText(body) || JSON.stringify(file.cells),
+    metadata: {
+      read_notice: {
+        kind: "notebook_part",
+        first_cell: firstCell,
+        last_cell: lastCell,
+        total_cells: totalCells,
+      },
+    },
+  };
+}
+
+function readResult(rawResult: unknown, rawContent: unknown): ReadResult | undefined {
   for (const candidate of resultRecordCandidates(rawResult, rawContent)) {
-    if (candidate.type !== "text") {
-      continue;
-    }
     const file = asRecordOrNull(candidate.file);
-    const content = file?.content;
-    const filePath = nonEmptyString(file?.filePath);
-    const startLine = nonNegativeInteger(file?.startLine);
+    if (!file) continue;
+    if (candidate.type === "notebook") return notebookPart(file, rawContent);
+    if (candidate.type !== "text") continue;
+    const content = file.content;
+    const filePath = nonEmptyString(file.filePath);
+    const startLine = nonNegativeInteger(file.startLine);
+    const reason = nonEmptyString(file.notText);
+    const metadata: ReadResult["metadata"] = {};
+    if (reason) metadata.read_notice = { kind: "not_text", reason };
     // Empty reads keep the SDK's explanatory text instead of an empty body.
     if (
       typeof content === "string" &&
@@ -1280,8 +1340,11 @@ function readTextResult(rawResult: unknown, rawContent: unknown): ReadTextResult
       startLine !== undefined &&
       startLine >= 1
     ) {
-      return { content, filePath, startLine };
+      metadata.read = { file_path: filePath, start_line: startLine };
+      return { content, metadata };
     }
+    if (reason)
+      return { content: normalizeToolResultText(rawContent) || String(content ?? ""), metadata };
   }
   return undefined;
 }
@@ -2901,16 +2964,11 @@ export function buildToolResultFields(
     fields.content = [{ type: "content", content: { type: "text", text: imageReadText } }];
     return fields;
   }
-  const readText =
-    !isError && toolName === "Read" ? readTextResult(rawResult, rawContent) : undefined;
-  if (readText) {
-    // The body carries the file source; line numbers come from the metadata.
-    fields.output_metadata = {
-      ...fields.output_metadata,
-      read: { file_path: readText.filePath, start_line: readText.startLine },
-    };
-    fields.raw_output = readText.content;
-    fields.content = [{ type: "content", content: { type: "text", text: readText.content } }];
+  const read = !isError && toolName === "Read" ? readResult(rawResult, rawContent) : undefined;
+  if (read) {
+    if (read.metadata) fields.output_metadata = { ...fields.output_metadata, ...read.metadata };
+    fields.raw_output = read.content;
+    fields.content = [{ type: "content", content: { type: "text", text: read.content } }];
     return fields;
   }
   const fileUnchangedText =

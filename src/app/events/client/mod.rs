@@ -66,6 +66,7 @@ fn client_event_family(event: &ClientEvent) -> ClientEventFamily {
         | ClientEvent::QuestionRequest { .. }
         | ClientEvent::UserDialogRequest { .. }
         | ClientEvent::InteractionCancelled { .. }
+        | ClientEvent::QueuedSendStatus { .. }
         | ClientEvent::UserMessageQueued { .. }
         | ClientEvent::UserMessageStarted { .. }
         | ClientEvent::UserMessageRejected { .. }

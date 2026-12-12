@@ -34,7 +34,7 @@ try {
   process.env.CLAUDE_CONFIG_DIR = path.join(root, "profile");
   fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR);
   const sdkUrl = import.meta.resolve("@anthropic-ai/claude-agent-sdk");
-  const wrapper = `export * from ${JSON.stringify(sdkUrl)};export const resolveSettings=async()=>({effective:{}});export const query=()=>globalThis.authorityQuery();export const getSessionInfo=async()=>undefined;export const listSessions=async()=>[];`;
+  const wrapper = `export * from ${JSON.stringify(sdkUrl)};export const resolveSettings=async()=>({effective:{},sources:[]});export const query=()=>globalThis.authorityQuery();export const getSessionInfo=async()=>undefined;export const listSessions=async()=>[];`;
   const loader = registerHooks({
     resolve(specifier, context, next) {
       return specifier === "@anthropic-ai/claude-agent-sdk"

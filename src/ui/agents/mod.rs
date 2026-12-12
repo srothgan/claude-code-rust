@@ -251,7 +251,11 @@ fn row_lines(app: &App, row: &SubagentRow<'_>, selected: bool, width: u16) -> Ve
 /// What one tool call is doing, on one line.
 fn tool_activity(tool: &ToolCallInfo) -> String {
     let title = tool.title.lines().next().unwrap_or_default().trim();
-    if title.is_empty() { tool.sdk_tool_name.clone() } else { title.to_owned() }
+    let label = if title.is_empty() { &tool.sdk_tool_name } else { title };
+    match tool.progress_description() {
+        Some(description) => format!("{label} \u{b7} {description}"),
+        None => label.to_owned(),
+    }
 }
 
 /// Model provenance from this run's invocation, inheritance or agent definition.
@@ -322,7 +326,15 @@ fn detail_lines(app: &App, row: &SubagentRow<'_>, width: u16) -> Vec<Line<'stati
     };
     let mut children = recent_child_tools(app, row.task).into_iter().map(tool_activity);
     if row.status.is_running() {
-        let now = children.next().or_else(|| row.summary().map(str::to_owned));
+        let now = children.next().or_else(|| row.summary().map(str::to_owned)).or_else(|| {
+            if row.task.source_tool_call_run_id != row.task.run_id {
+                return None;
+            }
+            launching_call(app, row.task)?
+                .progress_description()
+                .filter(|text| *text != row.task.subject)
+                .map(str::to_owned)
+        });
         if let Some(now) = now {
             lines.push(detail_kv("Now", &one_row(now, "Now: ".len()), value));
         }

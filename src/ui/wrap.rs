@@ -10,6 +10,30 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+/// Fit a single-line preview without scanning the remainder of a long description.
+pub(crate) fn fit_with_ellipsis(text: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    let mut result = String::new();
+    let mut width = 0usize;
+    let mut before_ellipsis = 0;
+    for grapheme in text.graphemes(true) {
+        let grapheme = if grapheme.starts_with(char::is_control) { " " } else { grapheme };
+        width += display_width(grapheme);
+        if width > max_width {
+            result.truncate(before_ellipsis);
+            result.push('…');
+            break;
+        }
+        result.push_str(grapheme);
+        if width < max_width {
+            before_ellipsis = result.len();
+        }
+    }
+    result
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct StyledChunk {
     pub text: String,

@@ -1037,7 +1037,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         width: u16,
     ) -> ComposerSurface {
         let activity_rows = cache.activity.rows(app, width, crate::app::session::activity::now());
-        let mut hint_lines = crate::ui::rows::input::build_composer_hint_rows(app);
+        let mut hint_lines = crate::ui::rows::input::build_composer_hint_rows(app, width);
         if app.chat_render.viewport.is_reading() {
             hint_lines.push(crate::ui::rows::input::reading_hint_line(app));
         }

@@ -595,6 +595,60 @@ async fn scalar_conflict_keeps_the_edited_greek_draft_while_acknowledging_extern
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn managed_effort_preserves_the_saved_default_until_config_reopens_without_policy() {
+    let mut h = fixture();
+    seed(&mut h.app, SettingsScope::Project, "defaultEffort", json!("medium"));
+    let original = h.app.config.snapshot.clone().unwrap();
+    for locked in [true, false] {
+        let mut snapshot = original.clone();
+        if locked {
+            let descriptor =
+                snapshot.catalog.iter_mut().find(|row| row.id == "defaultEffort").unwrap();
+            descriptor.writable_scopes.clear();
+            descriptor.unavailable = Some("Your organization controls this setting.".into());
+            snapshot
+                .values
+                .iter_mut()
+                .find(|row| row.id == "defaultEffort")
+                .unwrap()
+                .policy_restricted = true;
+        }
+        crate::app::config::open(&mut h.app).unwrap();
+        let request = inspection(&mut h, "settings-session").await;
+        deliver(
+            &mut h.app,
+            "settings-session",
+            Some(&request),
+            SettingsPersistence::NotRequested,
+            Some(snapshot),
+            None,
+        );
+        select(&mut h.app, "defaultEffort", SettingsScope::Project);
+        let rows = screen(&mut h.app, 120, 32);
+        assert_eq!(rows.join(" ").contains("Controlled by your organization"), locked, "{rows:?}");
+        assert_eq!(h.app.config.saved_value("defaultEffort"), Some(&json!("medium")));
+        if locked {
+            for code in [KeyCode::Right, KeyCode::Delete, KeyCode::Enter] {
+                press(&mut h.app, code);
+                assert!(h.commands.try_recv().is_err());
+            }
+            press(&mut h.app, KeyCode::Esc);
+        } else {
+            press(&mut h.app, KeyCode::Right);
+            mutation(
+                &mut h,
+                "defaultEffort",
+                SettingsScope::Project,
+                "project-r1",
+                SettingsOperation::Set,
+                Some(json!("high")),
+            )
+            .await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn saved_default_effort_never_changes_the_current_session_effort() {
     let mut h = fixture();
     seed(&mut h.app, SettingsScope::Project, "defaultEffort", json!("medium"));

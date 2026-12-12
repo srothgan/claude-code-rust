@@ -23,13 +23,35 @@ pub fn is_active(app: &App) -> bool {
         || app.subagent.as_ref().is_some_and(|s| !s.candidates.is_empty())
 }
 
-pub fn composer_hint_rows(app: &App) -> Vec<Line<'static>> {
+pub fn composer_hint_rows(app: &App, width: u16) -> Vec<Line<'static>> {
     let Some(dropdown) = active_dropdown(app) else {
         return Vec::new();
     };
 
     let meta = dropdown_meta(&dropdown);
-    with_left_rail(dropdown_lines(&dropdown, &meta))
+    let mut rows = with_left_rail(dropdown_lines(&dropdown, &meta));
+    // Measure after adding the rail, selection marker and highlighted name.
+    if let Dropdown::Slash(state) = dropdown {
+        for (row, candidate) in rows.iter_mut().zip(&state.candidates[meta.start..meta.end]) {
+            if let Some(detail) = &candidate.secondary {
+                append_slash_detail(row, detail, usize::from(width));
+            }
+        }
+    }
+    rows
+}
+
+fn append_slash_detail(row: &mut Line<'static>, detail: &str, width: usize) {
+    const MAX_DETAIL_WIDTH: usize = 60;
+    const SEPARATOR: &str = "  | ";
+    let available = width.saturating_sub(row.width() + SEPARATOR.len()).min(MAX_DETAIL_WIDTH);
+    let detail = detail.trim_start();
+    if available == 0 || detail.is_empty() {
+        return;
+    }
+    let preview = crate::ui::wrap::fit_with_ellipsis(detail, available);
+    row.push_span(Span::styled(SEPARATOR, Style::default().fg(theme::DIM)));
+    row.push_span(autocomplete_text(preview));
 }
 
 fn active_dropdown(app: &App) -> Option<Dropdown<'_>> {
@@ -185,11 +207,6 @@ fn slash_candidate_line(
         push_highlighted_text(&mut spans, &candidate.primary, match_start, match_end);
     } else {
         spans.push(autocomplete_text(candidate.primary.clone()));
-    }
-
-    if let Some(secondary) = &candidate.secondary {
-        spans.push(Span::styled("  | ", Style::default().fg(theme::DIM)));
-        spans.push(Span::styled(secondary.clone(), Style::default().fg(theme::DIM)));
     }
 
     Line::from(spans)
@@ -384,8 +401,10 @@ mod tests {
         let area = ratatui::layout::Rect::new(3, 2, 110, 10);
         terminal
             .draw(|frame| {
-                frame
-                    .render_widget(ratatui::widgets::Paragraph::new(composer_hint_rows(app)), area);
+                frame.render_widget(
+                    ratatui::widgets::Paragraph::new(composer_hint_rows(app, area.width)),
+                    area,
+                );
             })
             .unwrap();
         (area.y..area.bottom())
@@ -573,6 +592,46 @@ mod tests {
         assert!(app.pending_submit.is_none());
     }
     #[test]
+    fn slash_details_fit_the_remaining_cells_and_keep_selection_on_resize() {
+        let mut app = App::test_default();
+        app.input.set_text("/");
+        slash::sync_with_cursor(&mut app);
+        let detail = format!("界e\u{301}\r\n{}", "x".repeat(200));
+        let state = app.slash.visible_mut().unwrap();
+        state.candidates = [("/one", "short"), ("/two", detail.as_str())]
+            .into_iter()
+            .map(|(name, description)| slash::SlashCandidate {
+                primary: name.into(),
+                insert_value: name.into(),
+                secondary: Some(description.into()),
+            })
+            .collect();
+        slash::move_down(&mut app);
+        for width in [200, 19, 14, 20, 200] {
+            let rows = composer_hint_rows(&app, width);
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().all(|row| row.width() <= usize::from(width)));
+            let selected = rows[1].to_string();
+            assert!(selected.contains("> /two"));
+            match width {
+                14 => assert!(!selected.contains('|')),
+                19 => assert!(selected.ends_with("界e\u{301}…")),
+                20 => {
+                    assert!(selected.ends_with("界e\u{301} …"));
+                    assert!(rows[0].to_string().ends_with("short"));
+                }
+                _ => {
+                    assert_eq!(rows[1].width(), 15 + 60);
+                    assert!(selected.ends_with('…'));
+                }
+            }
+        }
+        assert_eq!(app.slash.visible().unwrap().candidates[1].secondary.as_ref(), Some(&detail));
+        slash::confirm_selection(&mut app);
+        assert_eq!(app.input.text().trim(), "/two");
+    }
+
+    #[test]
     fn completion_window_follows_navigation_and_confirms_the_displayed_target() {
         let mut app = App::test_default();
         let mut terminal = hint_terminal();
@@ -730,7 +789,7 @@ mod tests {
             "i".into(),
             vec![completion_file("界/İstanbul.rs"), completion_file("other.rs")],
         ));
-        let rows = composer_hint_rows(&app);
+        let rows = composer_hint_rows(&app, 120);
         assert_candidate_emphasis(&rows[0], "界/İstanbul.rs", "İ", true);
         assert_candidate_emphasis(&rows[1], "other.rs", "", false);
         app.mention = None;
@@ -764,7 +823,7 @@ mod tests {
                     secondary: None,
                 },
             ];
-            let rows = composer_hint_rows(&app);
+            let rows = composer_hint_rows(&app, 120);
             assert_candidate_emphasis(&rows[0], primary, matched, true);
             assert!(line_text(&rows[0]).contains("OWN_DETAIL"));
             assert!(!line_text(&rows[1]).contains("OWN_DETAIL"));
@@ -777,7 +836,7 @@ mod tests {
         for (query, matched) in [("in", "in"), ("MODEL_MATCH", "")] {
             app.input.set_text(&format!("&{query}"));
             subagent::sync_with_cursor(&mut app);
-            let rows = composer_hint_rows(&app);
+            let rows = composer_hint_rows(&app, 120);
             assert_candidate_emphasis(&rows[0], "&inspector", matched, true);
             let own = line_text(&rows[0]);
             assert!(
@@ -788,7 +847,7 @@ mod tests {
         }
         app.input.set_text("&helper");
         subagent::sync_with_cursor(&mut app);
-        let rows = composer_hint_rows(&app);
+        let rows = composer_hint_rows(&app, 120);
         assert_candidate_emphasis(&rows[0], "&helper", "helper", true);
         assert!(line_text(&rows[0]).contains("OTHER_DESCRIPTION"));
         assert!(!line_text(&rows[0]).contains("model:"));

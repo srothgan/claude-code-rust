@@ -2,6 +2,14 @@
 
 Use these tasks after [your first session](usage.md). Shell commands start or resume the app; slash commands work in the conversation composer.
 
+## Queue follow-ups
+
+While Claude is working, type a follow-up and press `Enter`. Repeat for each message. **Queued Messages** shows the total and previews the most recent messages. Let the current turn finish to have Claude process the queue automatically.
+
+To switch to the follow-ups immediately, press `Alt+S` when **interrupt & send all now** appears. This stops the current turn and sends the entire queue in order, including messages hidden from the preview. Anything you are still drafting stays in the composer, including pasted text and images.
+
+The shortcut appears once the session confirms that all queued messages are waiting and supports sending them immediately. If you only need to interrupt the current turn, press `Esc`. This also clears unsent image attachments and leaves queued messages available to run.
+
 ## Continue from the shell
 
 Run `claude-rs --continue` in the project directory to continue its most recent session, including sessions from its Git worktrees. If none exists, it starts a new session. To choose a conversation instead, run `claude-rs --resume`. See [resume syntax](cli.md#resume-or-continue) for IDs and initial prompts.

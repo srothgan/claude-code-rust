@@ -21,7 +21,10 @@ export interface AppliedSettingsRead {
 
 /** Adapter for the pinned runtime's get_settings response, absent from Query's declarations. */
 export async function readAppliedSettings(query: Query): Promise<Record<string, unknown>> {
-  const settings = await readQuerySettings(query);
+  return appliedSettings(await readQuerySettings(query));
+}
+
+export function appliedSettings(settings: Record<string, unknown>): Record<string, unknown> {
   const applied = asRecordOrNull(settings.applied);
   if (!applied) {
     throw new Error("Invalid applied settings response from the Agent SDK runtime.");

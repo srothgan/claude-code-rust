@@ -62,7 +62,7 @@ try {
   fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR);
   for (const dir of Object.values(dirs)) fs.mkdirSync(dir);
   const sdkUrl = import.meta.resolve("@anthropic-ai/claude-agent-sdk");
-  const wrapper = `export * from ${JSON.stringify(sdkUrl)};export const resolveSettings=async()=>({effective:{}});export const query=()=>globalThis.rewindQuery();export const getSessionInfo=async()=>undefined;export const listSessions=options=>globalThis.rewindList(options);export const getSessionMessages=(id,options)=>globalThis.rewindMessages(id,options);`;
+  const wrapper = `export * from ${JSON.stringify(sdkUrl)};export const resolveSettings=async()=>({effective:{},sources:[]});export const query=()=>globalThis.rewindQuery();export const getSessionInfo=async()=>undefined;export const listSessions=options=>globalThis.rewindList(options);export const getSessionMessages=(id,options)=>globalThis.rewindMessages(id,options);`;
   const loader = registerHooks({
     resolve(specifier, context, next) {
       return specifier === "@anthropic-ai/claude-agent-sdk"

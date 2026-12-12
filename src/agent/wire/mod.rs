@@ -134,6 +134,10 @@ pub enum BridgeCommand {
         btw_id: String,
         question: String,
     },
+    SendQueuedNow {
+        session_id: String,
+        message_uuid: String,
+    },
     CancelTurn {
         session_id: String,
     },
@@ -291,6 +295,7 @@ impl BridgeCommand {
             Self::ResumeSessionAt { .. } => "resume_session_at",
             Self::Prompt { .. } => "prompt",
             Self::SideQuestion { .. } => "side_question",
+            Self::SendQueuedNow { .. } => "send_queued_now",
             Self::CancelTurn { .. } => "cancel_turn",
             Self::SetModel { .. } => "set_model",
             Self::SetMode { .. } => "set_mode",
@@ -338,6 +343,7 @@ impl BridgeCommand {
             | Self::ResumeSessionAt { session_id, .. }
             | Self::Prompt { session_id, .. }
             | Self::SideQuestion { session_id, .. }
+            | Self::SendQueuedNow { session_id, .. }
             | Self::CancelTurn { session_id }
             | Self::SetModel { session_id, .. }
             | Self::SetMode { session_id, .. }
@@ -389,6 +395,7 @@ impl BridgeCommand {
             | Self::ResumeSessionAt { .. }
             | Self::Prompt { .. }
             | Self::SideQuestion { .. }
+            | Self::SendQueuedNow { .. }
             | Self::CancelTurn { .. }
             | Self::SetModel { .. }
             | Self::SetMode { .. }
@@ -526,6 +533,11 @@ pub enum BridgeEvent {
     McpSetServersResult {
         session_id: String,
         result: types::McpSetServersResult,
+    },
+    QueuedSendStatus {
+        session_id: String,
+        message_uuid: String,
+        status: types::QueuedSendStatus,
     },
     UserMessageQueued {
         session_id: String,
@@ -707,6 +719,7 @@ impl BridgeEvent {
             Self::McpAuthRedirect { .. } => "mcp_auth_redirect",
             Self::McpOperationError { .. } => "mcp_operation_error",
             Self::McpSetServersResult { .. } => "mcp_set_servers_result",
+            Self::QueuedSendStatus { .. } => "queued_send_status",
             Self::UserMessageQueued { .. } => "user_message_queued",
             Self::UserMessageStarted { .. } => "user_message_started",
             Self::UserMessageRejected { .. } => "user_message_rejected",
@@ -754,6 +767,7 @@ impl BridgeEvent {
             | Self::McpAuthRedirect { session_id, .. }
             | Self::McpOperationError { session_id, .. }
             | Self::McpSetServersResult { session_id, .. }
+            | Self::QueuedSendStatus { session_id, .. }
             | Self::UserMessageQueued { session_id, .. }
             | Self::UserMessageStarted { session_id, .. }
             | Self::UserMessageRejected { session_id, .. }
@@ -807,6 +821,7 @@ impl BridgeEvent {
             | Self::McpAuthRedirect { .. }
             | Self::McpOperationError { .. }
             | Self::McpSetServersResult { .. }
+            | Self::QueuedSendStatus { .. }
             | Self::UserMessageQueued { .. }
             | Self::UserMessageStarted { .. }
             | Self::UserMessageRejected { .. }

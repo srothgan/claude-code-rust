@@ -5,6 +5,7 @@ import path from "node:path";
 import { registerHooks } from "node:module";
 import { AsyncQueue } from "../../agent-sdk/dist/bridge/shared.js";
 
+const originalCwd = process.cwd();
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-tool-policy-"));
 const stream = new AsyncQueue(),
   events = [];
@@ -18,7 +19,7 @@ try {
   process.env.CLAUDE_CONFIG_DIR = path.join(root, "profile");
   fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR);
   const sdkUrl = import.meta.resolve("@anthropic-ai/claude-agent-sdk");
-  const wrapper = `export * from ${JSON.stringify(sdkUrl)};export const resolveSettings=async()=>({effective:{}});export const query=params=>globalThis.policyQuery(params);export const getSessionInfo=async()=>undefined;export const listSessions=async()=>[];`;
+  const wrapper = `export * from ${JSON.stringify(sdkUrl)};export const resolveSettings=async()=>({effective:{},sources:[]});export const query=params=>globalThis.policyQuery(params);export const getSessionInfo=async()=>undefined;export const listSessions=async()=>[];`;
   const loader = registerHooks({
     resolve(specifier, context, next) {
       return specifier === "@anthropic-ai/claude-agent-sdk"
@@ -68,6 +69,19 @@ try {
   loader.deregister();
   restore = protocol.replaceProtocolEventWriter((line) => events.push(JSON.parse(line)));
   protocol.setSessionListingDir(root);
+  const interactive = process.argv[3] === "unchecked";
+  if (interactive) {
+    await scheduleBridgeCommand(
+      new BridgeCommandScheduler(),
+      parseCommandEnvelope(
+        JSON.stringify({
+          command: "initialize",
+          cwd: root,
+          metadata: { interactive_approvals: true },
+        }),
+      ),
+    );
+  }
   const session = await lifecycle.createSession({
     cwd: root,
     sessionId: "33333333-0000-4000-8000-000000000001",
@@ -75,16 +89,115 @@ try {
     launchSettings: {},
     connectEvent: "connected",
   });
+  assert.equal(installed.askWhenAutoModeCannotCheck, interactive ? true : undefined);
+  const uncheckedOptions = (toolUseID) => ({
+    toolUseID,
+    autoModeUnchecked: true,
+    signal: new AbortController().signal,
+  });
   await lifecycle.awaitSessionInitialization(session);
+  assert.equal(
+    (
+      await installed.canUseTool(
+        "Bash",
+        { command: "echo deferred" },
+        uncheckedOptions("before-connect"),
+      )
+    ).behavior,
+    "deny",
+  );
   lifecycle.commitDeferredSession(session);
   await protocol.emitSessionsList();
   events.length = 0;
   assert.equal(typeof installed?.canUseTool, "function");
   if (process.argv[2] === "permissions") {
     const targetOptions = installed;
+    if (!interactive) {
+      assert.equal(
+        (
+          await installed.canUseTool(
+            "Bash",
+            { command: "echo unattended" },
+            uncheckedOptions("no-reviewer"),
+          )
+        ).behavior,
+        "deny",
+      );
+    } else {
+      for (const [tool, input] of [
+        ["ToolSearch", { query: "hidden" }],
+        ["AskUserQuestion", { questions: [] }],
+        ["ExitPlanMode", { allowedPrompts: [{ tool: "Bash", prompt: "run tests" }] }],
+      ]) {
+        const denied = await installed.canUseTool(tool, input, uncheckedOptions("hidden-" + tool));
+        assert.equal(denied.behavior, "deny");
+      }
+      assert.equal(session.pendingPermissions.size, 0);
+      const controller = new AbortController();
+      const aborted = installed.canUseTool(
+        "Bash",
+        { command: "echo cancelled" },
+        {
+          ...uncheckedOptions("cancel-review"),
+          signal: controller.signal,
+        },
+      );
+      controller.abort();
+      assert.equal((await aborted).behavior, "deny");
+      assert.equal(session.pendingPermissions.size, 0);
+      const resetWriter = protocol.replaceProtocolEventWriter((line) => {
+        if (JSON.parse(line).event === "permission_request") throw new Error("transport lost");
+      });
+      try {
+        await assert.rejects(
+          installed.canUseTool("Bash", { command: "echo lost" }, uncheckedOptions("lost")),
+          /transport lost/,
+        );
+        assert.equal(session.pendingPermissions.size, 0);
+      } finally {
+        resetWriter();
+      }
+      const published = Promise.withResolvers();
+      const restoreWriter = protocol.replaceProtocolEventWriter((line) => {
+        const event = JSON.parse(line);
+        events.push(event);
+        if (
+          event.event === "question_request" &&
+          event.request.tool_call.tool_call_id === "structured"
+        )
+          published.resolve();
+      });
+      const question = installed.canUseTool(
+        "AskUserQuestion",
+        {
+          questions: [{ question: "Which?", options: [{ label: "One" }, { label: "Two" }] }],
+        },
+        uncheckedOptions("structured"),
+      );
+      assert.ok(session.pendingPermissions.has("structured"));
+      const answer = { session_id: session.sessionId, tool_call_id: "structured" };
+      lifecycle.handlePermissionResponse({
+        command: "permission_response",
+        ...answer,
+        outcome: { outcome: "selected", option_id: "allow_once" },
+      });
+      await published.promise;
+      restoreWriter();
+      assert.ok(session.pendingQuestions.has("structured"));
+      lifecycle.handleQuestionResponse({
+        command: "question_response",
+        ...answer,
+        outcome: { outcome: "answered", selected_option_ids: ["question_1"] },
+      });
+      const result = await question;
+      assert.equal(result.behavior, "allow");
+      assert.deepEqual(result.updatedInput.answers, { "Which?": "Two" });
+      assert.equal(result.updatedPermissions, undefined);
+    }
     const peer = await lifecycle.createSession({
       cwd: root,
       sessionId: "33333333-0000-4000-8000-000000000002",
+      ...(interactive ? { resume: "33333333-0000-4000-8000-000000000002" } : {}),
       deferConnect: true,
       launchSettings: {},
       connectEvent: "connected",
@@ -93,6 +206,7 @@ try {
     lifecycle.commitDeferredSession(peer);
     await protocol.emitSessionsList();
     const peerOptions = installed;
+    assert.equal(peerOptions.askWhenAutoModeCannotCheck, interactive ? true : undefined);
     events.length = 0;
     const scheduler = new BridgeCommandScheduler();
     const { runPermissionAudit } = await import("./permission-audit-cases.mjs");
@@ -116,7 +230,11 @@ try {
           ),
         ),
     });
+    const closing = interactive
+      ? targetOptions.canUseTool("Bash", { command: "echo closing" }, uncheckedOptions("closing"))
+      : undefined;
     await lifecycle.closeAllSessions();
+    if (closing) assert.equal((await closing).behavior, "deny");
     await protocol.emitSessionsList();
     restore();
     restore = undefined;
@@ -236,6 +354,7 @@ try {
     await lifecycle?.closeAllSessions();
   } finally {
     restore?.();
+    process.chdir(originalCwd);
     fs.rmSync(root, { recursive: true, force: true });
   }
 }

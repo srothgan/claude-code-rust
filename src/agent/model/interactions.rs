@@ -222,6 +222,8 @@ impl RequestPermissionRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct PermissionDisplay {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_mode_unchecked: Option<UncheckedAction>,
     pub title: Option<String>,
     pub display_name: Option<String>,
     pub description: Option<String>,
@@ -229,6 +231,12 @@ pub struct PermissionDisplay {
     pub default_to_no: bool,
     #[serde(default)]
     pub suppress_always_allow_rule: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UncheckedAction {
+    pub tool_name: String,
+    pub input: serde_json::Value,
 }
 
 impl PermissionDisplay {
@@ -272,6 +280,7 @@ impl PermissionDisplay {
         self.title.as_ref().is_none_or(|value| value.trim().is_empty())
             && self.display_name.as_ref().is_none_or(|value| value.trim().is_empty())
             && self.description.as_ref().is_none_or(|value| value.trim().is_empty())
+            && self.auto_mode_unchecked.is_none()
             && !self.default_to_no
             && !self.suppress_always_allow_rule
     }

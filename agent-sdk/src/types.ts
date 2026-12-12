@@ -91,26 +91,7 @@ export interface FastModeSnapshot {
   disabled_reason?: string;
 }
 export type RateLimitStatus = "allowed" | "allowed_warning" | "rejected";
-export type TerminalReason =
-  | "blocking_limit"
-  | "rapid_refill_breaker"
-  | "prompt_too_long"
-  | "image_error"
-  | "model_error"
-  | "api_error"
-  | "malformed_tool_use_exhausted"
-  | "aborted_streaming"
-  | "aborted_tools"
-  | "stop_hook_prevented"
-  | "hook_stopped"
-  | "tool_deferred"
-  | "max_turns"
-  | "background_requested"
-  | "budget_exhausted"
-  | "structured_output_retry_exhausted"
-  | "tool_deferred_unavailable"
-  | "turn_setup_failed"
-  | "completed";
+export type TerminalReason = import("@anthropic-ai/claude-agent-sdk").TerminalReason;
 
 export interface RateLimitUpdate {
   status: RateLimitStatus;
@@ -246,6 +227,10 @@ export interface SkillOutputMetadata {
   background?: boolean;
 }
 
+export type ReadNotice =
+  | { kind: "not_text"; reason: string }
+  | { kind: "notebook_part"; first_cell: number; last_cell: number; total_cells: number };
+
 export interface ReadOutputMetadata {
   file_path: string;
   /** One-based file line number of the first line in the text content. */
@@ -277,6 +262,7 @@ export interface ToolOutputMetadata {
   web_fetch?: WebFetchOutputMetadata;
   skill?: SkillOutputMetadata;
   read?: ReadOutputMetadata;
+  read_notice?: ReadNotice;
   non_execution?: ToolNonExecutionMetadata;
 }
 
@@ -312,6 +298,7 @@ export interface TaskMetadata {
   parent_agent_id?: string;
   ambient?: boolean;
   subagent_retry?: SubagentRetryUpdate;
+  progress_description?: string;
 }
 
 export interface ToolLocation {
@@ -529,6 +516,7 @@ export interface PermissionRequest {
 }
 
 export interface PermissionDisplay {
+  auto_mode_unchecked?: { tool_name: string; input: Json };
   title?: string;
   display_name?: string;
   description?: string;
@@ -811,6 +799,8 @@ export interface RewindTarget {
 
 export interface StructuredUsageWindow {
   utilization: number;
+  /** Display only. The limit can be reached even at 99.9%. */
+  utilization_precise?: number;
   resets_at?: string;
 }
 
@@ -1004,6 +994,11 @@ export type BridgeCommand =
       session_id: string;
       btw_id: string;
       question: string;
+    }
+  | {
+      command: "send_queued_now";
+      session_id: string;
+      message_uuid: string;
     }
   | {
       command: "cancel_turn";
@@ -1302,6 +1297,18 @@ export type BridgeEvent =
       event: "mcp_set_servers_result";
       session_id: string;
       result: McpSetServersResult;
+    }
+  | {
+      event: "queued_send_status";
+      session_id: string;
+      message_uuid: string;
+      status:
+        | "available"
+        | "stopped"
+        | "delivering"
+        | "nothing_waiting"
+        | "unavailable"
+        | "unknown";
     }
   | {
       event: "user_message_queued";

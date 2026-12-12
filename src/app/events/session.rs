@@ -272,6 +272,16 @@ fn startup_failure_diagnostics(
 
 fn startup_failure_message(reason: &str) -> &'static str {
     match reason {
+        "resume_target_not_found" => {
+            "The requested conversation could not be found. Choose another session or start a new one."
+        }
+        "consumer_terms_review_in_terminal" => {
+            "Open Claude Code in a terminal to review the updated Consumer Terms, then retry."
+        }
+        "consumer_terms_accept_on_web" => {
+            "Accept the updated Consumer Terms on the web, then retry."
+        }
+        "org_signin_ended" => "Your organization sign-in has ended. Sign in again to continue.",
         "org_pin_api_key_conflict" => {
             "Configured API credentials conflict with organization-required sign-in. Remove the conflicting credentials and sign in again."
         }
@@ -814,6 +824,10 @@ mod tests {
             ("managed_settings_not_delivered", "Check the host or wrapper script"),
             ("initialize_fields_not_delivered", "tool restrictions"),
             ("sideload_flags_disabled", "Organization policy"),
+            ("resume_target_not_found", "Choose another session"),
+            ("consumer_terms_review_in_terminal", "in a terminal"),
+            ("consumer_terms_accept_on_web", "on the web"),
+            ("org_signin_ended", "Sign in again"),
             ("future_reason", "Claude Code startup failed"),
         ] {
             let mut app = App::test_default();

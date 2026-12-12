@@ -135,6 +135,16 @@ pub(super) async fn handle_bridge_event(
         crate::agent::wire::BridgeEvent::McpSetServersResult { session_id, result } => {
             let _ = event_tx.send(ClientEvent::McpSetServersResult { session_id, result }).await;
         }
+        crate::agent::wire::BridgeEvent::QueuedSendStatus { session_id, message_uuid, status } => {
+            let _ = event_tx
+                .send(ClientEvent::QueuedSendStatus {
+                    session_id,
+                    message_uuid,
+                    request_id,
+                    status,
+                })
+                .await;
+        }
         crate::agent::wire::BridgeEvent::UserMessageQueued { session_id, message_uuid } => {
             let _ =
                 event_tx.send(ClientEvent::UserMessageQueued { session_id, message_uuid }).await;

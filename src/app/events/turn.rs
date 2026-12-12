@@ -689,6 +689,29 @@ pub(super) fn handle_turn_error_event(
     crate::app::config::refresh_session_transcript_if_shown(app);
 }
 
+pub(super) fn handle_queued_send_status(
+    app: &mut App,
+    id: &str,
+    request: Option<&str>,
+    status: crate::agent::types::QueuedSendStatus,
+) {
+    use crate::agent::types::QueuedSendStatus as Status;
+    if !app.pending_user_messages.apply_send_status(id, request, status) {
+        return;
+    }
+    match status {
+        Status::Stopped if matches!(app.status, AppStatus::Thinking | AppStatus::Running) => {
+            handle_turn_cancelled_event(app);
+        }
+        Status::Unavailable | Status::Unknown => super::push_submission_feedback(
+            app,
+            crate::app::SystemSeverity::Warning,
+            "Send now could not be confirmed. Waiting for the queue to update.",
+        ),
+        _ => {}
+    }
+}
+
 pub(super) fn handle_user_message_queued_event(app: &mut App, message_uuid: &str) {
     let transitioned = app.pending_user_messages.mark_queued(message_uuid);
     tracing::debug!(

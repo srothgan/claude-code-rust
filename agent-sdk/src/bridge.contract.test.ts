@@ -3609,6 +3609,58 @@ test("scoped settings results correlate with exact saved, refused and inherited 
   }
 });
 
+test("managed credential presets alone pin filesystem isolation and lower scopes cannot set policy", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "claude-rs-policy-presets-"));
+  const file = join(directory, "settings.json");
+  const original = JSON.stringify({
+    lockedEffortLevel: "low",
+    sandbox: { allowManagedExcludedCommandsOnly: true, credentials: { preset: "standard" } },
+  });
+  writeFileSync(file, original);
+  try {
+    for (const preset of ["standard", "none", undefined]) {
+      const { bridge, cleanup } = ultracodeFixtureBridge({
+        CLAUDE_CONFIG_DIR: directory,
+        SETTINGS_POLICY_FIXTURE: JSON.stringify(
+          preset
+            ? {
+                sandbox: {
+                  credentials: { preset },
+                  allowManagedExcludedCommandsOnly: false,
+                },
+              }
+            : {},
+        ),
+      });
+      try {
+        bridge.writeCommand({ command: "create_session", cwd: bridge.cwd });
+        const connected = await nextMatching(bridge, (e) => e.event === "connected");
+        bridge.writeCommand({
+          command: "inspect_settings",
+          session_id: connected.session_id,
+          request_id: "preset",
+        });
+        const inspected = await nextMatching(
+          bridge,
+          (e) => e.event === "settings_result" && e.request_id === "preset",
+        );
+        const snapshot = (inspected.result as SettingsResult).snapshot;
+        assert.ok(snapshot);
+        const restricted = (id: string) =>
+          snapshot.values.find((row) => row.id === id)?.policy_restricted;
+        assert.equal(restricted("sandbox.filesystem.disabled"), preset === "standard");
+        assert.equal(restricted("sandbox.excludedCommands"), false);
+        assert.equal(restricted("defaultEffort"), false);
+        assert.equal(readFileSync(file, "utf8"), original);
+      } finally {
+        await cleanup();
+      }
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("managed policy refuses otherwise-valid scoped writes while unrelated settings remain editable", async () => {
   const directory = mkdtempSync(join(tmpdir(), "claude-rs-policy-flow-"));
   const profile = join(directory, "profile");
@@ -3620,19 +3672,35 @@ test("managed policy refuses otherwise-valid scoped writes while unrelated setti
   writeFileSync(file, original);
   const { bridge, cleanup } = ultracodeFixtureBridge({
     CLAUDE_CONFIG_DIR: profile,
+    STARTUP_JOURNAL: join(directory, "calls.jsonl"),
     SETTINGS_POLICY_FIXTURE: JSON.stringify({
       language: "Policy language",
+      lockedEffortLevel: "high",
       allowManagedPermissionRulesOnly: true,
       allowManagedHooksOnly: true,
       sandbox: {
+        allowManagedExcludedCommandsOnly: true,
         network: { allowManagedDomainsOnly: true },
         filesystem: { allowManagedReadPathsOnly: true },
       },
     }),
   });
   try {
-    bridge.writeCommand({ command: "create_session", cwd });
+    bridge.writeCommand({ command: "create_session", cwd, launch_settings: { effort: "max" } });
     const connected = await nextMatching(bridge, (event) => event.event === "connected");
+    const lock = await phaseEvent(
+      bridge,
+      0,
+      (e) =>
+        e.session_id === connected.session_id &&
+        (e.update as BridgeEnvelope)?.option_id === "effortLocked",
+    );
+    assert.equal((lock.update as BridgeEnvelope).value, true);
+    const launch = launchJournal(join(directory, "calls.jsonl")).find(
+      (row) => row.type === "query",
+    );
+    assert.ok(launch);
+    assert.equal(launch.effort, undefined);
     bridge.writeCommand({
       command: "inspect_settings",
       session_id: connected.session_id,
@@ -3667,6 +3735,8 @@ test("managed policy refuses otherwise-valid scoped writes while unrelated setti
       ["permissions.ask", ["Read(./private)"]],
       ["permissions.deny", ["Write(./locked)"]],
       ["hooks", { Stop: [{ hooks: [{ type: "command", command: "unused-hook" }] }] }],
+      ["defaultEffort", "low"],
+      ["sandbox.excludedCommands", ["git status"]],
       ["sandbox.network.allowedDomains", ["example.com"]],
       ["sandbox.network.httpProxyPort", 3128],
       ["sandbox.network.socksProxyPort", 1080],

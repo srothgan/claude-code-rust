@@ -72,7 +72,7 @@ fn chat_blocked_default_bindings() -> [KeyBinding; 1] {
     )]
 }
 
-fn chat_control_default_bindings() -> [KeyBinding; 11] {
+fn chat_control_default_bindings() -> [KeyBinding; 12] {
     [
         KeyBinding::default(
             KeyContext::ChatInput,
@@ -83,6 +83,11 @@ fn chat_control_default_bindings() -> [KeyBinding; 11] {
             KeyContext::ChatInput,
             KeySpec::new(KeyCodeSpec::Esc, KeyModifiers::NONE),
             KeyAction::App(AppAction::CancelTurn),
+        ),
+        KeyBinding::default(
+            KeyContext::ChatInput,
+            KeySpec::char('s', KeyModifiers::ALT),
+            KeyAction::App(AppAction::SendQueuedNow),
         ),
         KeyBinding::default(
             KeyContext::ChatInput,

@@ -466,6 +466,12 @@ export function parseCommandEnvelope(line: string): {
           question,
         };
       }
+      case "send_queued_now":
+        return {
+          command: "send_queued_now",
+          session_id: expectString(raw, "session_id", "send_queued_now"),
+          message_uuid: expectString(raw, "message_uuid", "send_queued_now"),
+        };
       case "cancel_turn":
         return {
           command: "cancel_turn",
