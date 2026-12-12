@@ -361,6 +361,18 @@ export function normalizeToolCallUpdateFields(
       updateKind.startsWith("task_"))
   )
     return false;
+  // Nested shell and Monitor launches can have only a text acknowledgement.
+  // The preceding task_started already established independent execution.
+  if (
+    updateKind === "result" &&
+    base?.status === "detached" &&
+    (toolName(base) === "Monitor" || isShellToolName(toolName(base) ?? "")) &&
+    fields.status === "completed" &&
+    !fields.output_metadata?.non_execution &&
+    !fields.output_metadata?.rewritten_by_plugin
+  ) {
+    fields.status = "detached";
+  }
   // All SDK launch and lifecycle adapters converge here. A running task keeps
   // its independent execution state across acknowledgements and progress.
   if (
@@ -640,6 +652,7 @@ export function emitToolProgressUpdate(
   const fields: ToolCallUpdateFields = {};
   if (
     progress.elapsedSeconds !== undefined &&
+    existing.output_metadata?.timing?.source !== "task" &&
     Number.isSafeInteger(Math.round(progress.elapsedSeconds * 1000))
   ) {
     fields.output_metadata = {

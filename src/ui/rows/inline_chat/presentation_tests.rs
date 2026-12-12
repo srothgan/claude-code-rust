@@ -237,6 +237,64 @@ fn wait_and_compact(app: &mut App, owner: usize) {
 }
 
 #[test]
+fn background_completion_replaces_progress_time_on_its_own_row() {
+    let (mut app, mut commands) = app_with_connection();
+    app.config.snapshot = Some(crate::agent::settings::SettingsSnapshot::test_value(
+        "showTurnDuration",
+        serde_json::json!(true),
+    ));
+    start_turn(&mut app, &mut commands, "Watch two commands");
+    for id in ["shell", "peer"] {
+        deliver_update(
+            &mut app,
+            model::SessionUpdate::ToolCall(
+                model::ToolCall::new(id, id)
+                    .status(model::ToolCallStatus::Detached)
+                    .meta(serde_json::json!({"claudeCode":{"toolName":"Bash"}})),
+            ),
+        );
+    }
+    for (status, source, millis) in [
+        (model::ToolCallStatus::Detached, "progress", 500),
+        (model::ToolCallStatus::Completed, "task", 1216),
+    ] {
+        let metadata = serde_json::from_value(serde_json::json!({
+            "timing": {"duration_ms": millis, "source": source}
+        }))
+        .unwrap();
+        deliver_update(
+            &mut app,
+            model::SessionUpdate::ToolCallUpdate(model::ToolCallUpdate::new(
+                "shell",
+                model::ToolCallUpdateFields::new().status(status).output_metadata(metadata),
+            )),
+        );
+    }
+    let result = app
+        .transcript
+        .messages()
+        .iter()
+        .flat_map(|m| &m.blocks)
+        .find_map(|block| match block {
+            MessageBlock::ToolResult { id, tool } if tool.id == "shell" => {
+                Some(HistoryOutputId::Block(*id))
+            }
+            _ => None,
+        })
+        .expect("background result");
+    for width in [28, 80] {
+        let rows = render(&mut app, width, &BTreeSet::new());
+        let output = visible(&target_rows(&rows, &result));
+        assert!(output.contains("Task elapsed 1.2s"), "{output}");
+        assert_eq!(output.matches("elapsed").count(), 1);
+        for id in ["shell", "peer"] {
+            let launch = visible(&target_rows(&rows, &HistoryOutputId::ToolCall(id.into())));
+            assert!(!launch.contains("elapsed"));
+        }
+    }
+}
+
+#[test]
 fn thinking_follows_real_work_wait_compaction_completion_and_cancel_events() {
     for tips in [false, true] {
         let (mut app, mut commands) = app_with_connection();

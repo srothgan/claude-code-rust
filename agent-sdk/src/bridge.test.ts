@@ -7628,6 +7628,173 @@ test("successive task patches publish complete retained metadata independently o
   );
 });
 
+test("shell completion replaces progress once and preserves launch metadata and timing on replay", async () => {
+  const { restoreResumedToolState } = await import("./bridge/history.js");
+  for (const [duration, expected] of [
+    [1216, 1216],
+    [0, 0],
+    [-1, 500],
+    [Infinity, 500],
+    [Number.MAX_SAFE_INTEGER + 1, 500],
+    [undefined, 500],
+  ] as const) {
+    const session = makeSessionState();
+    const link = { task_id: "shell-job", tool_use_id: "shell", run_id: "run-b" };
+    const events = captureBridgeEvents(() => {
+      emitToolCall(session, "shell", "Bash", { command: "sleep 1", run_in_background: true });
+      handleTaskSystemMessage(session, "task_started", { ...link, is_backgrounded: true });
+      emitToolResultUpdate(session, "shell", false, "Started", {
+        backgroundTaskId: "shell-job",
+        backgroundCwdHint: "workdir",
+        stdout: "",
+        stderr: "",
+        interrupted: false,
+      });
+      emitToolProgressUpdate(session, "shell", { elapsedSeconds: 0.5 });
+      handleTaskSystemMessage(session, "task_updated", { ...link, patch: { status: "completed" } });
+      handleTaskSystemMessage(session, "task_notification", {
+        ...link,
+        status: "completed",
+        duration_ms: duration,
+        summary: "Finished",
+      });
+      handleTaskSystemMessage(session, "task_notification", {
+        ...link,
+        status: "completed",
+        duration_ms: 9999,
+        summary: "Duplicate",
+      });
+      emitToolProgressUpdate(session, "shell", { elapsedSeconds: 10 });
+    });
+    const final = publishedTool(events, session.sessionId, "shell");
+    assert.equal(final.status, "completed");
+    assert.match(String(final.raw_output), /Finished$/);
+    assert.deepEqual(final.output_metadata, {
+      bash: { background_cwd_hint: "workdir" },
+      timing: { duration_ms: expected, source: expected === 500 ? "progress" : "task" },
+    });
+    assert.equal(session.taskToolUseIds.has("shell-job"), false);
+  }
+  const replay = makeSessionState();
+  const base = { session_id: "fixture", parent_tool_use_id: null, parent_agent_id: null };
+  const updates = mapSessionMessagesToUpdates([
+    {
+      ...base,
+      type: "assistant",
+      uuid: "call",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "pwsh", name: "PowerShell", input: { command: "Get-Date" } },
+        ],
+      },
+    },
+    {
+      ...base,
+      type: "system",
+      uuid: "start",
+      message: {
+        subtype: "task_started",
+        task_id: "pwsh-job",
+        tool_use_id: "pwsh",
+        is_backgrounded: true,
+      },
+    },
+    {
+      ...base,
+      type: "system",
+      uuid: "finish",
+      message: {
+        subtype: "task_notification",
+        task_id: "pwsh-job",
+        status: "completed",
+        duration_ms: 3100,
+      },
+    },
+  ]);
+  restoreResumedToolState(replay, updates);
+  assert.deepEqual(replay.toolCalls.get("pwsh")?.output_metadata?.timing, {
+    duration_ms: 3100,
+    source: "task",
+  });
+  assert.equal(replay.toolCalls.get("pwsh")?.status, "completed");
+});
+
+for (const child of ["Monitor", "Bash", "PowerShell"]) {
+  test(`a synchronous agent's ${child} waits for its own stop and each task keeps its final duration`, () => {
+    const session = makeSessionState();
+    const agent = { task_id: "agent-job", tool_use_id: "agent", run_id: "agent-run" };
+    const monitor = {
+      task_id: "watch-job",
+      tool_use_id: "watch",
+      run_id: "watch-run",
+      parent_task_id: "agent-job",
+    };
+    const events = captureBridgeEvents(() => {
+      emitToolCall(session, "agent", "Agent", { run_in_background: false });
+      handleTaskSystemMessage(session, "task_started", { ...agent, is_backgrounded: false });
+      handleTaskSystemMessage(session, "task_progress", { ...agent, usage: { duration_ms: 474 } });
+      assert.equal(session.toolCalls.get("agent")?.output_metadata?.timing?.duration_ms, 474);
+      emitToolCall(session, "watch", child, { command: "sleep 20" }, "agent");
+      handleTaskSystemMessage(session, "task_started", { ...monitor, is_backgrounded: true });
+      emitToolResultUpdate(session, "watch", false, "Started in the background");
+      handleTaskSystemMessage(session, "task_updated", { ...monitor, patch: { status: "killed" } });
+      assert.equal(session.toolCalls.get("watch")?.status, "detached");
+      handleTaskSystemMessage(session, "task_notification", {
+        ...monitor,
+        status: "stopped",
+        duration_ms: 29,
+      });
+      handleTaskSystemMessage(session, "task_updated", {
+        ...agent,
+        patch: { status: "completed" },
+      });
+      handleTaskSystemMessage(session, "task_notification", {
+        ...agent,
+        status: "completed",
+        usage: { duration_ms: 1915 },
+      });
+      emitToolProgressUpdate(session, "agent", { elapsedSeconds: 4 });
+      emitToolResultUpdate(session, "agent", false, "Agent result");
+    });
+    assert.equal(publishedTool(events, session.sessionId, "watch").status, "killed");
+    assert.equal(publishedTool(events, session.sessionId, "agent").status, "completed");
+    assert.equal(session.toolCalls.get("watch")?.output_metadata?.timing?.duration_ms, 29);
+    assert.equal(session.toolCalls.get("agent")?.output_metadata?.timing?.duration_ms, 1915);
+    assert.equal(session.taskToolUseIds.size, 0);
+  });
+}
+
+test("unfinished tasks at resume settle inferred interruptions without inventing agent calls", () => {
+  for (const status of ["stopped", "failed"]) {
+    const session = makeSessionState();
+    session.tasksById.set("lost", {
+      task_id: "lost",
+      subject: "Watch",
+      status: "completed",
+      metadata: { terminal_status: "interrupted" },
+      blocks: [],
+      blocked_by: [],
+    });
+    const events = captureBridgeEvents(() =>
+      handleTaskSystemMessage(session, "task_notification", {
+        task_id: "lost",
+        status,
+        reason: "unfinished_at_resume",
+        ...(status === "stopped" ? { tool_use_id: "absent" } : { task_type: "local_workflow" }),
+      }),
+    );
+    const row = publishedTaskRows(events, session.sessionId, "lost").at(-1);
+    assert.equal(row?.status, "completed");
+    const metadata = row?.metadata as Record<string, unknown>;
+    assert.equal(metadata.terminal_status, status);
+    assert.equal(metadata.terminal_reason, "unfinished_at_resume");
+    assert.equal(metadata.task_type, status === "failed" ? "local_workflow" : undefined);
+    assert.equal(session.toolCalls.size, 0);
+    assert.equal(session.taskToolUseIds.size, 0);
+  }
+});
+
 test("Monitor and Workflow native acknowledgements remain detached through parent success and settle their own real outcomes", () => {
   for (const row of [
     {

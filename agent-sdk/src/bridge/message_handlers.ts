@@ -855,6 +855,29 @@ export function taskSystemToolFields(
   subtype: string,
   msg: Record<string, unknown>,
 ): ToolCallUpdateFields | undefined {
+  const fields = taskLifecycleFields(toolCall, subtype, msg);
+  // Shell-backed tasks (including Monitor) report final elapsed time directly.
+  // Agent usage can also arrive on a progress frame without any display text.
+  const shellDuration =
+    subtype === "task_notification" ? nonNegativeIntegerField(msg, "duration_ms") : undefined;
+  const duration = Number.isSafeInteger(shellDuration)
+    ? shellDuration
+    : elapsedNumber(asRecordOrNull(msg.usage)?.duration_ms);
+  if (duration === undefined || !Number.isSafeInteger(Math.round(duration))) return fields;
+  return {
+    ...fields,
+    output_metadata: {
+      ...toolCall.output_metadata,
+      timing: { duration_ms: Math.round(duration), source: "task" },
+    },
+  };
+}
+
+function taskLifecycleFields(
+  toolCall: ToolCall,
+  subtype: string,
+  msg: Record<string, unknown>,
+): ToolCallUpdateFields | undefined {
   const messageTaskMetadata = sdkTaskMetadata(msg);
   if (subtype === "task_started") {
     // The launch description is not tool output; the row keeps its own content.
@@ -896,10 +919,14 @@ export function taskSystemToolFields(
     if (Object.keys(fields).length === 0) {
       return undefined;
     }
-    if (toolCall.status === "detached" && isTerminalToolStatus(fields.status)) {
+    if (
+      isTerminalToolStatus(fields.status) &&
+      (toolCall.status === "detached" ||
+        (fields.status === "completed" && defersTaskNotificationCompletion(toolCall)))
+    ) {
       // Completion patches precede the payload-bearing notification. Keep the
       // linkage and independent state until the final result arrives.
-      fields.status = "detached";
+      fields.status = toolCall.status;
     }
     return fields;
   }
@@ -1009,6 +1036,12 @@ export function handleTaskSystemMessage(
     return true;
   }
 
+  // A resumed process can report a lost shell or Monitor without a launch.
+  // Its task row is authoritative, but the missing invocation has no known tool kind.
+  if (msg.reason === "unfinished_at_resume" && !session.toolCalls.has(toolUseId)) {
+    unlinkTaskToolUse(session, taskId);
+    return true;
+  }
   const toolCall = ensureToolCallVisible(session, toolUseId, "Agent", {});
   const acceptsLifecycle = toolAcceptsTaskLifecycle(toolCall);
   if (!acceptsLifecycle) {
@@ -1026,21 +1059,9 @@ export function handleTaskSystemMessage(
       fields ?? {},
       subtype as "task_started" | "task_progress" | "task_updated" | "task_notification",
     )
-  )
+  ) {
+    if (isTerminalToolStatus(toolCall.status)) unlinkTaskToolUse(session, taskId);
     return true;
-  const taskDuration = elapsedNumber(asRecordOrNull(msg.usage)?.duration_ms);
-  if (taskDuration !== undefined && Number.isSafeInteger(Math.round(taskDuration))) {
-    emitToolCallUpdate(
-      session,
-      toolUseId,
-      {
-        output_metadata: {
-          ...toolCall.output_metadata,
-          timing: { duration_ms: Math.round(taskDuration), source: "task" },
-        },
-      },
-      "progress",
-    );
   }
   if (toolCall.status === "pending") {
     emitToolCallUpdate(session, toolUseId, { status: "in_progress" }, "progress");
