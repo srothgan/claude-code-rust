@@ -402,6 +402,81 @@ fn read_body_rows(rendered: &[Line<'static>]) -> Vec<String> {
 }
 
 #[test]
+fn read_notices_preserve_the_source_gutter_and_preview_budget() {
+    let source = (1..=16).map(|i| format!("row {i}")).collect::<Vec<_>>().join("\n");
+    for (reason, label) in [
+        ("utf16be", "UTF-16 big-endian"),
+        ("utf32le", "UTF-32 little-endian"),
+        ("not_utf8", "invalid UTF-8"),
+        ("nul", "NUL bytes"),
+        ("utf16le_odd_length", "odd byte count"),
+        ("future", "unsupported file format"),
+    ] {
+        let (mut tc, _) = render_structured_read("notes.txt", &source, 41, 96);
+        tc.output_metadata.as_mut().unwrap().read_notice =
+            Some(model::ReadNotice::NotText { reason: reason.into() });
+        tc.invalidate_render_cache();
+        for width in [28, 96] {
+            let mut rows = Vec::new();
+            render_tool_call_cached(
+                &mut tc,
+                ToolCallRenderContext::default(),
+                width,
+                crate::ui::SpinnerState::Static,
+                &mut rows,
+            );
+            assert!(rows.len() <= TOOL_MAX_RENDER_LINES);
+            let body = read_body_rows(&rows);
+            let rendered = body.join(" ");
+            assert!(rendered.contains("Edit and Write") && rendered.contains(label), "{rendered}");
+            assert!(body.iter().any(|row| row == "41  row 1"), "{body:?}");
+            assert_eq!(body.last().unwrap(), "56  row 16");
+            assert!(rendered.contains("hidden"));
+        }
+        assert_eq!(tc.content, [model::ToolCallContent::from(source.clone())]);
+    }
+}
+
+#[test]
+fn notebook_part_renders_above_cells_without_a_source_gutter() {
+    for (last, expected) in [(4, "Cell 4 of 12"), (6, "Cells 4\u{2013}6 of 12")] {
+        let mut tc = read_tool_call("demo.ipynb", "print(42)");
+        tc.output_metadata = Some(serde_json::from_value(serde_json::json!({
+            "read_notice":{"kind":"notebook_part","first_cell":4,"last_cell":last,"total_cells":12}
+        })).unwrap());
+        let mut rows = Vec::new();
+        render_tool_call_cached(
+            &mut tc,
+            ToolCallRenderContext::default(),
+            48,
+            crate::ui::SpinnerState::Static,
+            &mut rows,
+        );
+        assert_eq!(read_body_rows(&rows), [expected, "print(42)"]);
+    }
+}
+
+#[test]
+fn directory_omissions_remain_distinct_from_local_preview_clipping() {
+    let mut tc =
+        test_tool_call("directory", "ReadMcpResourceDir", model::ToolCallStatus::Completed);
+    tc.content = vec![model::ToolCallContent::from(format!(
+        "{}3 more resources omitted from directory listing.",
+        "item - file://example\n".repeat(20)
+    ))];
+    let body = standard::ToolBodyCursor::default().render(
+        &tc,
+        80,
+        &crate::ui::layout_control::LayoutControl::uninterrupted(),
+    );
+    let rendered = rendered_line_texts(&body).join("\n");
+    assert!(
+        rendered.contains("hidden") && rendered.contains("3 more resources omitted"),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn structured_read_retains_multiline_syntax_started_in_hidden_lines() {
     let source = [
         "// visible comment",

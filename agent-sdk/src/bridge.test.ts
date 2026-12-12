@@ -14037,6 +14037,7 @@ test("live Read results publish exact source bytes and their own location while 
           numLines: 2,
           startLine: 63,
           totalLines: 201,
+          notText: "not_utf8",
         },
       },
       message: {
@@ -14075,6 +14076,10 @@ test("live Read results publish exact source bytes and their own location while 
   assert.deepEqual((target.output_metadata as { read?: unknown })?.read, {
     file_path: "C:/actual/source.txt",
     start_line: 63,
+  });
+  assert.deepEqual((target.output_metadata as { read_notice?: unknown })?.read_notice, {
+    kind: "not_text",
+    reason: "not_utf8",
   });
   const empty = publishedTool(events, session.sessionId, "read-empty");
   assert.equal(empty.status, "completed");

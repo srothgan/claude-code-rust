@@ -471,6 +471,7 @@ test("resume restores compaction segments and Unicode separators with SDK branch
             numLines: 3,
             startLine: 60,
             totalLines: 100,
+            notText: "nul",
           },
         },
       },
@@ -637,6 +638,7 @@ test("resume restores compaction segments and Unicode separators with SDK branch
     ]);
     assert.deepEqual(resultUpdate.tool_call_update.fields.output_metadata, {
       read: { file_path: "notes.md", start_line: 60 },
+      read_notice: { kind: "not_text", reason: "nul" },
     });
     assert.equal(readFileSync(transcript, "utf8"), before);
   } finally {

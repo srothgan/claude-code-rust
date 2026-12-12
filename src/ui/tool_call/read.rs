@@ -3,6 +3,7 @@
 //! Read previews: file source with a line-number gutter. The preview limit applies
 //! to source lines before wrapping; wrapped rows stay within the tool body height.
 
+use crate::agent::model::ReadNotice;
 use crate::ui::highlight;
 use crate::ui::terminal_output;
 use crate::ui::theme;
@@ -30,6 +31,34 @@ pub(super) struct ReadSource<'a> {
     pub language_fallback: Option<&'a str>,
 }
 
+fn notice_rows(notice: &ReadNotice, width: u16) -> Vec<Line<'static>> {
+    let (text, color) = match notice {
+        ReadNotice::NotText { reason } => {
+            let reason = match reason.as_str() {
+                "utf16be" => "UTF-16 big-endian encoding",
+                "utf32le" => "UTF-32 little-endian encoding",
+                "not_utf8" => "invalid UTF-8",
+                "nul" => "NUL bytes in the first 8 KB",
+                "utf16le_odd_length" => "odd byte count in UTF-16LE",
+                _ => "unsupported file format",
+            };
+            (format!("Edit and Write will refuse this file ({reason})."), theme::STATUS_WARNING)
+        }
+        ReadNotice::NotebookPart { first_cell, last_cell, total_cells } => {
+            let range = if first_cell == last_cell {
+                format!("Cell {first_cell} of {total_cells}")
+            } else {
+                format!("Cells {first_cell}\u{2013}{last_cell} of {total_cells}")
+            };
+            (range, theme::DIM)
+        }
+    };
+    crate::ui::wrap::wrap_lines_to_physical_rows(
+        &[Line::from(Span::styled(text, Style::default().fg(color)))],
+        width,
+    )
+}
+
 enum Entry {
     Source { number: Option<usize>, rows: Vec<Line<'static>> },
     Hidden(usize),
@@ -43,6 +72,7 @@ pub(super) struct ReadCursor {
     total_lines: usize,
     hidden: Range<usize>,
     entries: Vec<Entry>,
+    notice: Vec<Line<'static>>,
     width: u16,
     number_width: usize,
     gutter_width: usize,
@@ -50,9 +80,15 @@ pub(super) struct ReadCursor {
 }
 
 impl ReadCursor {
-    pub(super) fn new(source: &ReadSource<'_>, width: u16) -> Self {
+    pub(super) fn new(source: &ReadSource<'_>, width: u16, notice: Option<&ReadNotice>) -> Self {
         let started = std::time::Instant::now();
         let total_lines = source.text.lines().count();
+        let mut notice = notice.map_or_else(Vec::new, |notice| notice_rows(notice, width));
+        // Reserve at least a first line, an omission marker and a last line.
+        notice.truncate(TOOL_BODY_MAX_LINES - 3);
+        let visible = (TOOL_BODY_MAX_LINES - notice.len() - 1).min(HEAD_LINES + TAIL_LINES);
+        let head = HEAD_LINES.min(visible / 2);
+        let tail = visible - head;
         let number_width = source.start_line.map_or(0, |start| {
             start.saturating_add(total_lines.saturating_sub(1)).to_string().len()
         });
@@ -66,11 +102,8 @@ impl ReadCursor {
             next_byte: 0,
             next_line: 0,
             total_lines,
-            hidden: if total_lines > HEAD_LINES + TAIL_LINES + 1 {
-                HEAD_LINES..total_lines - TAIL_LINES
-            } else {
-                0..0
-            },
+            notice,
+            hidden: if total_lines > visible + 1 { head..total_lines - tail } else { 0..0 },
             entries: Vec::new(),
             width,
             number_width,
@@ -121,9 +154,9 @@ impl ReadCursor {
                 return std::task::Poll::Pending;
             }
         }
-        clip_to_height(&mut self.entries, TOOL_BODY_MAX_LINES, self.text_width);
+        clip_to_height(&mut self.entries, TOOL_BODY_MAX_LINES - self.notice.len(), self.text_width);
         let gutter_style = Style::default().fg(theme::DIM);
-        let mut out = Vec::new();
+        let mut out = std::mem::take(&mut self.notice);
         for entry in self.entries.drain(..) {
             if control.cancelled() {
                 return std::task::Poll::Ready(Vec::new());

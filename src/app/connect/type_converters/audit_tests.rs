@@ -634,7 +634,7 @@ fn read_results_replace_warmed_target_cards_and_preserve_exact_source() {
             "tool_call_id": "read-1", "fields": {
                 "status": "completed", "raw_output": source,
                 "content": [{ "type": "content", "content": { "type": "text", "text": source } }],
-                "output_metadata": { "read": { "file_path": "notes.md", "start_line": 60 } }
+                "output_metadata": { "read": { "file_path": "notes.md", "start_line": 60 }, "read_notice": {"kind":"not_text","reason":"nul"} }
             }
         }}),
     ];
@@ -691,6 +691,10 @@ fn read_results_replace_warmed_target_cards_and_preserve_exact_source() {
                 };
                 assert_eq!(text.text, source);
                 assert_eq!(tc.read_output_metadata().expect("Read metadata").start_line, 60);
+                assert_eq!(
+                    tc.output_metadata.as_ref().unwrap().read_notice,
+                    Some(model::ReadNotice::NotText { reason: "nul".into() })
+                );
             }
         }
     }

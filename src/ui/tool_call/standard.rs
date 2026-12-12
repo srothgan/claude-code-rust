@@ -623,7 +623,11 @@ fn render_text_content(
             path: read.map(|read| read.file_path.as_path()).or_else(|| read_syntax_path(tc)),
             language_fallback: (!title_lang.is_empty()).then_some(title_lang.as_str()),
         };
-        let cursor = read_cursor.get_or_insert_with(|| read::ReadCursor::new(&source, width));
+        let cursor = read_cursor.get_or_insert_with(|| {
+            let notice =
+                tc.output_metadata.as_ref().and_then(|metadata| metadata.read_notice.as_ref());
+            read::ReadCursor::new(&source, width, notice)
+        });
         let Poll::Ready(rendered) = cursor.poll(&source, control) else {
             return Poll::Pending;
         };

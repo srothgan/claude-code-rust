@@ -227,6 +227,10 @@ export interface SkillOutputMetadata {
   background?: boolean;
 }
 
+export type ReadNotice =
+  | { kind: "not_text"; reason: string }
+  | { kind: "notebook_part"; first_cell: number; last_cell: number; total_cells: number };
+
 export interface ReadOutputMetadata {
   file_path: string;
   /** One-based file line number of the first line in the text content. */
@@ -258,6 +262,7 @@ export interface ToolOutputMetadata {
   web_fetch?: WebFetchOutputMetadata;
   skill?: SkillOutputMetadata;
   read?: ReadOutputMetadata;
+  read_notice?: ReadNotice;
   non_execution?: ToolNonExecutionMetadata;
 }
 
