@@ -363,6 +363,14 @@ function logConnectEventEmission(
   });
 }
 
+export function emitEffortRestriction(session: SessionState): void {
+  emitSessionUpdate(session.sessionId, {
+    type: "config_option_update",
+    option_id: "effortLocked",
+    value: session.effortLocked === true,
+  });
+}
+
 /**
  * Writes the connect event and everything held until it. Returns the session-title
  * read it starts in the background; callers do not wait for it.
@@ -388,6 +396,7 @@ export function emitConnectEvent(session: SessionState): Promise<void> {
   }
   session.connectRequestId = undefined;
   session.connected = true;
+  if (session.effortLocked) emitEffortRestriction(session);
   emitSessionPluginInventory(session);
   session.authHintSent = false;
   const deferredBridgeEvents = session.deferredBridgeEvents;
@@ -433,6 +442,7 @@ export function emitSessionReplacedEvent(session: SessionState, requestId?: stri
   const bridgeEvent = buildConnectBridgeEvent(session, "session_replaced");
   logConnectEventEmission(session, "session_replaced", requestId);
   writeEvent(bridgeEvent, requestId);
+  if (session.effortLocked) emitEffortRestriction(session);
   emitSessionPluginInventory(session);
   emitAvailableCommandsSnapshot(session);
   emitAvailableAgentsSnapshot(session);

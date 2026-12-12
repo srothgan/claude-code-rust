@@ -12283,6 +12283,107 @@ function controlModel(session: SessionState): void {
   ];
   refreshCurrentModel(session);
 }
+test("managed effort blocks reset and changes while keeping the capped observation and model capabilities", async () => {
+  await withCommandTargets(async (target) => {
+    controlModel(target);
+    const levels = [...target.currentModel!.supported_effort_levels];
+    const calls: unknown[] = [];
+    let locked = true;
+    const project = { source: "projectSettings", settings: { lockedEffortLevel: "low" } };
+    const policy = { source: "policySettings", settings: { lockedEffortLevel: "xhigh" } };
+    target.query = {
+      close() {},
+      async getSettings() {
+        return {
+          sources: locked ? [project, policy] : [project],
+          applied: { effort: "medium", model: "haiku" },
+        };
+      },
+      async applyFlagSettings(flags: unknown) {
+        calls.push(flags);
+      },
+    } as unknown as SessionState["query"];
+    const request = (effort: "high" | null) =>
+      dispatchControl({
+        command: "set_effort",
+        session_id: target.sessionId,
+        request_id: "managed-effort",
+        effort,
+      });
+    const blocked = await captureBridgeEventsAsync(async () => {
+      await request("high");
+      await request(null);
+    });
+    assert.deepEqual(calls, []);
+    assert.equal(
+      blocked.filter(
+        (event) =>
+          event.event === "slash_error" &&
+          event.request_id === "managed-effort" &&
+          String(event.message).includes("organization"),
+      ).length,
+      2,
+    );
+    assert.deepEqual(
+      configPublications(blocked, "effortLocked").map(
+        (e) => (e.update as { value: boolean }).value,
+      ),
+      [true],
+    );
+    assert.deepEqual(
+      configPublications(blocked, "effortLevel").map((e) => (e.update as { value: string }).value),
+      ["medium", "medium"],
+    );
+    assert.deepEqual(target.currentModel!.supported_effort_levels, levels);
+    locked = false;
+    const restored = await captureBridgeEventsAsync(async () => {
+      await refreshSessionEffort(target);
+      await request("high");
+    });
+    assert.deepEqual(
+      configPublications(restored, "effortLocked").map(
+        (e) => (e.update as { value: boolean }).value,
+      ),
+      [false],
+    );
+    assert.deepEqual(calls, [{ effortLevel: "high" }]);
+  });
+});
+
+test("a delayed policy read cannot restore a lock after newer settings lifted it", async () => {
+  const session = makeSessionState();
+  const older = bridgeDeferred<Record<string, unknown>>();
+  let first = true;
+  session.effortLocked = true;
+  session.query = {
+    async getSettings() {
+      if (first) {
+        first = false;
+        return older.promise;
+      }
+      return { sources: [], applied: { effort: "low" } };
+    },
+  } as unknown as SessionState["query"];
+  const events = await captureBridgeEventsAsync(async () => {
+    const held = refreshSessionEffort(session);
+    await refreshSessionEffort(session);
+    older.resolve({
+      sources: [{ source: "policySettings", settings: { lockedEffortLevel: "high" } }],
+      applied: { effort: "high" },
+    });
+    await held;
+  });
+  assert.equal(session.effortLocked, false);
+  assert.deepEqual(
+    configPublications(events, "effortLocked").map((e) => (e.update as { value: boolean }).value),
+    [false],
+  );
+  assert.deepEqual(
+    configPublications(events, "effortLevel").map((e) => (e.update as { value: string }).value),
+    ["low"],
+  );
+});
+
 test("effort commands apply the target native flags and publish independently observed levels including reset, refusal and recovery", async () => {
   await withCommandTargets(async (target, peer) => {
     controlModel(target);

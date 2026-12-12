@@ -91,6 +91,28 @@ fn original_control_fixture() -> (App, CommandReceiver) {
     (app, commands)
 }
 
+#[test]
+fn managed_effort_explains_unavailable_choices_and_blocks_reset_and_explicit_levels() {
+    let (mut app, mut commands) = original_control_fixture();
+    update(
+        &mut app,
+        model::SessionUpdate::ConfigOptionUpdate(model::ConfigOptionUpdate {
+            option_id: "effortLocked".into(),
+            value: json!(true),
+        }),
+    );
+    app.input.set_text("/effort ");
+    let state = requested_slash_state(&app).unwrap();
+    assert!(state.candidates.is_empty());
+    assert!(state.placeholder.unwrap().contains("organization"));
+    for command in ["/effort reset", "/effort low"] {
+        submit(&mut app, command);
+        no_command(&mut commands);
+        assert_eq!(app.status, AppStatus::Ready);
+        assert_original_controls(&app);
+    }
+}
+
 async fn follow_acknowledged_mode(app: &mut App, commands: &mut CommandReceiver) {
     let confirmed = app.session_runtime.mode.as_ref().unwrap();
     assert_eq!(confirmed.current_mode_id, "plan");

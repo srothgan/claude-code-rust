@@ -742,7 +742,7 @@ fn step_mode(app: &mut App, step: Step) -> bool {
 /// Moves to the adjacent effort level the current model supports, stopping at
 /// the lowest and highest level. An unknown current effort requests nothing.
 fn step_effort(app: &mut App, step: Step) -> bool {
-    if !session_controls_ready(app) {
+    if app.effort_locked() || !session_controls_ready(app) {
         return false;
     }
     let Some(current) = app.session_effort() else {

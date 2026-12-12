@@ -1,8 +1,8 @@
-import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import { EFFORT_LEVELS, type EffortLevel } from "../types.js";
-import { emitSessionUpdate } from "./events.js";
+import { emitEffortRestriction, emitSessionUpdate } from "./events.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
-import { readAppliedSettings, type AppliedSettingsRead } from "./query_settings.js";
+import { appliedSettings, readQuerySettings } from "./query_settings.js";
+import { asRecordOrNull } from "./shared.js";
 import type { SessionState } from "./session_lifecycle.js";
 import { SessionObservations } from "./session_observations.js";
 
@@ -13,10 +13,6 @@ export function isEffortLevel(value: unknown): value is EffortLevel {
 function resolvedEffort(value: unknown): EffortLevel | null {
   if (value === null || isEffortLevel(value)) return value;
   throw new Error("The Agent SDK did not report a valid applied effort level.");
-}
-
-export async function readSessionEffort(query: Query): Promise<EffortLevel | null> {
-  return resolvedEffort((await readAppliedSettings(query)).effort);
 }
 
 export function emitEffortConfigOptionUpdate(sessionId: string, effort: EffortLevel | null): void {
@@ -36,22 +32,52 @@ export function observeSessionEffort(session: SessionState, value: unknown): voi
   emitEffortConfigOptionUpdate(session.sessionId, value);
 }
 
-export function beginSessionEffortRead(session: SessionState): () => boolean {
-  return observations.begin(session);
+// Init may supersede the applied level without reporting anything about policy.
+const policyObservations = new SessionObservations();
+
+function observePolicy(session: SessionState, settings: Record<string, unknown>): void {
+  if (!Array.isArray(settings.sources)) return;
+  const policy = settings.sources
+    .map(asRecordOrNull)
+    .find((row) => row?.source === "policySettings");
+  const level = asRecordOrNull(policy?.settings)?.lockedEffortLevel;
+  const locked = isEffortLevel(level) && level !== "max";
+  if (locked === !!session.effortLocked) return;
+  session.effortLocked = locked;
+  emitEffortRestriction(session);
+}
+
+export async function checkEffortPolicy(session: SessionState): Promise<void> {
+  const current = policyObservations.begin(session);
+  const settings = await readQuerySettings(session.query);
+  if (!current()) throw new Error("Session settings changed. Try again.");
+  observePolicy(session, settings);
+  if (session.effortLocked) throw new Error("Your organization controls session effort.");
+}
+
+export function beginSessionEffortRead(
+  session: SessionState,
+  settings = readQuerySettings(session.query),
+) {
+  return {
+    settings,
+    current: observations.begin(session),
+    policyCurrent: policyObservations.begin(session),
+  };
 }
 
 export async function refreshSessionEffort(
   session: SessionState,
-  read?: AppliedSettingsRead,
+  read = beginSessionEffortRead(session),
 ): Promise<boolean> {
   const sessionId = session.sessionId;
-  const current = read?.current ?? observations.begin(session);
+  const { current, policyCurrent } = read;
   let verified = false;
   let effort: EffortLevel | null = null;
   try {
-    effort = read
-      ? resolvedEffort((await read.applied).effort)
-      : await readSessionEffort(session.query);
+    const settings = await read.settings;
+    if (policyCurrent()) observePolicy(session, settings);
+    effort = resolvedEffort(appliedSettings(settings).effort);
     verified = true;
   } catch (error) {
     bridgeLogger.warn({

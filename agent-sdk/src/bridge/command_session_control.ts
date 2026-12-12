@@ -14,7 +14,7 @@ import { dispatchCancelTurnCommand } from "./command_dispatch.js";
 import { beginFastModeRead, emitFastModeUpdate } from "./error_classification.js";
 import { emitSessionUpdate, slashError, writeEvent } from "./events.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
-import { refreshSessionEffort } from "./effort.js";
+import { checkEffortPolicy, refreshSessionEffort } from "./effort.js";
 import { refreshSessionModel } from "./session_model.js";
 import { readQuerySettings } from "./query_settings.js";
 import { asRecordOrNull } from "./shared.js";
@@ -322,6 +322,7 @@ async function setEffort(
         !model.supported_effort_levels.includes(command.effort))
     )
       throw new Error("Choose an effort level supported by the current model.");
+    await checkEffortPolicy(session);
     await deps.applySessionEffort(
       session.query,
       command.effort,

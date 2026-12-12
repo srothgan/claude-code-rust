@@ -88,7 +88,7 @@ import {
 } from "./error_classification.js";
 import { mapAvailableModels, resolveCurrentModel, currentModelsEqual } from "./model_metadata.js";
 import { shouldEmitStartupAuthRequiredForAccount } from "./account_metadata.js";
-import { readAppliedSettings } from "./query_settings.js";
+import { appliedSettings, readQuerySettings } from "./query_settings.js";
 import type { McpAuthMonitorHandle } from "./mcp_monitor.js";
 import { closeSideQuestions } from "./side_questions.js";
 
@@ -168,6 +168,7 @@ export type SessionState = {
   mainAgentResponse?: MainAgentResponse;
   /** The API response ID of the last top-level response whose stream began. */
   lastStreamedResponseId?: string;
+  effortLocked?: boolean;
   ultracode?: import("../types.js").UltracodeSnapshot;
   sessionId: string;
   cwd: string;
@@ -570,6 +571,7 @@ export async function createSession(params: {
   }
 
   let queryHandle: Query;
+  let effortLocked: boolean;
   bridgeLogger.info({
     target: LOG_TARGETS.APP_SESSION,
     eventName: "session_create_started",
@@ -592,10 +594,13 @@ export async function createSession(params: {
     },
   });
   try {
-    const { effective: resolvedSettings } = await resolveSettings({
+    const { effective: resolvedSettings, sources } = await resolveSettings({
       cwd: params.cwd,
       settingSources: DEFAULT_SETTING_SOURCES,
     });
+    effortLocked = sources.some(
+      (source) => source.source === "managed" && source.settings.lockedEffortLevel !== undefined,
+    );
     queryHandle = query({
       prompt: input,
       options: buildQueryOptions({
@@ -606,6 +611,7 @@ export async function createSession(params: {
         resumeDropsTurn: params.resumeDropsTurn,
         forkSession: params.forkSession,
         launchSettings: params.launchSettings,
+        effortLocked,
         resolvedSettings,
         provisionalSessionId,
         input,
@@ -652,6 +658,7 @@ export async function createSession(params: {
     supportsBypassPermissionsMode,
     fastModeState: "off",
     query: queryHandle,
+    effortLocked,
     input,
     connected: false,
     ...(params.deferConnect ? { deferConnect: true } : {}),
@@ -780,13 +787,14 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
       ]);
       // One applied-settings read serves Ultracode, model and effort. Each guard starts with the
       // read, so a streamed init that lands while it is in flight still wins.
-      const applied = readAppliedSettings(session.query);
+      const settings = readQuerySettings(session.query);
+      const applied = settings.then(appliedSettings);
       applied.catch(() => {
         // Each consumer reports its own verification failure.
       });
       const ultracodeRead = { applied, current: beginUltracodeRead(session) };
       const modelRead = { applied, current: beginSessionModelRead(session) };
-      const effortRead = { applied, current: beginSessionEffortRead(session) };
+      const effortRead = beginSessionEffortRead(session, settings);
       await refreshUltracode(session, session.connected, ultracodeRead);
       if (session.closing || session.startupFailure) {
         return;
@@ -984,6 +992,7 @@ type QueryOptionsBuilderParams = {
   cwd: string;
   pluginPaths?: string[];
   resolvedSettings: Settings;
+  effortLocked?: boolean;
   resume?: string;
   resumeSessionAt?: string;
   resumeDropsTurn?: string;
@@ -1107,7 +1116,9 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
     settings,
     ...(params.launchSettings.model !== undefined ? { model: params.launchSettings.model } : {}),
     ...permissionModeOptions,
-    ...(params.launchSettings.effort !== undefined ? { effort: params.launchSettings.effort } : {}),
+    ...(!params.effortLocked && params.launchSettings.effort !== undefined
+      ? { effort: params.launchSettings.effort }
+      : {}),
     ...(params.launchSettings.agent !== undefined ? { agent: params.launchSettings.agent } : {}),
     ...buildLaunchQueryOptions(params.launchSettings, params),
     mcpServersDelivery: delivery,

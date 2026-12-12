@@ -173,6 +173,30 @@ async fn shift_arrows_and_shift_tab_cycle_modes_in_both_directions() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn managed_effort_blocks_shortcuts_until_policy_lifts_without_changing_model_support() {
+    let (mut app, mut commands) = session_app();
+    for locked in [true, false] {
+        handle_client_event(
+            &mut app,
+            session_update(model::SessionUpdate::ConfigOptionUpdate(model::ConfigOptionUpdate {
+                option_id: "effortLocked".into(),
+                value: serde_json::json!(locked),
+            })),
+        );
+        dispatch(&mut app, |app| shift(app, KeyCode::Up)).await;
+        if locked {
+            dispatch(&mut app, |app| shift(app, KeyCode::Down)).await;
+            assert!(commands.try_recv().is_err());
+            assert_eq!(app.status, AppStatus::Ready);
+        } else {
+            assert_eq!(received(&mut commands).await, effort_request("max"));
+        }
+        assert_eq!(app.session_effort(), Some(EffortLevel::High));
+        assert_composer_intact(&app);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn shift_up_and_down_step_through_supported_effort_levels_and_stop_at_the_ends() {
     let (mut app, mut commands) = session_app();
     for (key, old, target) in [

@@ -722,6 +722,9 @@ fn handle_config_option_update(app: &mut App, config: model::ConfigOptionUpdate)
         serde_json::Value::Object(_) => "object",
     };
     app.session_runtime.config_options.insert(option_id.clone(), value);
+    if option_id == "effortLocked" && app.slash.is_visible() {
+        super::slash::sync_with_cursor(app);
+    }
     tracing::debug!(
         target: crate::logging::targets::APP_CONFIG,
         event_name = "config_option_update_applied",
