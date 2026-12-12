@@ -724,6 +724,18 @@ export async function createSession(params: {
   return session;
 }
 
+function endConnectedStream(session: SessionState, detail?: string): void {
+  if (session.closing || sessions.get(session.sessionId) !== session) return;
+  sessions.delete(session.sessionId);
+  // closeSession waits for this consumer, so let shutdown join the cleanup.
+  trackSessionCloseTask(closeSessionWithLogging(session, { reason: "stream_ended" }));
+  failConnection(
+    detail
+      ? `agent stream failed: ${detail}`
+      : "The agent session ended unexpectedly. Resume the conversation to continue.",
+  );
+}
+
 export function startSessionTasks(session: SessionState, requestId?: string): void {
   // In stream-input mode the SDK may defer init until input arrives.
   // Trigger initialization explicitly so the Rust UI can receive `connected`
@@ -864,7 +876,9 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
         resetMainAgentActivity(session);
         flushPendingWorkerShutdown(session);
       }
-      if (!session.connected && !session.startupFailure) {
+      if (session.connected) {
+        endConnectedStream(session);
+      } else if (!session.startupFailure && !session.closing) {
         bridgeLogger.error({
           target: LOG_TARGETS.APP_SESSION,
           eventName: "session_stream_ended_before_connect",
@@ -880,7 +894,19 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
       }
     } catch (error) {
       resetMainAgentActivity(session);
-      if (session.startupFailure) {
+      if (session.startupFailure || session.closing) {
+        return;
+      }
+      if (session.connected) {
+        // SDK 0.3.346 can wrap the last result (including assistant text)
+        // in an error_result exception when the process subsequently exits.
+        const detail =
+          asRecordOrNull(error)?.errorClass === "error_result"
+            ? undefined
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        endConnectedStream(session, detail);
         return;
       }
       const message = error instanceof Error ? error.message : String(error);

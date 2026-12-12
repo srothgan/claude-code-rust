@@ -1022,12 +1022,15 @@ test("each invalidation immediately clears its own thinking and permits only leg
     }
   }
 });
-test("query EOF or throw clears delivered thinking without a terminal frame or manual invalidation", async () => {
-  for (const throws of [false, true]) {
+test("query EOF or throw clears thinking and retires the disconnected session", async () => {
+  for (const exit of ["eof", "transport", "error_result"]) {
     const session = makeSessionState();
+    session.sessionId = "disconnected-query";
+    sessions.set(session.sessionId, session);
     const frames = new AsyncQueue<import("@anthropic-ai/claude-agent-sdk").SDKMessage>();
     const thinking = bridgeDeferred<void>();
     session.query = {
+      close: () => frames.close(),
       initializationResult: async () => ({
         models: [],
         agents: [],
@@ -1045,7 +1048,17 @@ test("query EOF or throw clears delivered thinking without a terminal frame or m
       }),
       async *[Symbol.asyncIterator]() {
         for await (const frame of frames) yield frame;
-        if (throws) throw new Error("OWNED-STREAM-CAUSE");
+        if (exit === "transport") throw new Error("OWNED-STREAM-CAUSE");
+        if (exit === "error_result") {
+          yield {
+            type: "result",
+            subtype: "success",
+            is_error: true,
+            result: "REPEATED-ASSISTANT-TEXT",
+            permission_denials: [{ auto_mode_unchecked: "no_verdict" }],
+          };
+          throw Object.assign(new Error("REPEATED-ASSISTANT-TEXT"), { errorClass: "error_result" });
+        }
       },
     } as unknown as import("@anthropic-ai/claude-agent-sdk").Query;
     const events = await captureBridgeEventsAsync(
@@ -1096,10 +1109,14 @@ test("query EOF or throw clears delivered thinking without a terminal frame or m
       { session_id: session.sessionId, phase: "thinking" },
       { session_id: session.sessionId, phase: "working" },
     ]);
-    if (throws) {
-      const failures = events.filter((event) => event.event === "connection_failed");
-      assert.equal(failures.length, 1);
+    assert.equal(sessions.has(session.sessionId), false);
+    const failures = events.filter((event) => event.event === "connection_failed");
+    assert.equal(failures.length, 1);
+    if (exit === "transport") {
       assert.ok(String(failures[0]?.message).includes("OWNED-STREAM-CAUSE"));
+    } else if (exit === "error_result") {
+      assert.equal(events.filter((event) => event.event === "turn_error").length, 1);
+      assert.doesNotMatch(JSON.stringify(events), /REPEATED-ASSISTANT-TEXT/);
     }
   }
 });
@@ -6912,6 +6929,85 @@ test("handleSdkMessage uses assistant and result as correlation fallbacks and fo
       queued_turn_count: 2,
     },
   ]);
+});
+
+test("unchecked actions explain failure without treating the assistant reply as an API error", () => {
+  for (const [reason, explanation] of [
+    ["no_check_in_session", /unavailable in this session/],
+    ["no_verdict", /no decision/],
+    ["nobody_to_ask", /no reviewer/],
+    ["future_reason", /permission check/],
+  ] as const) {
+    const session = makeSessionState();
+    const text = "Please run /login to check your quota.";
+    const events = captureBridgeEvents(() => {
+      handleSdkMessage(session, {
+        type: "assistant",
+        uuid: "reply",
+        parent_tool_use_id: null,
+        message: { id: "response", role: "assistant", content: [{ type: "text", text }] },
+      } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+      handleResultMessage(session, {
+        subtype: "success",
+        is_error: true,
+        result: text,
+        queued_turn_count: 1,
+        permission_denials: [...Array(256).fill(null), { auto_mode_unchecked: reason }],
+      });
+      handleResultMessage(session, { subtype: "success", result: "next" });
+    });
+    const outcomes = events.filter((e) => e.event === "turn_error" || e.event === "turn_complete");
+    assert.deepEqual(
+      outcomes.map((e) => e.event),
+      ["turn_error", "turn_complete"],
+    );
+    assert.match(String(outcomes[0]?.message), explanation);
+    assert.equal(outcomes[0]?.error_kind, "other");
+    assert.equal(outcomes[0]?.queued_turn_count, 1);
+    assert.equal(
+      events.some((e) => e.event === "auth_required"),
+      false,
+    );
+    const replies = events.flatMap((event) => {
+      const update = event.update as { type?: string; content?: unknown } | undefined;
+      return update?.type === "agent_message_chunk" ? [update.content] : [];
+    });
+    assert.deepEqual(replies, [{ type: "text", text }]);
+    assert.doesNotMatch(String(outcomes[0]?.message), /quota/);
+    session.input.close();
+  }
+});
+
+test("API errors and successful retries keep their outcomes despite earlier unchecked actions", () => {
+  const session = makeSessionState();
+  const result = {
+    subtype: "success",
+    permission_denials: [{ auto_mode_unchecked: "no_check_in_session" }],
+  };
+  const events = captureBridgeEvents(() => {
+    handleResultMessage(session, {
+      ...result,
+      is_error: true,
+      terminal_reason: "api_error",
+      result: "API quota exceeded",
+    });
+    handleResultMessage(session, { ...result, is_error: false, result: "Finished" });
+  });
+  assert.deepEqual(
+    events.filter((e) => e.event === "turn_error" || e.event === "turn_complete"),
+    [
+      {
+        event: "turn_error",
+        session_id: session.sessionId,
+        message: "API quota exceeded",
+        error_kind: "plan_limit",
+        sdk_result_subtype: "success",
+        terminal_reason: "api_error",
+      },
+      { event: "turn_complete", session_id: session.sessionId },
+    ],
+  );
+  session.input.close();
 });
 
 test("permission denials fail only the denied open tool once before completion and preserve denied terminal and unrelated results", () => {

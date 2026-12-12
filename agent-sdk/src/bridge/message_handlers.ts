@@ -1505,6 +1505,27 @@ export function userMessageUuids(message: Record<string, unknown>): string[] {
   return uuids;
 }
 
+// The SDK leaves the final assistant reply in result when an unchecked action
+// fails the turn. Even denials without a visible tool can explain that failure.
+function uncheckedActionError(denials: unknown): string | undefined {
+  if (!Array.isArray(denials)) return undefined;
+  for (const denial of denials) {
+    const reason = trimmedStringField(asRecordOrNull(denial) ?? {}, "auto_mode_unchecked");
+    if (!reason) continue;
+    switch (reason) {
+      case "no_check_in_session":
+        return "An action was blocked because automatic review is unavailable in this session.";
+      case "no_verdict":
+        return "An action was blocked because automatic review returned no decision.";
+      case "nobody_to_ask":
+        return "An action required approval, but no reviewer was available.";
+      default:
+        return "An action was blocked because its permission check could not be completed.";
+    }
+  }
+  return undefined;
+}
+
 function reconcileResultPermissionDenials(
   session: SessionState,
   message: Record<string, unknown>,
@@ -1717,8 +1738,6 @@ export function handleResultMessage(session: SessionState, message: Record<strin
   const queuedTurnCount = nonNegativeIntegerField(message, "queued_turn_count");
 
   const subtype = typeof message.subtype === "string" ? message.subtype : "";
-  // SDKResultSuccess also carries API failures: is_error marks the result
-  // text as an error, and terminal_reason describes how the turn ended.
   if (subtype === "success" && message.is_error !== true && terminalReason !== "api_error") {
     session.lastAssistantError = undefined;
     finalizeOpenToolCalls(session, "completed");
@@ -1731,10 +1750,15 @@ export function handleResultMessage(session: SessionState, message: Record<strin
     return;
   }
 
+  const unchecked =
+    subtype === "success" && terminalReason !== "api_error" && !session.lastAssistantError
+      ? uncheckedActionError(message.permission_denials)
+      : undefined;
+  const resultText = unchecked ?? message.result;
   const errors =
     subtype === "success"
-      ? typeof message.result === "string" && message.result.trim().length > 0
-        ? [message.result]
+      ? typeof resultText === "string" && resultText.trim().length > 0
+        ? [resultText]
         : []
       : Array.isArray(message.errors) && message.errors.every((entry) => typeof entry === "string")
         ? (message.errors as string[])
