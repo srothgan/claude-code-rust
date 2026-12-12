@@ -52,6 +52,8 @@ A replay writes at most the scrollback limit of committed rows, taken from the e
 
 ## Transcript reading
 
+The terminal session owns the scrollback cap, insertion progress and confirmed history IDs. During replay, the reader uses the full retained layout to find its position. Entering or leaving reading mode preserves any replay already in progress. `Ctrl+L` redraws the mutable viewport without writing committed history again.
+
 Reading position is anchored to retained content so the same passage can be found after reflow. [Replay workflow tests](https://github.com/srothgan/claude-code-rust/blob/main/tests/support/terminal_replay_audit.rs)
 
 ## `/copy`
@@ -83,6 +85,8 @@ A saved subagent can outlive the live task that created it. The session owns dis
 Stop requests capture session, task, expected run and request identity. Immediately before calling the SDK, the bridge verifies the expected run still matches and the task is a running local agent. An acknowledgement confirms dispatch, not a stopped outcome; lifecycle events own the outcome. The SDK's `stopTask(task_id)` cannot atomically target a particular run after dispatch. [Stop dispatch](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/subagents.ts)
 
 ## Session title
+
+Status matches each rename or generated title to the session and request ID of its write. A failed rename leaves the draft in the open dialog. Title reads and recent-session listings refresh the displayed data independently, so a failed refresh cannot undo a successful write. [Status tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/config/status_usage_tests.rs)
 
 Renaming appends to the SDK transcript. The Status row checks whether that session has a saved transcript before offering a rename. Project-directory resolution also supplies the memory-file row. [Project-path and transcript fixtures](https://github.com/srothgan/claude-code-rust/blob/main/src/env/claude_paths/audit_tests.rs) [SDK title tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_title.test.ts)
 

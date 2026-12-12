@@ -97,6 +97,7 @@ fn client_event_family(event: &ClientEvent) -> ClientEventFamily {
         | ClientEvent::AuthRequired { .. }
         | ClientEvent::SessionResumeFailed { .. }
         | ClientEvent::SessionReplaced { .. }
+        | ClientEvent::SessionTitleResult { .. }
         | ClientEvent::SessionListing(_)
         | ClientEvent::ServiceStatus { .. }
         | ClientEvent::AuthCompleted { .. }

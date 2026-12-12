@@ -93,6 +93,7 @@ export async function renameSession(id, title, options = {}) {
     failRename = false;
     throw new Error("session file is read-only");
   }
+  if (process.env.TITLE_REFRESH_FAIL) failNextRead = true;
   save(id, title, options.dir);
   fs.appendFileSync(process.env.RENAME_JOURNAL, title + "\n");
 }
@@ -101,6 +102,7 @@ export async function getSessionMessages() {
   return [];
 }
 export async function listSessions() {
+  if (process.env.TITLE_REFRESH_FAIL && phase.startsWith("rename:")) throw new Error("list failed");
   return [
     {
       sessionId: process.env.TITLE_SESSION,

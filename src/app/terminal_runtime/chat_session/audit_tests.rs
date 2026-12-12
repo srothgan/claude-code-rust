@@ -217,6 +217,9 @@ fn permission_requires_fresh_input_after_change_failure_and_clipping() {
     f.io.fail_on(None);
     press(&mut f.app, KeyCode::PageUp);
     f.settle();
+    redraw(&mut f);
+    f.settle();
+    assert_pending(&mut request);
     assert!(f.app.chat_render.viewport.is_reading());
     let rows = f.io.screen_rows().join(" ");
     for part in ["projectSettings", "Bash(git", "Read(/owned/shared/**)", "build always"] {
@@ -584,7 +587,7 @@ fn cooperative_read_preparation_keeps_input_usable_and_delivers_one_preview() {
             crate::app::finalize_pending_paste_event(&mut f.app);
             assert!(f.session.needs_draw(&f.app, &prepared));
             f.session
-                .draw_incremental(&mut f.app, (80, 20), 80, 20, &prepared, excluded.clone())
+                .draw_incremental(&mut f.app, super::TerminalSnapshot::new(80, 20), &prepared, None, excluded.clone())
                 .unwrap();
             assert_eq!(f.app.input.text(), "DRAFT_DURING_PREPARATION");
             let area = f.session.terminal.rendered_area();
@@ -599,7 +602,7 @@ fn cooperative_read_preparation_keeps_input_usable_and_delivers_one_preview() {
             assert!(f.session.has_pending_work());
             edited = true;
         } else if f.session.needs_draw(&f.app, &prepared) {
-            f.session.draw_incremental(&mut f.app, (80, 20), 80, 20, &prepared, excluded).unwrap();
+            f.session.draw_incremental(&mut f.app, super::TerminalSnapshot::new(80, 20), &prepared, None, excluded).unwrap();
         }
         if !f.session.has_pending_work() {
             break;
@@ -668,7 +671,7 @@ fn replay_backpressure_delivers_same_id_continuations_in_source_order() {
             let blocked = f.session.prepare_rows(&mut f.app, 80, &excluded, history, &control).unwrap();
             assert!(blocked.rows().is_empty());
         }
-        f.session.draw_incremental(&mut f.app, (80, 20), 80, 20, &rows, excluded).unwrap();
+        f.session.draw_incremental(&mut f.app, super::TerminalSnapshot::new(80, 20), &rows, None, excluded).unwrap();
         if !f.session.has_pending_work() {
             break;
         }
@@ -1429,8 +1432,7 @@ fn reading_mode_shows_the_conversation_a_capped_replay_left_out() {
     assert_eq!(occurrences(&f.live(), "ITEM_000"), 1, "{:?}", f.live());
 }
 
-#[test]
-fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_above() {
+fn long_connection() -> SessionFixture {
     use crate::agent::model::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
     let chunk = |text: String| ContentChunk::new(ContentBlock::Text(TextContent::new(text)));
     let history = (0..200)
@@ -1467,13 +1469,101 @@ fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_ab
             history_updates: history,
         },
     );
+    f
+}
+
+fn replay_step(f: &mut SessionFixture) {
+    f.session.apply_rebuild(&mut f.app);
+    f.session.update_with_budget(&mut f.app, Some(std::time::Duration::ZERO)).unwrap();
+    crate::app::inline_interactions::finish_frame(&mut f.app, true);
+}
+
+fn redraw(f: &mut SessionFixture) {
+    press_composer_key(
+        &mut f.app,
+        crossterm::event::KeyCode::Char('l'),
+        crossterm::event::KeyModifiers::CONTROL,
+    );
+}
+
+#[test]
+fn redraw_preserves_committed_history_live_reply_and_draft() {
+    let mut f = SessionFixture::new(80, 20);
+    items(&mut f);
+    f.message("LIVE_REPLY");
+    f.app.bind_active_turn_assistant(200);
+    f.app.status = AppStatus::Running;
+    f.app.input.set_text("EDITING");
+    f.app.input.set_cursor(0, 3);
     f.settle();
     let history = f.history();
+    for _ in 0..3 {
+        redraw(&mut f);
+        f.settle();
+        assert_eq!(occurrences(&f.history(), "ITEM_000"), 1);
+        assert_eq!(f.history(), history);
+        assert_eq!(occurrences(&f.live(), "LIVE_REPLY"), 1);
+        assert_eq!(f.app.input.cursor(), (0, 3));
+        assert_eq!(occurrences(&f.io.screen_rows(), "EDITING"), 1);
+    }
+    for n in 0..200 {
+        assert_eq!(occurrences(&history, &format!("ITEM_{n:03}")), 1);
+    }
+}
+
+#[test]
+fn reader_and_redraw_preserve_shell_and_capped_replay_at_each_stage() {
+    use crossterm::event::KeyCode;
+    for stage in 0..3 {
+        let mut f = long_connection();
+        replay_step(&mut f);
+        if stage == 1 {
+            for _ in 0..500 {
+                if occurrences(&f.history(), SCROLLBACK_CUT) > 0 {
+                    break;
+                }
+                replay_step(&mut f);
+            }
+            assert_eq!(occurrences(&f.history(), SCROLLBACK_CUT), 1);
+            assert!(f.session.has_pending_work());
+        } else if stage == 2 {
+            f.settle();
+        }
+        press_composer_key(&mut f.app, KeyCode::PageUp, crossterm::event::KeyModifiers::NONE);
+        replay_step(&mut f);
+        assert!(f.app.chat_render.viewport.is_reading());
+        assert!(!f.live().is_empty());
+        assert_eq!(occurrences(&f.history(), "SHELL_OUTPUT"), 1, "stage {stage}");
+        redraw(&mut f);
+        f.settle();
+        for _ in 0..100 {
+            if occurrences(&f.live(), "ASK_000") == 1 {
+                break;
+            }
+            f.press(KeyCode::PageUp);
+        }
+        assert_eq!(occurrences(&f.live(), "ASK_000"), 1);
+        f.follow();
+        assert!(!f.app.chat_render.viewport.is_reading());
+        assert_long_history(&f);
+    }
+}
+
+fn assert_long_history(f: &SessionFixture) {
+    let history = f.history();
     assert_eq!(history.first().map(String::as_str), Some("SHELL_OUTPUT"), "{history:?}");
+    assert_eq!(occurrences(&history, SCROLLBACK_CUT), 1);
     let start = history.iter().position(|row| row.contains(SCROLLBACK_CUT)).expect("cut notice");
     assert_eq!(history.len() - start, 100, "{history:?}");
     assert_eq!(occurrences(&history, "ANSWER_199"), 1);
     assert_eq!(occurrences(&history, "ASK_000"), 0);
+}
+
+#[test]
+fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_above() {
+    let mut f = long_connection();
+    f.settle();
+    assert_long_history(&f);
 }
 
 #[test]

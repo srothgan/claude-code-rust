@@ -20,6 +20,7 @@ fn rename_availability_keeps_draft_reason_and_permitted_controls_inside_the_moda
         }));
         if generating {
             app.config.pending_session_title_change = Some(PendingSessionTitleChangeState {
+                request_id: "title-request".into(),
                 session_id: "overlay-session".into(),
                 kind: PendingSessionTitleChangeKind::Generate,
             });

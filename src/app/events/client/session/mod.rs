@@ -66,6 +66,9 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
             );
             refresh_session_snapshots(app);
         }
+        ClientEvent::SessionTitleResult { session_id, request_id, error } => {
+            session::handle_session_title_result(app, &session_id, &request_id, error);
+        }
         ClientEvent::SessionListing(result) => session::handle_session_listing(app, result),
         ClientEvent::AuthRequired { method_name, method_description } => {
             session::handle_auth_required_event(app, method_name, method_description);
@@ -82,9 +85,7 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
         ClientEvent::AuthCompleted { conn } => {
             session::handle_auth_completed_event(app, &conn);
         }
-        ClientEvent::LogoutCompleted => {
-            session::handle_logout_completed_event(app);
-        }
+        ClientEvent::LogoutCompleted => session::handle_logout_completed_event(app),
         ClientEvent::StatusSnapshotReceived { session_id, account } => {
             apply_status_snapshot(app, &session_id, account);
         }

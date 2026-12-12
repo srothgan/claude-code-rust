@@ -722,18 +722,22 @@ impl AgentConnection {
         &self,
         session_id: String,
         description: String,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<String> {
+        let request_id = uuid::Uuid::new_v4().to_string();
         self.send(CommandEnvelope {
-            request_id: None,
+            request_id: Some(request_id.clone()),
             command: BridgeCommand::GenerateSessionTitle { session_id, description },
-        })
+        })?;
+        Ok(request_id)
     }
 
-    pub fn rename_session(&self, session_id: String, title: String) -> anyhow::Result<()> {
+    pub fn rename_session(&self, session_id: String, title: String) -> anyhow::Result<String> {
+        let request_id = uuid::Uuid::new_v4().to_string();
         self.send(CommandEnvelope {
-            request_id: None,
+            request_id: Some(request_id.clone()),
             command: BridgeCommand::RenameSession { session_id, title },
-        })
+        })?;
+        Ok(request_id)
     }
 
     pub fn set_model(&self, session_id: String, model: String) -> anyhow::Result<()> {

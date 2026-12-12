@@ -3821,6 +3821,7 @@ fn conversation_reset_mounts_a_fresh_transcript_without_dropping_session_invento
     app.sdk_inventory.available_agents = vec![model::AvailableAgent::new("reviewer", "Reviews")];
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
+            request_id: "title-request".into(),
             session_id: "test-session".to_owned(),
             kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });

@@ -48,6 +48,7 @@ pub enum PendingSessionTitleChangeKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingSessionTitleChangeState {
+    pub request_id: String,
     pub session_id: String,
     pub kind: PendingSessionTitleChangeKind,
 }
@@ -322,7 +323,7 @@ impl ConfigState {
     }
 
     /// The rename dialog confirms only for a saved session with no title
-    /// change in flight: a pending generation would claim the rename's result.
+    /// change in flight.
     #[must_use]
     pub fn session_rename_confirmable(&self) -> bool {
         self.session_transcript == Some(SessionTranscriptState::Saved)

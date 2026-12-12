@@ -382,6 +382,10 @@ test("title lifecycle reads and Status mutations target the selected project and
       await bridge.readUntil(
         (event) => event.event === "sessions_listed" && event.request_id === "status-generate",
       );
+      assert.deepEqual(
+        bridge.events.slice(start).filter((event) => event.event === "session_title_result"),
+        [{ event: "session_title_result", session_id: SESSION_ID, request_id: "status-generate" }],
+      );
       assertTitles(bridge.events.slice(start), SESSION_ID, "Generated name");
       assert.equal(bridge.title(), "Generated name");
       start = bridge.events.length;
@@ -487,6 +491,43 @@ test("startup refusal cannot rename a saved title across construction, initializ
     } finally {
       await bridge.close();
     }
+  }
+});
+
+test("title writes settle independently of a failed refresh and an explicit retry", async () => {
+  const bridge = startLaunchBridge({ RENAME_FAIL: "1", TITLE_REFRESH_FAIL: "1" });
+  try {
+    bridge.send({ command: "resume_session", session_id: SESSION_ID, request_id: "resume" });
+    await bridge.readUntil((event) => event.event === "connected");
+    const rename = { command: "rename_session", session_id: SESSION_ID, title: "Retried name" };
+    bridge.send({ ...rename, request_id: "first" });
+    await bridge.readUntil(
+      (event) => event.event === "session_title_result" && event.request_id === "first",
+    );
+    bridge.send({ ...rename, request_id: "second" });
+    await bridge.readUntil(
+      (event) => event.event === "sessions_list_failed" && event.request_id === "second",
+    );
+    const results = bridge.events.filter((event) => event.event === "session_title_result");
+    assert.equal(results.length, 2);
+    assert.equal(results[0].request_id, "first");
+    assert.match(String(results[0].error), /read-only/);
+    assert.deepEqual(results[1], {
+      event: "session_title_result",
+      session_id: SESSION_ID,
+      request_id: "second",
+    });
+    assert.equal(bridge.title(), "Retried name");
+    assert.ok(
+      bridge.events.some(
+        (event) =>
+          (event.update as Envelope | undefined)?.type === "system_notice_update" &&
+          (event.update as Envelope).severity === "warning",
+      ),
+    );
+    assert.ok(!bridge.events.some((event) => event.event === "slash_error"));
+  } finally {
+    await bridge.close();
   }
 });
 

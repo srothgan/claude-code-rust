@@ -295,7 +295,7 @@ fn execute_app_action(app: &mut App, action: AppAction) -> KeyOutcome {
         }
         AppAction::ClearInputOrQuit => clear_input_or_quit(app).into(),
         AppAction::Redraw => {
-            app.request_chat_visible_rebuild();
+            app.request_chat_mutable_rebuild();
             KeyOutcome::Handled(true)
         }
         AppAction::CancelTurn => handle_turn_control(app).into(),

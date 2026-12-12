@@ -241,6 +241,13 @@ pub(super) async fn handle_bridge_event(
                 .send(ClientEvent::SlashCommandError { session_id: Some(session_id), message })
                 .await;
         }
+        crate::agent::wire::BridgeEvent::SessionTitleResult { session_id, error } => {
+            if let Some(request_id) = request_id {
+                let _ = event_tx
+                    .send(ClientEvent::SessionTitleResult { session_id, request_id, error })
+                    .await;
+            }
+        }
         crate::agent::wire::BridgeEvent::SessionResumeFailed { session_id, message } => {
             if let Some(operation_id) = request_id {
                 let _ = event_tx

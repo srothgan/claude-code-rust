@@ -1401,6 +1401,7 @@ export type BridgeEvent =
       restored_input?: string;
     }
   | { event: "initialized"; result: InitializeResult }
+  | { event: "session_title_result"; session_id: string; error?: string }
   | { event: "sessions_list_failed"; message: string }
   | { event: "sessions_listed"; sessions: SessionListEntry[] }
   | { event: "status_snapshot"; session_id: string; account: AccountInfo }

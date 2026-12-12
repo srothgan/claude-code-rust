@@ -183,6 +183,7 @@ fn session_reset_fixture() -> (App, crate::agent::client::CommandReceiver) {
     app.plugins.last_inventory_refresh_at = Some(Instant::now());
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
+            request_id: "title-request".into(),
             session_id: "old-session".into(),
             kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });
@@ -338,22 +339,28 @@ fn unrelated_slash_command_error_does_not_clear_rewind_target_loading_state() {
 }
 
 #[test]
-fn slash_command_error_for_pending_session_rename_stays_in_config_feedback() {
+fn unrelated_slash_error_cannot_settle_a_title_request() {
     let mut app = make_test_app();
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
-            session_id: "session-1".to_owned(),
-            kind: crate::app::config::PendingSessionTitleChangeKind::Rename {
-                requested_title: Some("Renamed session".to_owned()),
-            },
+            session_id: "test-session".into(),
+            request_id: "title-request".into(),
+            kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });
-
-    handle_client_event(&mut app, slash_command_error("failed to rename session: boom".into()));
-
-    assert!(app.config.pending_session_title_change.is_none());
-    assert_eq!(app.config.last_error.as_deref(), Some("failed to rename session: boom"));
-    assert!(app.config.status_message.is_none());
-    assert!(app.transcript.messages().is_empty());
+    handle_client_event(&mut app, slash_command_error("Unrelated failure".into()));
+    assert!(app.config.title_generation_in_flight());
+    assert!(canonical_messages_contain_text(&app, "Unrelated failure"));
+    handle_client_event(
+        &mut app,
+        ClientEvent::SessionTitleResult {
+            session_id: "test-session".into(),
+            request_id: "title-request".into(),
+            error: Some("generation failed".into()),
+        },
+    );
+    assert!(!app.config.title_generation_in_flight());
+    assert_eq!(app.config.last_error.as_deref(), Some("generation failed"));
+    assert!(!canonical_messages_contain_text(&app, "generation failed"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -540,6 +547,7 @@ fn expired_reload_releases_input_even_while_a_title_change_is_pending() {
     app.turn.pending_command_ack = Some(PendingCommandAck::SkillsAndStylesReload);
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
+            request_id: "title-request".into(),
             session_id: "test-session".into(),
             kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });

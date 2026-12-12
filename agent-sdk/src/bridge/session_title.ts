@@ -1,5 +1,5 @@
 import { getSessionInfo } from "@anthropic-ai/claude-agent-sdk";
-import { emitSessionUpdate } from "./events.js";
+import { emitSessionUpdate, emitSystemNoticeUpdate } from "./events.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 import type { SessionState } from "./session_lifecycle.js";
 
@@ -14,10 +14,16 @@ import type { SessionState } from "./session_lifecycle.js";
  * requests. After /clear the new session id already reports the old title.
  * `customTitle` falls back to the generated title after the first turn.
  */
-export async function emitSessionTitle(session: SessionState): Promise<void> {
+export async function emitSessionTitle(
+  session: SessionState,
+  options?: { afterWrite: boolean },
+): Promise<void> {
   const sessionId = session.sessionId;
   const read = (session.titleReads ?? 0) + 1;
   session.titleReads = read;
+  // A later read, a replacement or a close supersedes both the title and any warning.
+  const current = () =>
+    !session.closing && session.sessionId === sessionId && session.titleReads === read;
   let title: string | undefined;
   try {
     title = (await getSessionInfo(sessionId, { dir: session.cwd }))?.customTitle;
@@ -30,15 +36,16 @@ export async function emitSessionTitle(session: SessionState): Promise<void> {
       sessionId,
       fields: { error_message: error instanceof Error ? error.message : String(error) },
     });
+    if (options?.afterWrite && current()) {
+      emitSystemNoticeUpdate(
+        session,
+        "warning",
+        "Session title saved, but the displayed title could not be refreshed.",
+      );
+    }
     return;
   }
-  // A later read, a replacement or a close while reading supersedes this one.
-  if (
-    title === undefined ||
-    session.closing ||
-    session.sessionId !== sessionId ||
-    session.titleReads !== read
-  ) {
+  if (title === undefined || !current()) {
     return;
   }
   emitSessionUpdate(sessionId, { type: "session_title_update", title });

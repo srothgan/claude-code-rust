@@ -472,10 +472,11 @@ function statusRenameReply(message) {
 // the title `fail-me` injects an SDK failure.
 function renameSession(message) {
   if (message.title === 'fail-me' || !fs.existsSync(transcriptPath())) {
-    send({ event: 'slash_error', session_id: SESSION, message: `failed to rename session: Session ${SESSION} not found` });
+    send({ event: 'session_title_result', request_id: message.request_id, session_id: SESSION, error: `failed to rename session: Session ${SESSION} not found` });
     return;
   }
   fs.appendFileSync(transcriptPath(), `${JSON.stringify({ type: 'custom-title', customTitle: message.title, sessionId: SESSION })}\n`);
+  send({ event: 'session_title_result', request_id: message.request_id, session_id: SESSION });
   send({ event: 'session_update', session_id: SESSION, update: { type: 'session_title_update', title: message.title } });
   send({ event: 'sessions_listed', sessions: [listedSession({ custom_title: message.title })] });
 }
@@ -563,7 +564,10 @@ readline
           mode: null,
           fast_mode_state: 'off',
           fast_mode_disabled_reason: null,
-          history_updates: SCENARIO === 'background-resume' ? [
+          history_updates: SCENARIO === 'capped-reader' ? Array.from({ length: 200 }, (_, i) => [
+            { type: 'user_message_chunk', content: { type: 'text', text: `ASK_${String(i).padStart(3, '0')}` } },
+            { type: 'agent_message_chunk', content: { type: 'text', text: `ANSWER_${String(i).padStart(3, '0')}` } },
+          ]).flat() : SCENARIO === 'background-resume' ? [
             { type: 'user_message_chunk', content: { type: 'text', text: 'Resumed background launch' }, source_message_uuid: 'saved-user' },
             { type: 'tool_call', tool_call: { tool_call_id: 'background-primary', title: 'PRIMARY_TASK', kind: 'execute', status: 'in_progress', content: [], raw_input: { command: 'PRIMARY_TASK' }, locations: [], meta: { claudeCode: { toolName: 'Bash' } } } },
             { type: 'tool_call_update', tool_call_update: { tool_call_id: 'background-primary', fields: { status: 'detached' } } },

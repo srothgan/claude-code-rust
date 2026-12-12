@@ -239,6 +239,8 @@ pub enum ClientEvent {
     LogoutCompleted,
     /// Status snapshot received from bridge (account info).
     StatusSnapshotReceived { session_id: String, account: model::AccountInfo },
+    /// Completion of one Status rename or persisted title generation.
+    SessionTitleResult { session_id: String, request_id: String, error: Option<String> },
     /// Session context window usage received from bridge.
     ContextUsageReceived { session_id: String, percentage: Option<u8> },
     StructuredUsageReceived {
@@ -342,6 +344,7 @@ impl ClientEvent {
             | Self::SkillsAndStylesReloaded { session_id, .. }
             | Self::SkillsAndStylesReloadExpired { session_id, .. }
             | Self::SettingsResultReceived { session_id, .. }
+            | Self::SessionTitleResult { session_id, .. }
             | Self::StatusSnapshotReceived { session_id, .. }
             | Self::ContextUsageReceived { session_id, .. }
             | Self::StructuredUsageReceived { session_id, .. }

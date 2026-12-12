@@ -598,6 +598,11 @@ pub enum BridgeEvent {
         session_id: String,
         message: String,
     },
+    SessionTitleResult {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     SessionResumeFailed {
         session_id: String,
         message: String,
@@ -749,6 +754,7 @@ impl BridgeEvent {
             Self::TurnComplete { .. } => "turn_complete",
             Self::TurnError { .. } => "turn_error",
             Self::SlashError { .. } => "slash_error",
+            Self::SessionTitleResult { .. } => "session_title_result",
             Self::SessionResumeFailed { .. } => "session_resume_failed",
             Self::RuntimeReloadCompleted { .. } => "runtime_reload_completed",
             Self::PluginInventory { .. } => "plugin_inventory",
@@ -798,6 +804,7 @@ impl BridgeEvent {
             | Self::TurnComplete { session_id, .. }
             | Self::TurnError { session_id, .. }
             | Self::SlashError { session_id, .. }
+            | Self::SessionTitleResult { session_id, .. }
             | Self::SessionResumeFailed { session_id, .. }
             | Self::RuntimeReloadCompleted { session_id, .. }
             | Self::PluginInventory { session_id, .. }
@@ -853,6 +860,7 @@ impl BridgeEvent {
             | Self::TurnComplete { .. }
             | Self::TurnError { .. }
             | Self::SlashError { .. }
+            | Self::SessionTitleResult { .. }
             | Self::SessionResumeFailed { .. }
             | Self::RuntimeReloadCompleted { .. }
             | Self::PluginInventory { .. }

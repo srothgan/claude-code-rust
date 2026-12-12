@@ -4,7 +4,6 @@ use super::*;
 use crate::agent::{client::CommandReceiver, wire::BridgeCommand};
 use crate::app::test_support::transcript_region;
 use pretty_assertions::assert_eq;
-use std::collections::BTreeMap;
 
 fn key(app: &mut App, code: KeyCode) {
     handle_terminal_event(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
@@ -47,63 +46,44 @@ fn assert_resume(commands: &mut CommandReceiver, expected: &str) -> String {
 }
 
 #[test]
-fn title_results_associate_requested_and_unrelated_sessions_and_never_report_missing_targets_as_success()
- {
+fn title_changes_ignore_unrelated_listings_and_settle_even_if_refresh_fails() {
     use crate::app::config::{PendingSessionTitleChangeKind, PendingSessionTitleChangeState};
     for generate in [false, true] {
-        for target_present in [false, true] {
-            let mut app = make_test_app();
-            app.config.pending_session_title_change = Some(PendingSessionTitleChangeState {
-                session_id: "requested".into(),
-                kind: if generate {
-                    PendingSessionTitleChangeKind::Generate
-                } else {
-                    PendingSessionTitleChangeKind::Rename {
-                        requested_title: Some("Requested title".into()),
-                    }
-                },
-            });
-            app.config.last_error = Some("previous failure".into());
-            let mut entries = vec![("unrelated", "Independent title")];
-            if target_present {
-                entries.push((
-                    "requested",
-                    if generate { "Generated target title" } else { "Requested title" },
-                ));
-            }
-            listed(&mut app, &entries);
-            let actual = app
-                .recent_sessions
-                .iter()
-                .map(|session| (session.session_id.as_str(), session.custom_title.as_deref()))
-                .collect::<BTreeMap<_, _>>();
-            assert_eq!(actual.get("unrelated"), Some(&Some("Independent title")));
-            if target_present {
-                assert_eq!(
-                    actual.get("requested"),
-                    Some(&Some(if generate {
-                        "Generated target title"
-                    } else {
-                        "Requested title"
-                    }))
-                );
-                assert!(app.config.pending_session_title_change.is_none());
-                assert!(app.config.last_error.is_none());
-                let feedback =
-                    app.config.status_message.as_deref().expect("owning surface success");
-                if generate {
-                    assert!(feedback.to_lowercase().contains("generat"));
-                } else {
-                    assert!(feedback.contains("Requested title"));
-                }
+        let mut app = make_test_app();
+        app.config.pending_session_title_change = Some(PendingSessionTitleChangeState {
+            session_id: "test-session".into(),
+            request_id: "title-request".into(),
+            kind: if generate {
+                PendingSessionTitleChangeKind::Generate
             } else {
-                assert!(
-                    app.config.status_message.is_none(),
-                    "absent target must not report success"
-                );
-            }
-            assert!(app.transcript.messages().is_empty(), "title completion stays out of chat");
+                PendingSessionTitleChangeKind::Rename { requested_title: Some("new".into()) }
+            },
+        });
+        listed(&mut app, &[("test-session", "old")]);
+        assert_eq!(app.recent_sessions[0].custom_title.as_deref(), Some("old"));
+        assert!(app.config.pending_session_title_change.is_some());
+        listed(&mut app, &[("other", "independent")]);
+        assert_eq!(app.recent_sessions[0].session_id, "other");
+        assert!(app.config.pending_session_title_change.is_some());
+        assert!(app.config.status_message.is_none());
+        let result = |session: &str| ClientEvent::SessionTitleResult {
+            session_id: session.into(),
+            request_id: "title-request".into(),
+            error: None,
+        };
+        handle_client_event(&mut app, result("other"));
+        assert!(app.config.pending_session_title_change.is_some());
+        handle_client_event(&mut app, result("test-session"));
+        assert!(app.config.pending_session_title_change.is_none());
+        let success = app.config.status_message.clone().expect("title write succeeded");
+        if !generate {
+            assert!(success.contains("new"));
         }
+        handle_client_event(&mut app, ClientEvent::SessionListing(Err("refresh failed".into())));
+        assert_eq!(app.session_picker.listing_error.as_deref(), Some("refresh failed"));
+        assert_eq!(app.config.status_message, Some(success));
+        assert!(app.config.last_error.is_none());
+        assert!(app.transcript.messages().is_empty());
     }
 }
 

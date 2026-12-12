@@ -318,7 +318,8 @@ impl TerminalTest {
         // These tests check that a replay restores the whole transcript, so they
         // run with the largest scrollback limit. A test that removes this variable
         // runs with the default limit.
-        command.env("CLAUDE_RUST_SCROLLBACK_ROWS", "100000");
+        let limit = if scenario == "capped-reader" { "100" } else { "100000" };
+        command.env("CLAUDE_RUST_SCROLLBACK_ROWS", limit);
         for name in removed_env {
             command.env_remove(name);
         }
@@ -4191,6 +4192,39 @@ mod replay_audit;
 
 #[path = "support/terminal_command_audit.rs"]
 mod command_audit;
+
+#[test]
+fn reading_and_redrawing_a_loaded_session_keeps_only_the_capped_native_history() {
+    let mut test = TerminalTest::start("capped-reader", 0);
+    let offset = test.raw_offset();
+    test.send(b"\x1b[5~");
+    test.wait_region_text(0, "hint", "Reading output");
+    test.send(&b"\x1b[5~".repeat(48));
+    test.wait_region_text(0, "live", "ASK_000");
+    let draw = test.log_offset();
+    test.send(b"\x0c");
+    test.wait_region_text(draw, "live", "ASK_000");
+    test.send(b"\x1b[1;5F");
+    test.wait_until("live viewport with a completed native replay", |test| {
+        !test.screen().contains("Reading output")
+            && test
+                .committed_rows()
+                .is_some_and(|rows| rows.iter().any(|r| r.contains("ANSWER_199")))
+    });
+    let rows = test.committed_rows().expect("committed history");
+    let cuts = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.contains("Earlier messages are not in scrollback"))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert_eq!(cuts.len(), 1, "{rows:?}");
+    assert_eq!(rows.len() - cuts[0], 100, "{rows:?}");
+    assert_eq!(rows.iter().filter(|r| r.contains("ANSWER_199")).count(), 1);
+    assert!(!rows.iter().any(|r| r.contains("ASK_000")));
+    assert!(!test.raw_since(offset).windows(4).any(|w| w == b"\x1b[3J"));
+    test.shutdown();
+}
 
 #[test]
 fn resize_with_the_default_scrollback_limit_keeps_only_the_newest_rows() {

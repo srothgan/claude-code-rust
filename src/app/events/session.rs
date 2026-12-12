@@ -123,10 +123,8 @@ pub(super) fn handle_session_listing(
 
 fn replace_recent_sessions(app: &mut App, sessions: Vec<crate::agent::types::SessionListEntry>) {
     let session_count = sessions.len();
-    let pending_title_change = app.config.pending_session_title_change.take();
     let selected_session_id = crate::app::dialogs::session_picker::selected_session(app)
         .map(|session| session.session_id.clone());
-    let had_pending_title_change = pending_title_change.is_some();
     app.recent_sessions = sessions
         .into_iter()
         .map(|entry| RecentSessionInfo {
@@ -140,35 +138,6 @@ fn replace_recent_sessions(app: &mut App, sessions: Vec<crate::agent::types::Ses
             first_prompt: entry.first_prompt,
         })
         .collect();
-    let mut pending_title_change_resolved = false;
-    if let Some(pending_title_change) = pending_title_change {
-        let renamed_session_present = app
-            .recent_sessions
-            .iter()
-            .any(|session| session.session_id == pending_title_change.session_id);
-        pending_title_change_resolved = renamed_session_present;
-        if renamed_session_present {
-            if matches!(
-                pending_title_change.kind,
-                crate::app::config::PendingSessionTitleChangeKind::Rename { .. }
-            ) && app.config.session_rename_overlay().is_some()
-            {
-                app.config.clear_overlay();
-            }
-            app.config.last_error = None;
-            app.config.status_message = Some(match pending_title_change.kind {
-                crate::app::config::PendingSessionTitleChangeKind::Rename { requested_title } => {
-                    match requested_title {
-                        Some(title) => format!("Renamed session to {title}"),
-                        None => "Cleared session name".to_owned(),
-                    }
-                }
-                crate::app::config::PendingSessionTitleChangeKind::Generate => {
-                    "Generated session title".to_owned()
-                }
-            });
-        }
-    }
     crate::app::dialogs::session_picker::reconcile_selection(app, selected_session_id.as_deref());
     tracing::info!(
         target: crate::logging::targets::APP_SESSION,
@@ -176,8 +145,6 @@ fn replace_recent_sessions(app: &mut App, sessions: Vec<crate::agent::types::Ses
         message = "sessions list applied",
         outcome = "success",
         session_count,
-        had_pending_title_change,
-        pending_title_change_resolved,
     );
 }
 
@@ -368,22 +335,47 @@ fn startup_failure_message(reason: &str) -> &'static str {
     }
 }
 
-pub(super) fn handle_slash_command_error_event(app: &mut App, msg: &str) {
-    if let Some(pending) = app.config.pending_session_title_change.take() {
-        // A failed rename stays in its dialog, with the draft, when it is open.
-        if matches!(pending.kind, crate::app::config::PendingSessionTitleChangeKind::Rename { .. })
-            && app.config.session_rename_overlay().is_some()
-        {
-            app.config.set_overlay_error(msg);
-        } else {
-            app.config.last_error = Some(msg.to_owned());
-            app.config.status_message = None;
-        }
-        app.request_active_surface_repaint();
+pub(super) fn handle_session_title_result(
+    app: &mut App,
+    session_id: &str,
+    request_id: &str,
+    error: Option<String>,
+) {
+    use crate::app::config::PendingSessionTitleChangeKind::{Generate, Rename};
+    let Some(pending) = app
+        .config
+        .pending_session_title_change
+        .take_if(|pending| pending.session_id == session_id && pending.request_id == request_id)
+    else {
         return;
+    };
+    let dialog =
+        matches!(pending.kind, Rename { .. }) && app.config.session_rename_overlay().is_some();
+    if let Some(message) = error {
+        app.config.status_message = None;
+        if dialog {
+            app.config.set_overlay_error(message);
+        } else {
+            app.config.last_error = Some(message);
+        }
+    } else {
+        if dialog {
+            app.config.clear_overlay();
+        }
+        app.config.last_error = None;
+        app.config.status_message = Some(match pending.kind {
+            Rename { requested_title: Some(title) } => format!("Renamed session to {title}"),
+            Rename { requested_title: None } => "Cleared session name".to_owned(),
+            Generate => "Generated session title".to_owned(),
+        });
     }
+    app.request_active_surface_repaint();
+}
+
+pub(super) fn handle_slash_command_error_event(app: &mut App, msg: &str) {
     super::notices::emit_system_notice(app, SystemSeverity::Error, msg);
-    if app.pending_session_resume.is_none() {
+    // Resume and export report failures through their own request-scoped events.
+    if app.pending_session_resume.is_none() && app.history_export.is_none() {
         clear_pending_command(app);
     }
 }
