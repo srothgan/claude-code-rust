@@ -571,6 +571,11 @@ readline
         });
         if (SCENARIO.startsWith('resize-') || SCENARIO.startsWith('background-') || ['native-surfaces', 'permission-after-history', 'replay-code-audit', 'hold-reading-presentation', 'hold-activity-audit'].includes(SCENARIO)) send({ event: 'status_snapshot', session_id: SESSION, account: { subscription_type: 'Fixture subscription' } });
         if (SCENARIO.startsWith('compact-audit')) send({ event: 'session_update', session_id: SESSION, update: { type: 'system_notice_update', severity: 'info', message: 'Fixture help: /compact summarizes earlier context' } });
+        if (SCENARIO === 'slash-preview') {
+          send({ event: 'session_update', session_id: SESSION, update: { type: 'available_commands_update', commands: [
+            { name: 'previewlong', description: 'First line\n' + 'detail '.repeat(80) + 'HIDDEN_END', input_hint: null },
+          ] } });
+        }
         if (SCENARIO === 'status-rename') {
           send({ event: 'session_update', session_id: SESSION, update: { type: 'available_commands_update', commands: [
             { name: 'clear', description: 'Clear conversation history', input_hint: null },

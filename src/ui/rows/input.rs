@@ -3,10 +3,10 @@
 use crate::app::BtwRequestState;
 use crate::app::{App, ComposerBlockReason, FocusOwner};
 use crate::ui::message::layout::MessageLayout;
+use crate::ui::wrap::fit_with_ellipsis;
 use crate::ui::{autocomplete, theme};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 const MAX_PENDING_MESSAGE_PREVIEW_ROWS: usize = 3;
@@ -59,7 +59,7 @@ fn queue_hint(app: &App, count: usize) -> String {
     hint
 }
 
-pub(crate) fn build_composer_hint_rows(app: &App) -> Vec<Line<'static>> {
+pub(crate) fn build_composer_hint_rows(app: &App, width: u16) -> Vec<Line<'static>> {
     let mut rows = Vec::new();
 
     if let Some(hint) = &app.session_runtime.login_hint {
@@ -95,7 +95,7 @@ pub(crate) fn build_composer_hint_rows(app: &App) -> Vec<Line<'static>> {
     }
 
     if autocomplete::is_active(app) {
-        rows.extend(autocomplete::composer_hint_rows(app));
+        rows.extend(autocomplete::composer_hint_rows(app, width));
     } else if app.input.is_empty()
         && app.focus_owner() == FocusOwner::Input
         && let Some(suggestion) = app.session_runtime.prompt_suggestion.as_deref()
@@ -149,7 +149,7 @@ pub(crate) fn build_btw_status_rows(app: &App, width: u16) -> Vec<Line<'static>>
         };
         let prefix = format!("{icon} BTW  ");
         let available = usize::from(width).saturating_sub(UnicodeWidthStr::width(prefix.as_str()));
-        let preview = fit_status_text(&body, available);
+        let preview = fit_with_ellipsis(&body, available);
         rows.push(Line::from(vec![
             Span::styled(format!("{icon} "), icon_style),
             Span::styled("BTW  ", Style::default().fg(theme::BTW_ACCENT)),
@@ -165,7 +165,7 @@ pub(crate) fn build_btw_status_rows(app: &App, width: u16) -> Vec<Line<'static>>
             Span::styled("· ", Style::default().fg(theme::DIM)),
             Span::styled("BTW ", Style::default().fg(theme::BTW_ACCENT)),
             Span::styled(
-                fit_status_text(&format!("+{hidden} more pending"), available),
+                fit_with_ellipsis(&format!("+{hidden} more pending"), available),
                 Style::default().fg(theme::DIM),
             ),
         ]));
@@ -183,29 +183,6 @@ pub(crate) fn build_btw_status_rows(app: &App, width: u16) -> Vec<Line<'static>>
             }
         })
         .collect()
-}
-
-fn fit_status_text(text: &str, max_width: usize) -> String {
-    if UnicodeWidthStr::width(text) <= max_width {
-        return text.to_owned();
-    }
-    if max_width == 0 {
-        return String::new();
-    }
-    let ellipsis = '…';
-    let content_width = max_width.saturating_sub(1);
-    let mut result = String::new();
-    let mut width = 0usize;
-    for grapheme in text.graphemes(true) {
-        let ch_width = UnicodeWidthStr::width(grapheme);
-        if width.saturating_add(ch_width) > content_width {
-            break;
-        }
-        result.push_str(grapheme);
-        width = width.saturating_add(ch_width);
-    }
-    result.push(ellipsis);
-    result
 }
 
 /// Read-only status rows shown in the composer field in place of the draft.

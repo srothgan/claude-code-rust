@@ -439,7 +439,7 @@ mod tests {
         };
         let area = Rect::new(3, 2, 100, 10);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 106, 14));
-        Paragraph::new(crate::ui::rows::input::build_composer_hint_rows(app))
+        Paragraph::new(crate::ui::rows::input::build_composer_hint_rows(app, area.width))
             .render(area, &mut buffer);
         (area.y..area.bottom())
             .map(|y| {

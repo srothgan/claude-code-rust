@@ -1851,6 +1851,26 @@ fn tips_setting_preserves_activity_without_empty_messages_through_real_config_sa
 }
 
 #[test]
+fn slash_description_stays_on_one_row_across_resizes() {
+    let mut test = TerminalTest::start("slash-preview", 2);
+    test.paste("/previewl");
+    test.wait_region_text(0, "hint", "/previewlong");
+    for cols in [42, 140] {
+        let offset = test.log_offset();
+        test.resize_and_wait_for_draw(25, cols);
+        test.wait_region_text(offset, "hint", "First line");
+        let (_, rows) = test.captured_region(offset, "hint").expect("slash menu");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("> /previewlong"));
+        assert!(rows[0].trim_end().ends_with('…'), "{rows:?}");
+        assert!(!rows[0].contains("HIDDEN_END"));
+    }
+    test.send(b"\t");
+    test.wait_composer_text(0, "/previewlong");
+    test.finish_replay();
+}
+
+#[test]
 fn queued_send_now_interrupts_once_and_keeps_hidden_messages_and_draft() {
     let mut test = TerminalTest::start("hold-send-now", 2);
     test.submit("START_SEND", "START_SEND");

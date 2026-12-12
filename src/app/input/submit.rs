@@ -1403,7 +1403,7 @@ mod tests {
         crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Esc);
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
         assert!(
-            crate::ui::rows::input::build_composer_hint_rows(&app)
+            crate::ui::rows::input::build_composer_hint_rows(&app, 120)
                 .iter()
                 .any(|r| r.to_string().contains("Suggestion: Write focused tests"))
         );
