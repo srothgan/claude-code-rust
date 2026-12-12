@@ -1398,10 +1398,32 @@ fn capped_replay_trims_the_top_of_a_message_larger_than_the_limit() {
 
 #[test]
 fn rows_left_out_by_a_capped_replay_stay_out_while_new_output_commits() {
-    let (mut f, _) = replayed_history(100, items);
+    let (mut f, _) = replayed_history(100, |f| {
+        for role in [MessageRole::User, MessageRole::System(None)] {
+            f.app.push_message_tracked(ChatMessage::new(
+                role,
+                vec![MessageBlock::Text(TextBlock::from_complete("OMITTED_CONTEXT"))],
+                None,
+            ));
+        }
+        let mut tool = crate::app::test_support::named_tool_call_info(
+            "old-tool",
+            "Bash",
+            crate::agent::model::ToolCallStatus::Completed,
+        );
+        tool.title = "OMITTED_COMMAND".into();
+        f.app.push_message_tracked(assistant_blocks_message(vec![
+            MessageBlock::ToolCall(Box::new(tool)),
+            MessageBlock::Text(TextBlock::from_complete("OMITTED_REPLY")),
+        ]));
+        items(f);
+    });
     f.message("AFTER_CUT");
     f.settle();
     let transcript = f.io.transcript();
+    assert_eq!(occurrences(&transcript, "OMITTED_CONTEXT"), 0);
+    assert_eq!(occurrences(&transcript, "OMITTED_COMMAND"), 0);
+    assert_eq!(occurrences(&transcript, "OMITTED_REPLY"), 0);
     assert_eq!(occurrences(&transcript, "ITEM_000"), 0);
     assert_eq!(occurrences(&transcript, "ITEM_199"), 1);
     assert_eq!(occurrences(&f.history(), "AFTER_CUT"), 1);

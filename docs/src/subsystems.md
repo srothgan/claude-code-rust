@@ -12,6 +12,12 @@ The [session picker](conversations.md#resuming-sessions) replaces its inventory 
 
 Rust accepts a resume result only when the request ID and requested source match the pending operation. A fork can return a different session ID. The bridge keeps the active query available while the candidate initializes, even when both use the same ID. It publishes the candidate and releases buffered updates only after initialization and any required fork validation succeed. A rejected candidate closes without replacing the active chat. [Bridge lifecycle](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_lifecycle.ts) [Session events](https://github.com/srothgan/claude-code-rust/blob/main/src/app/events/session.rs)
 
+## Rewind and fork targets
+
+The bridge lists eligible user prompts newest first. It checks every message ID once and rejects the whole list if any ID is missing, blank or duplicated after trimming. The first eligible prompt starts a fresh conversation. Later targets retain the immediately preceding record, which may be a tool receipt, a system message or another prompt. The previous assistant ID is separate from this anchor.
+
+When the user selects a target, the bridge reloads the history, checks the selection again and builds only the retained portion for replay. A fork before the latest eligible prompt also supplies that prompt’s ID to the SDK so it can reject a concurrent change. [Rewind planning](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge.ts) [Transcript classification tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/transcript_presentation.test.ts)
+
 ## Inline approvals and answers
 
 The bridge resolves the grants offered for each permission request once. The option description and the SDK response use the same rules and destinations. With no suggestions, “Always allow” covers every use of that tool in `localSettings`. When automatic review is unavailable, the bridge offers approval for one call or denial.
@@ -44,13 +50,13 @@ The transcript survives changes in terminal width. Row layout and native scrollb
 
 ## Streaming render cost
 
-A frame's cost must not grow with the transcript or with the block being streamed. Work that would grow, such as laying out committed history or re-rendering the completed lines of a code block, is skipped or cached. A cache must draw exactly the rows a full layout draws, and must fall back to a full layout when its input changes in a way it does not track. [Render benchmark](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session/render_bench.rs) [Markdown layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown/mod.rs) [Rendering performance](testing.md#rendering-performance)
+Keep frame cost independent of transcript length and the size of the block being streamed. The renderer reuses unchanged live rows and caches completed code lines. A fresh layout still walks the committed prefix to check which rows it can skip. Measure that traversal separately from layout and drawing. A cache must draw exactly the rows a full layout draws, and must fall back to a full layout when its input changes in a way it does not track. [Render benchmark](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session/render_bench.rs) [Markdown layout tests](https://github.com/srothgan/claude-code-rust/blob/main/src/ui/markdown/mod.rs) [Rendering performance](testing.md#rendering-performance)
 
 ## Resize replay
 
 A resize can interrupt insertion into native scrollback. Replaying a second time must retain the history already visible to the reader.
 
-A replay writes at most the scrollback limit of committed rows, taken from the end of the transcript, under one notice that marks the cut; a message larger than the limit loses its top rows. Its cost must depend on that limit, not on the transcript: messages before the cut are never laid out, and their ids are confirmed with the replay so live rows never show them. The streaming reply stays live. Launching into a saved session writes its history through the same capped replay, below the shell output already in scrollback, which it never clears. Reading mode and export are not limited. [Capped replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session/audit_tests.rs) [Terminal resize regressions](https://github.com/srothgan/claude-code-rust/blob/main/tests/terminal_resize.rs)
+A replay writes at most the scrollback limit of committed rows from the end of the transcript. When earlier rows are omitted, one notice marks the cut. A message larger than the limit loses its top rows. The cap bounds row layout and terminal output. The app still collects IDs for omitted messages and confirms them when replay finishes so those rows stay out of the live viewport. The streaming reply stays live. Launching into a saved session writes its history through the same capped replay, below the shell output already in scrollback, which it never clears. Reading mode and export are not limited. [Capped replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/terminal_runtime/chat_session/audit_tests.rs) [Terminal resize regressions](https://github.com/srothgan/claude-code-rust/blob/main/tests/terminal_resize.rs)
 
 ## Transcript reading
 

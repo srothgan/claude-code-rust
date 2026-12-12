@@ -4935,6 +4935,73 @@ test("rewindTargetsFromSessionMessages filters user text messages with UUIDs", (
   ]);
 });
 
+test("rewind discovery keeps physical anchors distinct from assistant and text turns", () => {
+  const messages = [
+    { type: "assistant", uuid: "intro", message: { role: "assistant", content: "welcome" } },
+    { type: "user", uuid: "image", message: { role: "user", content: [{ type: "image" }] } },
+    { type: "user", uuid: " first ", message: { role: "user", content: " one\n line " } },
+    { type: "user", uuid: "second", message: { role: "user", content: "two" } },
+    { type: "assistant", uuid: " reply ", message: { role: "assistant", content: "reply" } },
+    { type: "system", uuid: " marker " },
+    { type: "user", uuid: "third", message: { role: "user", content: "three" } },
+    {
+      type: "user",
+      uuid: "receipt",
+      message: { role: "user", content: [{ type: "tool_result" }] },
+    },
+  ] as unknown as SessionMessage[];
+  assert.deepEqual(rewindTargetsFromSessionMessages(messages), [
+    {
+      uuid: "third",
+      index: 6,
+      first_text: "three",
+      input_text: "three",
+      previous_assistant_uuid: "reply",
+      resume_anchor_uuid: "marker",
+    },
+    {
+      uuid: "second",
+      index: 3,
+      first_text: "two",
+      input_text: "two",
+      previous_assistant_uuid: "intro",
+      resume_anchor_uuid: "first",
+    },
+    {
+      uuid: "first",
+      index: 2,
+      first_text: "one line",
+      input_text: " one\n line ",
+      previous_assistant_uuid: "intro",
+    },
+  ]);
+  assert.deepEqual(buildRewindConversationPlan(messages, "first")?.retainedMessages, []);
+  assert.equal(buildRewindConversationPlan(messages, "second")?.resumeDropsTurnId, undefined);
+  assert.equal(buildRewindConversationPlan(messages, "third")?.resumeDropsTurnId, "third");
+  for (const uuid of [" reply ", " ", undefined, 7]) {
+    const changed = [...messages, { type: "system", uuid }] as unknown as SessionMessage[];
+    assert.deepEqual(rewindTargetsFromSessionMessages(changed), []);
+    assert.equal(buildRewindConversationPlan(changed, "third"), null);
+  }
+});
+
+test("rewind listing bounds UUID reads and never projects earlier replies", () => {
+  let reads = 0;
+  const messages = Array.from({ length: 200 }, (_, index) => ({
+    type: index % 2 === 0 ? "user" : "assistant",
+    get uuid() {
+      reads += 1;
+      return String(index);
+    },
+    get message() {
+      assert.equal(index % 2, 0, "discovery must not replay assistant payloads");
+      return { role: "user", content: "input" };
+    },
+  })) as unknown as SessionMessage[];
+  assert.equal(rewindTargetsFromSessionMessages(messages).length, 100);
+  assert.ok(reads <= messages.length * 3, `read ${reads} UUIDs for ${messages.length} messages`);
+});
+
 test("rewind plans retain exact earlier source associations and distinguish previous replies from the true chain anchor", () => {
   const first = {
     type: "user",

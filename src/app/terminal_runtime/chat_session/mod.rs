@@ -13,7 +13,7 @@ use crate::ui::rows::footer::serialize_footer_rows;
 use crate::ui::rows::inline_chat::LiveRowBoundaryKind;
 use crate::ui::rows::inline_chat::serialize_live_rows_at;
 use crate::ui::rows::inline_chat::{
-    LiveRowsCursor, MessageSpacing, SerializedLiveRows, message_history_ids, scrollback_cut_notice,
+    LiveRowsCursor, MessageSpacing, SerializedLiveRows, omitted_history_ids, scrollback_cut_notice,
 };
 use crate::ui::rows::input::{blocked_input_lines, build_btw_status_rows};
 use crate::ui::rows::live::inputs::LiveRowsInputs;
@@ -134,8 +134,7 @@ impl ReplayPreparation {
             return None;
         }
         self.trim_rows = start.trim_rows;
-        self.skipped_ids =
-            (0..start.message).flat_map(|idx| message_history_ids(app, idx)).collect();
+        self.skipped_ids = omitted_history_ids(&app.transcript.messages()[..start.message]);
         Some(scrollback_cut_notice(app, start.message, width))
     }
 
@@ -196,7 +195,7 @@ struct MeasuredMessage {
 }
 
 /// Measures messages from the newest backward until their committed rows reach the scrollback
-/// limit. Only that tail is laid out, so a replay costs the same however long the transcript is.
+/// limit. Layout is bounded by the tail. Collecting omitted IDs still visits earlier messages.
 struct TailSearch {
     row_cap: usize,
     /// The message being measured.
@@ -955,21 +954,17 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         app: &mut App,
         outcome: &super::chat_terminal::ChatDrawOutcome,
     ) {
-        let preparation =
-            if outcome.flushed_history.replay_complete { self.preparation.take() } else { None };
-        if outcome.flushed_history.replay_complete
-            || !outcome.flushed_history.confirmed_ids.is_empty()
-        {
-            let mut ids = outcome.flushed_history.confirmed_ids.clone();
-            // Rows a capped replay left out count as committed, so live rows never show them.
-            if let Some(preparation) = &preparation {
-                ids.extend(preparation.skipped_ids.iter().cloned());
-            }
-            self.history.confirm(ids);
+        let flushed = &outcome.flushed_history;
+        if !flushed.replay_complete && flushed.confirmed_ids.is_empty() {
+            return;
         }
-        if let Some(preparation) = preparation
-            && preparation.mutable_seen
-        {
+        let preparation = if flushed.replay_complete { self.preparation.take() } else { None };
+        let mutable_seen = preparation.as_ref().is_some_and(|p| p.mutable_seen);
+        // Only a completed replay commits omitted IDs. Reuse their buffer for the visible tail.
+        let mut ids = preparation.map_or_else(Vec::new, |p| p.skipped_ids);
+        ids.extend_from_slice(&flushed.confirmed_ids);
+        self.history.confirm(ids);
+        if mutable_seen {
             // Replay stops at the first mutable item. Now that the stable prefix
             // is committed, render the entire live suffix from canonical state.
             app.request_chat_repaint();
