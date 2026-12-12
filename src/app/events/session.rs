@@ -100,10 +100,28 @@ pub(super) fn handle_connected_client_event(app: &mut App, event: ConnectedEvent
     );
 }
 
-pub(super) fn handle_sessions_listed_event(
+pub(super) fn handle_session_listing(
     app: &mut App,
-    sessions: Vec<crate::agent::types::SessionListEntry>,
+    result: Result<Vec<crate::agent::types::SessionListEntry>, String>,
 ) {
+    match result {
+        Ok(sessions) => {
+            app.session_picker.listing_error = None;
+            replace_recent_sessions(app, sessions);
+        }
+        Err(message) => app.session_picker.listing_error = Some(message),
+    }
+    app.startup.finish_session_listing();
+    if app.session_runtime.conn.is_none()
+        && app.startup.startup_picker_is_ready()
+        && let Some(slot) = take_connection_slot()
+    {
+        app.session_runtime.conn = Some(slot.conn);
+    }
+    maybe_open_startup_session_picker(app);
+}
+
+fn replace_recent_sessions(app: &mut App, sessions: Vec<crate::agent::types::SessionListEntry>) {
     let session_count = sessions.len();
     let pending_title_change = app.config.pending_session_title_change.take();
     let selected_session_id = crate::app::dialogs::session_picker::selected_session(app)
@@ -151,19 +169,7 @@ pub(super) fn handle_sessions_listed_event(
             });
         }
     }
-    app.startup.mark_recent_sessions_loaded();
-    // The startup picker's bridge is ready once it reports history, before any session exists.
-    if app.session_runtime.conn.is_none()
-        && app.startup.startup_picker_is_ready()
-        && let Some(slot) = take_connection_slot()
-    {
-        app.session_runtime.conn = Some(slot.conn);
-    }
-    if app.recent_sessions.is_empty() && !app.startup.session_picker_requested() {
-        app.startup.complete_launch();
-    }
     crate::app::dialogs::session_picker::reconcile_selection(app, selected_session_id.as_deref());
-    maybe_open_startup_session_picker(app);
     tracing::info!(
         target: crate::logging::targets::APP_SESSION,
         event_name = "sessions_list_updated",
@@ -377,24 +383,8 @@ pub(super) fn handle_slash_command_error_event(app: &mut App, msg: &str) {
         return;
     }
     super::notices::emit_system_notice(app, SystemSeverity::Error, msg);
-    clear_pending_command(app);
-    let resume_failed = app.pending_session_resume_id().is_some();
-    app.clear_pending_session_resume();
-    if resume_failed {
-        recover_failed_startup_pick(app);
-    }
-}
-
-/// A session chosen in the startup picker that fails to resume leaves the launch without a
-/// session. Start a new one, as cancelling the picker would.
-fn recover_failed_startup_pick(app: &mut App) {
-    if app.startup.session_picker_requested()
-        && app.startup.session_picker_resolved()
-        && !app.startup.launch_completed()
-        && app.startup.first_connected_at().is_none()
-        && app.session_runtime.session_id.is_none()
-    {
-        crate::app::dialogs::session_picker::start_first_session(app);
+    if app.pending_session_resume.is_none() {
+        clear_pending_command(app);
     }
 }
 
@@ -405,7 +395,7 @@ pub(super) fn handle_session_resume_failed_event(
     message: &str,
 ) {
     let matches_pending_operation = app.pending_session_resume_id() == Some(session_id)
-        && app.pending_resume_at_operation_id() == Some(operation_id);
+        && app.pending_resume_operation_id() == Some(operation_id);
     if !matches_pending_operation {
         tracing::debug!(
             target: crate::logging::targets::APP_SESSION,
@@ -421,11 +411,16 @@ pub(super) fn handle_session_resume_failed_event(
     super::notices::emit_system_notice(app, SystemSeverity::Error, message);
     clear_pending_command(app);
     app.clear_pending_session_resume();
-    recover_failed_startup_pick(app);
+    if app.session_runtime.session_id.is_none() && !app.startup.launch_completed() {
+        if let Some(slot) = take_connection_slot() {
+            app.session_runtime.conn = Some(slot.conn);
+        }
+        crate::app::dialogs::session_picker::recover_selection(app, message);
+    }
     tracing::warn!(
         target: crate::logging::targets::APP_SESSION,
         event_name = "session_resume_failed",
-        message = "session resume-at operation failed",
+        message = "session resume operation failed",
         outcome = "failure",
         session_id,
         operation_id,
@@ -766,14 +761,13 @@ pub(crate) fn maybe_open_startup_session_picker(app: &mut App) {
 
     app.startup.resolve_session_picker();
     let session_count = crate::app::dialogs::session_picker::picker_session_count(app);
-    if session_count == 0 {
+    if session_count == 0 && app.session_picker.listing_error.is_none() {
         push_system_message_with_severity(
             app,
             Some(SystemSeverity::Info),
             "No recent sessions found for this directory; continuing with a new session.",
         );
         crate::app::dialogs::session_picker::start_first_session(app);
-        super::super::view::set_chat_surface(app);
         return;
     }
 

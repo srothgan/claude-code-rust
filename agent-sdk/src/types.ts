@@ -957,6 +957,7 @@ export type BridgeCommand =
       app_settings_path?: string;
       mutation: SettingsMutation;
     }
+  | { command: "list_sessions" }
   | {
       command: "initialize";
       cwd: string;
@@ -1055,6 +1056,7 @@ export type BridgeCommand =
     }
   | {
       command: "new_session";
+      previous_session_id?: string;
       cwd: string;
       launch_settings: SessionLaunchSettings;
     }
@@ -1229,6 +1231,7 @@ export type BridgeEvent =
   | { event: "settings_result"; session_id: string; result: SettingsResult }
   | {
       event: "connected";
+      resume_source_id?: string;
       session_id: string;
       cwd: string;
       current_model: CurrentModel;
@@ -1382,6 +1385,7 @@ export type BridgeEvent =
     }
   | {
       event: "session_replaced";
+      resume_source_id?: string;
       session_id: string;
       cwd: string;
       current_model: CurrentModel;
@@ -1394,6 +1398,7 @@ export type BridgeEvent =
       restored_input?: string;
     }
   | { event: "initialized"; result: InitializeResult }
+  | { event: "sessions_list_failed"; message: string }
   | { event: "sessions_listed"; sessions: SessionListEntry[] }
   | { event: "status_snapshot"; session_id: string; account: AccountInfo }
   | {

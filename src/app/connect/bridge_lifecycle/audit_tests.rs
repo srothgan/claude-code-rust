@@ -64,6 +64,7 @@ impl Fixture {
 
     fn params(&self, event_tx: mpsc::Sender<ClientEvent>) -> StartConnectionParams {
         StartConnectionParams {
+            resume_operation_id: None,
             event_tx,
             cwd_raw: self.0.path().to_str().unwrap().into(),
             bridge_script: None,
@@ -198,7 +199,7 @@ async fn process_side_questions_wait_for_host_finalization_and_keep_the_main_rep
         if index == 1 {
             assert_ne!(sent[0]["btw_id"], sent[1]["btw_id"]);
         }
-        handle_bridge_event(&tx, &connection, &mut connected, false, envelope).await;
+        handle_bridge_event(&tx, &connection, &mut connected, envelope).await;
         crate::app::handle_client_event(&mut app, rx.recv().await.unwrap());
         if index == 0 {
             assert!(
@@ -375,6 +376,7 @@ async fn shutdown_cancels_observed_failure_reporting_without_draining_the_full_q
     let (tx, mut rx) = mpsc::channel(1);
     tx.send(ClientEvent::LogoutCompleted).await.unwrap();
     let params = StartConnectionParams {
+        resume_operation_id: None,
         event_tx: tx,
         cwd_raw: root.path().to_str().unwrap().into(),
         bridge_script: Some(root.path().join("missing.js")),
@@ -408,6 +410,7 @@ async fn driver_sends_the_session_command_with_initialize_and_publishes_the_conn
         let mut params = fixture.params(tx);
         params.session_launch_settings.name = Some("selected name".into());
         if resume {
+            params.resume_operation_id = Some("test-resume".into());
             params.launch =
                 crate::StartupLaunch::ResumeSession { session_id: "saved-session".into() };
         }
@@ -455,7 +458,7 @@ async fn driver_sends_the_session_command_with_initialize_and_publishes_the_conn
         }
         bridge.shutdown_and_wait(Duration::from_secs(2)).await.unwrap();
         let expected = if resume {
-            json!({"command":"resume_session","session_id":"saved-session","launch_settings":{"name":"selected name"}})
+            json!({"command":"resume_session","request_id":"test-resume","session_id":"saved-session","launch_settings":{"name":"selected name"}})
         } else {
             json!({"command":"create_session","cwd":params.cwd_raw,"resume":null,"continue_session":false,"launch_settings":{"name":"selected name"}})
         };
@@ -505,7 +508,6 @@ async fn control_delivery_proceeds_while_a_correlated_application_event_waits_fo
             &tx,
             &connection,
             &mut connected,
-            false,
             crate::agent::wire::EventEnvelope {
                 request_id: None,
                 event: BridgeEvent::AuthRequired {

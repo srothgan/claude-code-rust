@@ -319,6 +319,7 @@ async fn notification_identity_survives_real_session_replacement_and_separates_o
             crate::app::handle_client_event(
                 &mut app,
                 ClientEvent::SessionReplaced {
+                    resume: None,
                     session_id: session.into(),
                     cwd,
                     current_model: model::CurrentModel::new("fixture", "Fixture", "Fixture"),

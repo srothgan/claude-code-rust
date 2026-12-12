@@ -214,6 +214,7 @@ mod tests {
             let cwd = project.path().to_string_lossy().into_owned();
             let event = if replacement {
                 ClientEvent::SessionReplaced {
+                    resume: None,
                     session_id,
                     cwd,
                     current_model: model::CurrentModel::new("model", "Model", "Model"),
@@ -227,6 +228,7 @@ mod tests {
                 }
             } else {
                 ClientEvent::Connected {
+                    resume: None,
                     session_id,
                     cwd,
                     current_model: model::CurrentModel::new("model", "Model", "Model"),

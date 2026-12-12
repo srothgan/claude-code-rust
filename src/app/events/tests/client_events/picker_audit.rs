@@ -17,9 +17,10 @@ fn no_command(commands: &mut CommandReceiver) {
 fn listed(app: &mut App, entries: &[(&str, &str)]) {
     handle_client_event(
         app,
-        ClientEvent::SessionsListed {
-            sessions: entries.iter().map(|(id, title)| listed_session(id, title)).collect(),
-        },
+        ClientEvent::SessionListing(Ok(entries
+            .iter()
+            .map(|(id, title)| listed_session(id, title))
+            .collect())),
     );
 }
 
@@ -36,11 +37,13 @@ fn screen(app: &mut App) -> Vec<String> {
         .collect()
 }
 
-fn assert_resume(commands: &mut CommandReceiver, expected: &str) {
+fn assert_resume(commands: &mut CommandReceiver, expected: &str) -> String {
+    let envelope = commands.try_recv().expect("selected resume command");
     assert!(
-        matches!(commands.try_recv().expect("selected resume command").command, BridgeCommand::ResumeSession { session_id, .. } if session_id == expected)
+        matches!(envelope.command, BridgeCommand::ResumeSession { session_id, .. } if session_id == expected)
     );
     no_command(commands);
+    envelope.request_id.expect("correlated resume")
 }
 
 #[test]
@@ -129,7 +132,10 @@ fn assert_first_session(commands: &mut CommandReceiver) {
 }
 
 fn connect(app: &mut App, commands: &mut CommandReceiver, session: &str, cwd: &std::path::Path) {
-    handle_client_event(app, crate::app::test_support::session_connection(session, cwd));
+    let mut event = crate::app::test_support::session_connection(session, cwd);
+    let ClientEvent::Connected { resume, .. } = &mut event else { unreachable!() };
+    *resume = app.pending_session_resume.clone();
+    handle_client_event(app, event);
     crate::app::test_support::drain_session_refreshes(commands, session);
     assert!(app.startup.launch_completed());
     assert_eq!(app.surface_mode, SurfaceMode::Chat);
@@ -167,7 +173,7 @@ fn startup_picker_selection_from_a_sibling_worktree_connects_as_the_only_session
     let (mut app, mut commands) = startup_picker(home.path());
     let mut sibling_session = listed_session("sibling-target", "Sibling worktree session");
     sibling_session.cwd = Some(sibling.path().to_string_lossy().into_owned());
-    handle_client_event(&mut app, ClientEvent::SessionsListed { sessions: vec![sibling_session] });
+    handle_client_event(&mut app, ClientEvent::SessionListing(Ok(vec![sibling_session])));
     no_command(&mut commands);
     key(&mut app, KeyCode::Enter);
     assert_resume(&mut commands, "sibling-target");
@@ -202,22 +208,115 @@ fn an_empty_startup_history_starts_one_session_and_explains_why() {
 }
 
 #[test]
-fn a_startup_pick_that_fails_to_resume_falls_back_to_one_new_session() {
+fn failed_startup_listing_and_selection_keep_the_prompt_until_a_confirmed_retry() {
+    use crate::app::input::submit::maybe_submit_initial_prompt;
+    use clap::Parser;
     let home = tempfile::tempdir().unwrap();
     let (mut app, mut commands) = startup_picker(home.path());
-    listed(&mut app, &[("gone", "Removed session")]);
+    let cli =
+        crate::Cli::try_parse_from(["claude-rs", "--resume", "--", "initial prompt"]).unwrap();
+    app.startup = crate::app::state::StartupState::from_cli(&cli);
+    app.startup.request_connection();
+    assert!(app.startup.mark_connection_started());
+    let failed = || ClientEvent::SessionListing(Err("History unavailable".into()));
+    handle_client_event(&mut app, failed());
+    let rows = screen(&mut app).join("\n");
+    assert!(
+        rows.contains("History unavailable")
+            && rows.contains("Ctrl+R")
+            && rows.contains("Esc start new"),
+        "{rows}"
+    );
+    maybe_submit_initial_prompt(&mut app);
+    no_command(&mut commands);
+    handle_terminal_event(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+    );
+    assert!(matches!(commands.try_recv().unwrap().command, BridgeCommand::ListSessions));
+    listed(&mut app, &[("gone", "Removed session"), ("saved", "Saved session")]);
+    handle_client_event(&mut app, failed());
+    assert_eq!(selected(&app), Some("gone"));
     key(&mut app, KeyCode::Enter);
-    assert_resume(&mut commands, "gone");
+    let operation_id = assert_resume(&mut commands, "gone");
     handle_client_event(
         &mut app,
-        ClientEvent::SlashCommandError {
-            session_id: None,
-            message: "unknown session: gone".into(),
+        ClientEvent::SessionResumeFailed {
+            session_id: "gone".into(),
+            operation_id,
+            message: "Session unavailable".into(),
         },
     );
     assert!(app.pending_session_resume.is_none());
-    assert_first_session(&mut commands);
-    connect(&mut app, &mut commands, "first-session", home.path());
+    assert!(!app.startup.launch_completed());
+    maybe_submit_initial_prompt(&mut app);
+    no_command(&mut commands);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    assert_resume(&mut commands, "saved");
+    maybe_submit_initial_prompt(&mut app);
+    no_command(&mut commands);
+    connect(&mut app, &mut commands, "saved-fork", home.path());
+    maybe_submit_initial_prompt(&mut app);
+    crate::app::test_support::expect_session_prompt(
+        &mut commands,
+        "saved-fork",
+        "initial prompt",
+        &[],
+        &[],
+    );
+    assert!(app.startup.take_initial_prompt().is_none());
+    no_command(&mut commands);
+}
+
+#[test]
+fn retry_ignores_late_resume_outcomes_and_preserves_the_active_draft() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut app, mut commands) = crate::app::test_support::app_with_connection();
+    app.input.set_text("unsent draft");
+    listed(&mut app, &[("B", "Second session")]);
+    let request = |app: &mut App, commands: &mut CommandReceiver| {
+        crate::app::dialogs::session_picker::open(app);
+        key(app, KeyCode::Enter);
+        assert_resume(commands, "B")
+    };
+    let failure = |id: &str| ClientEvent::SessionResumeFailed {
+        session_id: "B".into(),
+        operation_id: id.into(),
+        message: "Rejected".into(),
+    };
+    let success = |id: &str, source: &str| {
+        let mut event =
+            crate::app::test_support::session_replacement("destination", home.path(), vec![], None);
+        let ClientEvent::SessionReplaced { resume, .. } = &mut event else { unreachable!() };
+        *resume = Some(crate::agent::events::SessionResume {
+            session_id: source.into(),
+            operation_id: id.into(),
+        });
+        event
+    };
+    let first = request(&mut app, &mut commands);
+    handle_client_event(&mut app, failure(&first));
+    assert!(app.composer_access().can_submit());
+    assert_eq!(app.input.text(), "unsent draft");
+    let retry = request(&mut app, &mut commands);
+    assert_ne!(first, retry);
+    for stale in [
+        failure(&first),
+        success(&first, "B"),
+        success(&retry, "other"),
+        ClientEvent::SlashCommandError { session_id: None, message: "unknown session".into() },
+    ] {
+        handle_client_event(&mut app, stale);
+        assert_eq!(app.pending_resume_operation_id(), Some(retry.as_str()));
+        assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "session-1");
+        assert_eq!(app.input.text(), "unsent draft");
+        assert!(!app.composer_access().can_submit());
+        no_command(&mut commands);
+    }
+    handle_client_event(&mut app, success(&retry, "B"));
+    assert!(app.pending_session_resume.is_none());
+    assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "destination");
 }
 
 fn open_beta(app: &mut App, filtered: bool) {
@@ -409,8 +508,8 @@ fn resumed_history_is_rendered_at_its_roles_without_confirmation_or_a_returning_
     for startup in [false, true] {
         let home = tempfile::tempdir().unwrap();
         let (mut app, mut commands) = super::connection_audit::fixture(home.path());
-        app.set_pending_session_resume("requested".into(), None);
-        let event = if startup {
+        app.set_pending_session_resume("requested".into(), "attempt".into());
+        let mut event = if startup {
             let mut event = crate::app::test_support::session_connection("restored", home.path());
             let ClientEvent::Connected { history_updates, .. } = &mut event else { unreachable!() };
             *history_updates = history();
@@ -418,6 +517,12 @@ fn resumed_history_is_rendered_at_its_roles_without_confirmation_or_a_returning_
         } else {
             crate::app::test_support::session_replacement("restored", home.path(), history(), None)
         };
+        let (ClientEvent::Connected { resume, .. } | ClientEvent::SessionReplaced { resume, .. }) =
+            &mut event
+        else {
+            unreachable!()
+        };
+        *resume = app.pending_session_resume.clone();
         handle_client_event(&mut app, event);
         assert_eq!(app.status, AppStatus::Ready);
         assert!(app.pending_session_resume.is_none());

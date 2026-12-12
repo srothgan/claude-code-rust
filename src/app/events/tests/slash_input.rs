@@ -146,6 +146,7 @@ fn clear_identity_replacement_rehydrates_commands_and_allows_reuse() {
         handle_client_event(
             &mut app,
             ClientEvent::SessionReplaced {
+                resume: None,
                 session_id: model::SessionId::new(replacement),
                 cwd,
                 current_model: test_current_model("opus"),

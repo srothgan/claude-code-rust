@@ -97,18 +97,16 @@ fn acknowledge(app: &mut App, title: Option<&str>) {
     );
     crate::app::handle_client_event(
         app,
-        ClientEvent::SessionsListed {
-            sessions: vec![crate::agent::types::SessionListEntry {
-                session_id: "session-1".into(),
-                summary: "Listed summary".into(),
-                last_modified_ms: 1,
-                file_size_bytes: 2,
-                cwd: Some("project-a".into()),
-                git_branch: None,
-                custom_title: title.map(Into::into),
-                first_prompt: Some("First request".into()),
-            }],
-        },
+        ClientEvent::SessionListing(Ok(vec![crate::agent::types::SessionListEntry {
+            session_id: "session-1".into(),
+            summary: "Listed summary".into(),
+            last_modified_ms: 1,
+            file_size_bytes: 2,
+            cwd: Some("project-a".into()),
+            git_branch: None,
+            custom_title: title.map(Into::into),
+            first_prompt: Some("First request".into()),
+        }])),
     );
 }
 

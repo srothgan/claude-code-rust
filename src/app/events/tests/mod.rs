@@ -646,6 +646,7 @@ fn assert_no_session_overview_rows(app: &mut App) {
 
 fn connected_event(model_name: &str) -> ClientEvent {
     ClientEvent::Connected {
+        resume: None,
         session_id: model::SessionId::new("test-session"),
         cwd: "/test".into(),
         current_model: test_current_model(model_name),
@@ -914,6 +915,7 @@ fn startup_resume_history_renders_from_canonical_messages() {
     handle_client_event(
         &mut app,
         ClientEvent::Connected {
+            resume: None,
             session_id: model::SessionId::new("startup-resume"),
             cwd: "/resumed".into(),
             current_model: test_current_model("new-model"),
@@ -982,6 +984,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
         .collect();
         let event = if startup {
             ClientEvent::Connected {
+                resume: None,
                 session_id: model::SessionId::new("resumed"),
                 cwd: "/resumed".into(),
                 current_model: test_current_model("new-model"),
@@ -994,6 +997,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
             }
         } else {
             ClientEvent::SessionReplaced {
+                resume: None,
                 session_id: model::SessionId::new("resumed"),
                 cwd: "/resumed".into(),
                 current_model: test_current_model("new-model"),
@@ -1079,6 +1083,7 @@ fn startup_resume_history_allows_immediate_prompt_submit() {
     handle_client_event(
         &mut app,
         ClientEvent::Connected {
+            resume: None,
             session_id: model::SessionId::new("startup-resume"),
             cwd: "/resumed".into(),
             current_model: test_current_model("new-model"),
@@ -1127,6 +1132,7 @@ fn resume_history_preserves_turn_order_between_user_and_assistant_messages() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("active-457"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1174,6 +1180,7 @@ fn resume_history_forces_open_tool_calls_to_failed() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("active-789"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1205,6 +1212,7 @@ fn resume_history_clears_active_turn_owner_after_loading() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("active-790"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1236,6 +1244,7 @@ fn resume_history_clears_foreground_tracking_and_retains_tool_relationships() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("active-791"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -2194,6 +2203,7 @@ fn notices_after_turn_completion_or_session_reset_append_distinct_blocks() {
         turn_complete(None),
         connected_event("claude"),
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("replacement"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -2985,6 +2995,7 @@ fn update_result_persists_across_session_resets_without_notice() {
     for event in [
         connected_event("claude-updated"),
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("replacement"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),

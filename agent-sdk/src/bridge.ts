@@ -898,6 +898,7 @@ async function handleCommand(command: BridgeCommand, requestId?: string): Promis
   }
 
   switch (command.command) {
+    case "list_sessions":
     case "initialize":
     case "create_session":
     case "resume_session":

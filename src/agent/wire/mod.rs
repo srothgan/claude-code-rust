@@ -94,6 +94,7 @@ pub enum BridgeCommand {
         app_settings_path: Option<String>,
         mutation: super::settings::SettingsMutation,
     },
+    ListSessions,
     Initialize {
         cwd: String,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -181,6 +182,8 @@ pub enum BridgeCommand {
         title: String,
     },
     NewSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous_session_id: Option<String>,
         cwd: String,
         #[serde(default, skip_serializing_if = "SessionLaunchSettings::is_empty")]
         launch_settings: SessionLaunchSettings,
@@ -289,6 +292,7 @@ impl BridgeCommand {
     #[must_use]
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::ListSessions => "list_sessions",
             Self::Initialize { .. } => "initialize",
             Self::CreateSession { .. } => "create_session",
             Self::ResumeSession { .. } => "resume_session",
@@ -380,7 +384,10 @@ impl BridgeCommand {
             | Self::McpClearAuth { session_id, .. }
             | Self::McpOauthCallbackUrl { session_id, .. } => Some(session_id.as_str()),
             Self::CreateSession { resume, .. } => resume.as_deref(),
-            Self::Initialize { .. } | Self::NewSession { .. } | Self::Shutdown => None,
+            Self::ListSessions
+            | Self::Initialize { .. }
+            | Self::NewSession { .. }
+            | Self::Shutdown => None,
         }
     }
 
@@ -389,7 +396,8 @@ impl BridgeCommand {
         match self {
             Self::PermissionResponse { tool_call_id, .. }
             | Self::QuestionResponse { tool_call_id, .. } => Some(tool_call_id.as_str()),
-            Self::Initialize { .. }
+            Self::ListSessions
+            | Self::Initialize { .. }
             | Self::CreateSession { .. }
             | Self::ResumeSession { .. }
             | Self::ResumeSessionAt { .. }
@@ -458,6 +466,8 @@ pub enum BridgeEvent {
         result: super::settings::SettingsResult,
     },
     Connected {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_source_id: Option<String>,
         session_id: String,
         cwd: String,
         current_model: types::CurrentModel,
@@ -616,6 +626,8 @@ pub enum BridgeEvent {
         after_ms: u64,
     },
     SessionReplaced {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_source_id: Option<String>,
         session_id: String,
         cwd: String,
         current_model: types::CurrentModel,
@@ -631,6 +643,9 @@ pub enum BridgeEvent {
     },
     Initialized {
         result: types::InitializeResult,
+    },
+    SessionsListFailed {
+        message: String,
     },
     SessionsListed {
         sessions: Vec<types::SessionListEntry>,
@@ -736,6 +751,7 @@ impl BridgeEvent {
             Self::SkillsAndStylesReloadExpired { .. } => "skills_and_styles_reload_expired",
             Self::SessionReplaced { .. } => "session_replaced",
             Self::Initialized { .. } => "initialized",
+            Self::SessionsListFailed { .. } => "sessions_list_failed",
             Self::SessionsListed { .. } => "sessions_listed",
             Self::SettingsResult { .. } => "settings_result",
             Self::StatusSnapshot { .. } => "status_snapshot",
@@ -797,6 +813,7 @@ impl BridgeEvent {
             Self::AuthRequired { .. }
             | Self::ConnectionFailed { .. }
             | Self::Initialized { .. }
+            | Self::SessionsListFailed { .. }
             | Self::SessionsListed { .. } => None,
         }
     }
@@ -838,6 +855,7 @@ impl BridgeEvent {
             | Self::SkillsAndStylesReloadExpired { .. }
             | Self::SessionReplaced { .. }
             | Self::Initialized { .. }
+            | Self::SessionsListFailed { .. }
             | Self::SessionsListed { .. }
             | Self::SettingsResult { .. }
             | Self::StatusSnapshot { .. }

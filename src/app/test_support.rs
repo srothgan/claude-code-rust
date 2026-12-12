@@ -247,6 +247,7 @@ pub(crate) fn session_connection(
     directory: &std::path::Path,
 ) -> crate::agent::events::ClientEvent {
     crate::agent::events::ClientEvent::Connected {
+        resume: None,
         session_id: session.into(),
         cwd: directory.to_string_lossy().into_owned(),
         current_model: model::CurrentModel::new("fixture-model", "fixture-model", "Fixture model")
@@ -267,6 +268,7 @@ pub(crate) fn session_replacement(
     restored_input: Option<&str>,
 ) -> crate::agent::events::ClientEvent {
     crate::agent::events::ClientEvent::SessionReplaced {
+        resume: None,
         session_id: session.into(),
         cwd: directory.to_string_lossy().into_owned(),
         current_model: model::CurrentModel::new("fixture-model", "fixture-model", "Fixture model")

@@ -445,8 +445,8 @@ test("title lifecycle reads and Status mutations target the selected project and
 
 test("startup refusal cannot rename a saved title across construction, initialization and authentication branches", async () => {
   for (const [name, env, event, cause] of [
-    ["construct", { QUERY_FAIL: "1" }, "slash_error", /MCP server definition is invalid/],
-    ["initialize", { INIT_FAIL: "1" }, "connection_failed", /MCP server docs failed to start/],
+    ["construct", { QUERY_FAIL: "1" }, "session_resume_failed", /MCP server definition is invalid/],
+    ["initialize", { INIT_FAIL: "1" }, "session_resume_failed", /MCP server docs failed to start/],
     ["authenticate", { SIGNED_OUT: "1" }, "auth_required", /./],
   ] as const) {
     const bridge = startLaunchBridge(env);

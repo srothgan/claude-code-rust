@@ -19,9 +19,11 @@ Run `claude-rs --continue` in the project directory to continue its most recent 
 1. Enter `/resume` in the composer, or run `claude-rs resume` from your shell.
 2. Type part of a session name, ID or branch to filter the list. Search ignores case; pasted text also searches, and Backspace edits the query.
 3. Use Up/Down to select a session. Check its title, last activity, branch and ID before opening it; the current session has a marker.
-4. Press Enter to resume, or Escape to return without switching. The resumed conversation displays its saved history.
+4. Press Enter to resume. The resumed conversation displays its saved history. Escape returns to the current chat, or starts a new session if you opened the picker at startup.
 
-All available sessions for the project directory are searchable. If no sessions match, edit the query or close the picker. A metadata refresh keeps the selected session by ID when possible; if it disappears, selection moves to the next result or the previous result at the end.
+Search covers up to 50 recent sessions in the project and its Git worktrees. Press Ctrl+R to refresh the list. A refresh keeps your selection by ID when possible. If the session disappears, selection moves to the next result or the previous result at the end.
+
+If a refresh fails, the last successful list stays available. Press Ctrl+R to retry or choose a session from that list. If switching fails while you have a chat open, you can continue in that chat with your draft intact.
 
 `/resume` takes no chat arguments or inline session suggestions. Command-name completion still accepts `/resu`. For a known ID, use the [shell resume syntax](cli.md#resume-or-continue).
 

@@ -8,6 +8,10 @@ The internal NDJSON contract joins Rust wire definitions in `src/agent/wire/` wi
 
 Session launch options have different lifetimes across a resume or a new conversation. [Startup tests](https://github.com/srothgan/claude-code-rust/blob/main/tests/cli_startup.rs) [Bridge launch configuration](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/launch_config.test.ts)
 
+The [session picker](conversations.md#resuming-sessions) replaces its inventory only after a successful listing. The bridge discards a late listing once a newer result has reached the app. A failed listing leaves the launch prompt pending. The 50-session limit applies to the recent list. Exact resume and fork lookups use the same project and worktree scope without that limit.
+
+Rust accepts a resume result only when the request ID and requested source match the pending operation. A fork can return a different session ID. The bridge keeps the active query available while the candidate initializes, even when both use the same ID. It publishes the candidate and releases buffered updates only after initialization and any required fork validation succeed. A rejected candidate closes without replacing the active chat. [Bridge lifecycle](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_lifecycle.ts) [Session events](https://github.com/srothgan/claude-code-rust/blob/main/src/app/events/session.rs)
+
 ## Inline approvals and answers
 
 The bridge resolves the grants offered for each permission request once. The option description and the SDK response use the same rules and destinations. With no suggestions, “Always allow” covers every use of that tool in `localSettings`. When automatic review is unavailable, the bridge offers approval for one call or denial.

@@ -3,6 +3,43 @@ use crate::agent::model;
 use std::rc::Rc;
 
 #[tokio::test]
+async fn stale_startup_reply_cannot_turn_the_retry_into_a_replacement() {
+    use crate::agent::events::ClientEvent;
+    let (connection, _commands) = crate::agent::client::AgentConnection::test_channel();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let mut connected = false;
+    let mut app = crate::app::App::test_default();
+    app.set_pending_session_resume("source".into(), "retry".into());
+    for operation in ["first", "retry"] {
+        let envelope = serde_json::from_value(serde_json::json!({
+            "event": "connected",
+            "session_id": "fork",
+            "resume_source_id": "source",
+            "request_id": operation,
+            "cwd": app.cwd_raw,
+            "current_model": {
+                "resolved_id": "sonnet",
+                "display_name_short": "Sonnet",
+                "display_name_long": "Sonnet",
+                "supports_effort": false,
+                "is_authoritative": true
+            },
+            "fast_mode_state": "off"
+        }))
+        .unwrap();
+        super::event_dispatch::handle_bridge_event(&tx, &connection, &mut connected, envelope)
+            .await;
+        let event = rx.try_recv().unwrap();
+        assert!(matches!(&event, ClientEvent::Connected { resume: Some(resume), .. }
+                if resume.session_id == "source" && resume.operation_id == operation));
+        crate::app::events::handle_client_event(&mut app, event);
+        assert_eq!(app.startup.first_connected_at().is_some(), operation == "retry");
+    }
+    assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "fork");
+    assert!(app.pending_session_resume.is_none());
+}
+
+#[tokio::test]
 async fn subagent_stop_dispatch_preserves_request_and_run_identity() {
     let (connection, _commands) = crate::agent::client::AgentConnection::test_channel();
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
@@ -11,7 +48,6 @@ async fn subagent_stop_dispatch_preserves_request_and_run_identity() {
         &tx,
         &connection,
         &mut connected,
-        false,
         crate::agent::wire::EventEnvelope {
             request_id: Some("stop-A".to_owned()),
             event: crate::agent::wire::BridgeEvent::SubagentStopResult {
@@ -117,7 +153,6 @@ async fn assert_dispatched_turn_error(
         &app.event_tx,
         app.session_runtime.conn.as_ref().expect("live connection"),
         &mut connected,
-        false,
         envelope,
     )
     .await;

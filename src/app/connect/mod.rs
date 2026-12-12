@@ -37,6 +37,7 @@ fn extract_app_error(err: &anyhow::Error) -> Option<AppError> {
 }
 
 struct StartConnectionParams {
+    resume_operation_id: Option<String>,
     event_tx: mpsc::Sender<ClientEvent>,
     cwd_raw: String,
     bridge_script: Option<std::path::PathBuf>,
@@ -86,8 +87,8 @@ pub fn attach_prestarted_bridge(app: &mut App, bridge: PrestartedBridge) {
 }
 
 pub(crate) use session_start::{
-    SessionStartReason, begin_resume_session, begin_resume_session_at, begin_rewind,
-    start_new_session, start_session_after_startup_picker,
+    SessionStartReason, begin_resume_session, begin_rewind, start_new_session,
+    start_session_after_startup_picker,
 };
 
 /// Four full UI drain batches absorb short bridge bursts while keeping retained
@@ -246,7 +247,13 @@ pub fn start_connection(app: &mut App) {
         return;
     }
 
+    let resume_operation_id =
+        app.startup.launch().resume_id().map(|_| uuid::Uuid::new_v4().to_string());
+    if let (Some(id), Some(operation)) = (app.startup.launch().resume_id(), &resume_operation_id) {
+        app.set_pending_session_resume(id.to_owned(), operation.clone());
+    }
     let params = StartConnectionParams {
+        resume_operation_id,
         event_tx: app.event_tx.clone(),
         cwd_raw: app.cwd_raw.clone(),
         bridge_script: app.startup.bridge_script().cloned(),
@@ -397,7 +404,6 @@ pub(crate) async fn dispatch_test_event(payload: serde_json::Value) -> ClientEve
         &tx,
         &connection,
         &mut connected,
-        false,
         serde_json::from_value(payload).expect("wire event"),
     )
     .await;

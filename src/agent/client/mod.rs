@@ -1006,12 +1006,13 @@ impl AgentConnection {
 
     pub fn new_session(
         &self,
+        previous_session_id: Option<String>,
         cwd: String,
         launch_settings: SessionLaunchSettings,
     ) -> anyhow::Result<()> {
         self.send(CommandEnvelope {
             request_id: None,
-            command: BridgeCommand::NewSession { cwd, launch_settings },
+            command: BridgeCommand::NewSession { previous_session_id, cwd, launch_settings },
         })
     }
 
@@ -1033,13 +1034,18 @@ impl AgentConnection {
         })
     }
 
+    pub fn list_sessions(&self) -> anyhow::Result<()> {
+        self.send(CommandEnvelope { request_id: None, command: BridgeCommand::ListSessions })
+    }
+
     pub fn resume_session(
         &self,
         session_id: String,
         launch_settings: SessionLaunchSettings,
+        operation_id: String,
     ) -> anyhow::Result<()> {
         self.send(CommandEnvelope {
-            request_id: None,
+            request_id: Some(operation_id),
             command: BridgeCommand::ResumeSession {
                 session_id,
                 launch_settings,

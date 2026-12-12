@@ -1456,6 +1456,7 @@ fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_ab
     crate::app::events::handle_client_event(
         &mut f.app,
         crate::agent::events::ClientEvent::Connected {
+            resume:None,
             session_id,
             cwd,
             current_model,

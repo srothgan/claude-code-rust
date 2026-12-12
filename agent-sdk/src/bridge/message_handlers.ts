@@ -1732,6 +1732,7 @@ export function handleResultMessage(session: SessionState, message: Record<strin
           message.errors.every((entry) => typeof entry === "string"),
       },
     });
+    if (session.deferConnect) return;
     writeEvent(
       {
         event: "connection_failed",
@@ -2114,7 +2115,7 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
       );
 
       if (!session.connected) {
-        void emitConnectEvent(session);
+        if (!session.deferConnect) void emitConnectEvent(session);
       } else if (previousSessionId !== session.sessionId) {
         emitSessionReplacedEvent(session);
       } else {

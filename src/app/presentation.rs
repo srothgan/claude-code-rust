@@ -798,6 +798,7 @@ mod tests {
         crate::app::events::handle_client_event(
             &mut app,
             ClientEvent::SessionReplaced {
+                resume: None,
                 session_id: "session-1".into(),
                 cwd: dir.path().to_string_lossy().into_owned(),
                 current_model: model::CurrentModel::new("model", "model", "model")

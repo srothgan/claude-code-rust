@@ -402,6 +402,8 @@ export function parseCommandEnvelope(line: string): {
           ...(appSettingsPath ? { app_settings_path: appSettingsPath } : {}),
         };
       }
+      case "list_sessions":
+        return { command: "list_sessions" };
       case "initialize":
         return {
           command: "initialize",
@@ -434,6 +436,9 @@ export function parseCommandEnvelope(line: string): {
       case "new_session":
         return {
           command: "new_session",
+          ...(raw.previous_session_id !== undefined
+            ? { previous_session_id: expectString(raw, "previous_session_id", "new_session") }
+            : {}),
           cwd: expectString(raw, "cwd", "new_session"),
           launch_settings: optionalLaunchSettings(raw, "launch_settings", "new_session"),
         };

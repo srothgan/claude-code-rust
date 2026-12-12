@@ -1,13 +1,12 @@
 import {
   getSessionMessages,
-  listSessions,
   type SDKSessionInfo,
   renameSession,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { BridgeCommand } from "../types.js";
 import { sessionPluginFolders } from "./plugin_inventory.js";
 import {
-  currentSessionListOptions,
+  findProjectSession,
   emitSessionResumeFailed,
   emitSessionsList,
   failConnection,
@@ -36,6 +35,7 @@ type LifecycleCommand = Extract<
   BridgeCommand,
   {
     command:
+      | "list_sessions"
       | "initialize"
       | "create_session"
       | "resume_session"
@@ -57,6 +57,9 @@ export async function handleLifecycleCommand(
   },
 ): Promise<void> {
   switch (command.command) {
+    case "list_sessions":
+      void emitSessionsList(requestId);
+      return;
     case "initialize":
       await initialize(command, requestId, sdkVersionError);
       return;
@@ -64,7 +67,11 @@ export async function handleLifecycleCommand(
       await create(command, requestId);
       return;
     case "resume_session":
-      await resume(command, requestId);
+      if (!requestId) {
+        slashError(command.session_id, "resume requires an operation id");
+        return;
+      }
+      await resumeMatched(command, requestId, undefined);
       return;
     case "resume_session_at":
       await resumeAt(command, requestId, deps.buildRewindConversationPlan);
@@ -74,6 +81,26 @@ export async function handleLifecycleCommand(
       return;
     case "shutdown":
       await shutdown(requestId);
+  }
+}
+
+async function connectCandidate(
+  options: Parameters<typeof createSession>[0],
+  sourceId?: string,
+): Promise<SessionState> {
+  const candidate = await createSession({ ...options, deferConnect: true });
+  candidate.resumeSourceId = sourceId;
+  try {
+    await awaitSessionInitialization(candidate);
+    commitDeferredSession(candidate);
+    return candidate;
+  } catch (error) {
+    detachSessionForClose(candidate);
+    await closeSessionWithLogging(candidate, {
+      reason: "candidate_rejected",
+      requestId: options.requestId,
+    });
+    throw error;
   }
 }
 
@@ -95,10 +122,8 @@ async function resumeAt(
     return;
   }
 
-  let candidate: import("./session_lifecycle.js").SessionState | undefined;
   try {
-    const sdkSessions = await listSessions(currentSessionListOptions());
-    const matched = sdkSessions.find((entry) => entry.sessionId === command.session_id);
+    const matched = await findProjectSession(command.session_id);
     if (!matched) {
       emitSessionResumeFailed(
         command.session_id,
@@ -108,7 +133,6 @@ async function resumeAt(
       return;
     }
     const cwd = matched.cwd ?? process.cwd();
-    setSessionListingDir(cwd);
     const historyMessages = await getSessionMessages(command.session_id, {
       dir: cwd,
       includeSystemMessages: true,
@@ -122,45 +146,28 @@ async function resumeAt(
     const previous = sessions.get(command.session_id);
     const pluginPaths = previous ? sessionPluginFolders(previous) : [];
     const connectEvent = staleSessions.length > 0 ? "session_replaced" : "connected";
-    candidate = plan.resumeSessionAtUuid
-      ? await createSession({
-          cwd,
-          resume: command.session_id,
-          pluginPaths,
-          resumeSessionAt: plan.resumeSessionAtUuid,
-          resumeDropsTurn: plan.resumeDropsTurnId,
-          forkSession: true,
-          launchSettings: command.launch_settings,
-          connectEvent,
-          requestId,
-          deferConnect: true,
-          resumeUpdates: plan.resumeUpdates,
-          sessionsToCloseAfterConnect: staleSessions,
-        })
-      : await createSession({
-          cwd,
-          launchSettings: command.launch_settings,
-          pluginPaths,
-          connectEvent,
-          requestId,
-          deferConnect: true,
-          sessionsToCloseAfterConnect: staleSessions,
-        });
-
-    await awaitSessionInitialization(candidate);
-    commitDeferredSession(candidate);
+    await connectCandidate(
+      {
+        cwd,
+        pluginPaths,
+        launchSettings: command.launch_settings,
+        connectEvent,
+        requestId,
+        sessionsToCloseAfterConnect: staleSessions,
+        ...(plan.resumeSessionAtUuid
+          ? {
+              resume: command.session_id,
+              resumeSessionAt: plan.resumeSessionAtUuid,
+              resumeDropsTurn: plan.resumeDropsTurnId,
+              forkSession: true,
+              resumeUpdates: plan.resumeUpdates,
+            }
+          : {}),
+      },
+      command.session_id,
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (candidate) {
-      detachSessionForClose(candidate);
-      await closeSessionWithLogging(candidate, {
-        reason: "resume_at_candidate_rejected",
-        requestId,
-      });
-      if (candidate.startupFailure) {
-        return;
-      }
-    }
     const userMessage = message.startsWith("Resume rejected by --resume-drops-turn:")
       ? "The session changed while you were selecting a message, so Claude Code refused to discard the newer turn. Reopen Resume and try again."
       : `Failed to fork before selected message: ${message}`;
@@ -287,13 +294,6 @@ async function create(
   });
 }
 
-async function resume(
-  command: Extract<LifecycleCommand, { command: "resume_session" }>,
-  requestId: string | undefined,
-): Promise<void> {
-  await resumeMatched(command, requestId, undefined);
-}
-
 async function resumeMatched(
   command: Extract<LifecycleCommand, { command: "resume_session" }>,
   requestId: string | undefined,
@@ -308,11 +308,7 @@ async function resumeMatched(
     sessionId: command.session_id,
   });
   try {
-    const matched =
-      known ??
-      (await listSessions(currentSessionListOptions())).find(
-        (entry) => entry.sessionId === command.session_id,
-      );
+    const matched = known ?? (await findProjectSession(command.session_id));
     if (!matched) {
       bridgeLogger.warn({
         target: LOG_TARGETS.APP_SESSION,
@@ -323,10 +319,8 @@ async function resumeMatched(
         sessionId: command.session_id,
         fields: { reason: "unknown_session" },
       });
-      slashError(command.session_id, `unknown session: ${command.session_id}`, requestId);
-      return;
+      throw new Error(`unknown session: ${command.session_id}`);
     }
-    setSessionListingDir(matched.cwd ?? process.cwd());
     const historyMessages = await getSessionTranscriptMessages(
       command.session_id,
       matched.cwd ? { dir: matched.cwd } : {},
@@ -347,16 +341,19 @@ async function resumeMatched(
         stale_session_count: staleSessions.length,
       },
     });
-    const session = await createSession({
-      cwd: matched.cwd ?? process.cwd(),
-      resume: command.session_id,
-      ...(command.launch_settings.fork_session ? { forkSession: true } : {}),
-      launchSettings: command.launch_settings,
-      ...(resumeUpdates.length > 0 ? { resumeUpdates } : {}),
-      connectEvent: hadActiveSession ? "session_replaced" : "connected",
-      requestId,
-      ...(hadActiveSession ? { sessionsToCloseAfterConnect: staleSessions } : {}),
-    });
+    const session = await connectCandidate(
+      {
+        cwd: matched.cwd ?? process.cwd(),
+        resume: command.session_id,
+        ...(command.launch_settings.fork_session ? { forkSession: true } : {}),
+        launchSettings: command.launch_settings,
+        ...(resumeUpdates.length > 0 ? { resumeUpdates } : {}),
+        connectEvent: hadActiveSession ? "session_replaced" : "connected",
+        requestId,
+        ...(hadActiveSession ? { sessionsToCloseAfterConnect: staleSessions } : {}),
+      },
+      known ? undefined : command.session_id,
+    );
     await renameResumedSession(command, matched.cwd, requestId, session);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -369,7 +366,13 @@ async function resumeMatched(
       sessionId: command.session_id,
       fields: { error_message: message },
     });
-    slashError(command.session_id, `failed to resume session: ${message}`, requestId);
+    if (known || !requestId) failConnection(`failed to continue session: ${message}`, requestId);
+    else
+      emitSessionResumeFailed(
+        command.session_id,
+        requestId,
+        `failed to resume session: ${message}`,
+      );
   }
 }
 
@@ -395,11 +398,6 @@ async function renameResumedSession(
 ): Promise<void> {
   const name = command.launch_settings.name;
   if (name === undefined || command.launch_settings.fork_session) {
-    return;
-  }
-  try {
-    await awaitSessionInitialization(session);
-  } catch {
     return;
   }
   if (session.authHintSent) {
@@ -436,6 +434,31 @@ async function replace(
     ...(requestId ? { requestId } : {}),
     fields: { cwd: command.cwd },
   });
+  // A user-requested switch has a chat to return to. Login and logout
+  // intentionally retire the previous identity before opening a new one.
+  if (command.previous_session_id) {
+    const previous = sessions.get(command.previous_session_id);
+    if (!previous) {
+      slashError(command.previous_session_id, "The previous session is unavailable.", requestId);
+      return;
+    }
+    try {
+      await connectCandidate({
+        cwd: command.cwd,
+        launchSettings: command.launch_settings,
+        connectEvent: "session_replaced",
+        requestId,
+        sessionsToCloseAfterConnect: Array.from(sessions.values()),
+      });
+    } catch (error) {
+      slashError(
+        previous.sessionId,
+        `Failed to start a new session: ${error instanceof Error ? error.message : String(error)}`,
+        requestId,
+      );
+    }
+    return;
+  }
   await closeAllSessions({ reason: "new_session_requested", requestId });
   setSessionListingDir(command.cwd);
   await createSession({

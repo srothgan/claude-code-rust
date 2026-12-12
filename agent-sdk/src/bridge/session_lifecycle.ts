@@ -56,6 +56,8 @@ import {
   failConnection,
   emitSessionUpdate,
   emitConnectEvent,
+  queryOwner,
+  setSessionListingDir,
   emitPermissionRequestEvent,
   emitElicitationRequestEvent,
   emitUserDialogRequestEvent,
@@ -185,6 +187,7 @@ export type SessionState = {
   initializationTask?: Promise<void>;
   queryConsumerTask?: Promise<void>;
   initializationReady?: boolean;
+  resumeSourceId?: string;
   initializationError?: string;
   startupFailure?: StartupFailure;
   deferConnect?: boolean;
@@ -325,10 +328,10 @@ export function updateSessionId(session: SessionState, newSessionId: string): vo
   }
   resetMainAgentActivity(session);
   closeSideQuestions(session.sessionId, session.query);
-  sessions.delete(session.sessionId);
+  if (sessions.get(session.sessionId) === session) sessions.delete(session.sessionId);
   session.ultracode = undefined;
   session.sessionId = newSessionId;
-  sessions.set(newSessionId, session);
+  if (!session.deferConnect && !session.closing) sessions.set(newSessionId, session);
 }
 
 export function beginSessionClose(session: SessionState): void {
@@ -403,7 +406,9 @@ export async function closeSession(session: SessionState): Promise<void> {
   session.pendingElicitations.clear();
   await Promise.all(
     [
-      session.initializationTask,
+      // A rejected candidate can reach EOF while initialization is still pending.
+      // Its continuations check closing before they can publish anything.
+      session.deferConnect ? undefined : session.initializationTask,
       session.queryConsumerTask,
       ...mcpAuthMonitors.map((monitor) => monitor.task),
     ].filter((task) => task !== undefined),
@@ -478,9 +483,10 @@ export async function createSession(params: {
   const staleSessionCount = params.sessionsToCloseAfterConnect?.length ?? 0;
 
   let session!: SessionState;
-  const sessionIdForLogs = () => session?.sessionId ?? provisionalSessionId;
   const canUseTool: CanUseTool = async (toolName, inputData, options) => {
     const toolUseId = options.toolUseID;
+    if (!session || session.deferConnect || session.closing)
+      return { behavior: "deny", message: "Session is unavailable", toolUseID: toolUseId };
     const unchecked = options.autoModeUnchecked === true;
     if (unchecked) {
       // Hidden searches have no reviewable card. A plan must not pre-authorize
@@ -664,7 +670,7 @@ export async function createSession(params: {
         sdkDebugFile,
         enableSdkDebug,
         enableSpawnDebug,
-        sessionIdForLogs,
+        querySession: () => session,
       }),
     });
   } catch (error) {
@@ -740,7 +746,7 @@ export async function createSession(params: {
   refreshCurrentModel(session);
   const { refreshSupportedModesForSession } = await import("./commands.js");
   refreshSupportedModesForSession(session);
-  sessions.set(provisionalSessionId, session);
+  if (!session.deferConnect) sessions.set(provisionalSessionId, session);
   bridgeLogger.info({
     target: LOG_TARGETS.APP_SESSION,
     eventName: "session_query_started",
@@ -788,6 +794,10 @@ function endConnectedStream(session: SessionState, detail?: string): void {
 }
 
 export function startSessionTasks(session: SessionState, requestId?: string): void {
+  queryOwner.run(session, () => runSessionTasks(session, requestId));
+}
+
+function runSessionTasks(session: SessionState, requestId?: string): void {
   // In stream-input mode the SDK may defer init until input arrives.
   // Trigger initialization explicitly so the Rust UI can receive `connected`
   // before the first user prompt.
@@ -862,7 +872,8 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
       }
       refreshSupportedModesForSession(session);
       emitAvailableAgentsIfChanged(session, mapAvailableAgents(result.agents));
-      if (!session.connected && session.deferConnect && !session.initializationError) {
+      if (session.initializationError) return;
+      if (!session.connected && session.deferConnect) {
         session.initializationReady = true;
       } else if (!session.connected) {
         void emitConnectEvent(session);
@@ -920,7 +931,21 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
       for await (const message of session.query) {
         // Lazy import to break circular dependency at module-evaluation time.
         const { handleSdkMessage } = await import("./message_handlers.js");
+        if (session.closing) {
+          // A shutdown may drain a final disk-loss warning. A replaced query
+          // must never publish to the successor, even under the same ID.
+          if (
+            session.connected &&
+            sessions.size === 0 &&
+            message.type === "system" &&
+            message.subtype === "session_writes_lost"
+          ) {
+            queryOwner.exit(() => handleSdkMessage(session, message));
+          }
+          continue;
+        }
         handleSdkMessage(session, message);
+        if (session.startupFailure) return;
       }
       {
         // Lazy import to break circular dependency at module-evaluation time.
@@ -980,7 +1005,9 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
 }
 
 export async function awaitSessionInitialization(session: SessionState): Promise<void> {
-  await session.initializationTask;
+  if (session.deferConnect && session.queryConsumerTask)
+    await Promise.race([session.initializationTask, session.queryConsumerTask]);
+  else await session.initializationTask;
   if (session.deferConnect && session.resumeDropsTurn && !session.initializationError) {
     // The guard is evaluated at fork time and a refusal is delivered as a result event,
     // not as a rejected initialization request. A post-initialize control response is
@@ -1016,6 +1043,7 @@ export async function awaitSessionInitialization(session: SessionState): Promise
 
 export function commitDeferredSession(session: SessionState): void {
   if (
+    session.closing ||
     !session.deferConnect ||
     !session.initializationReady ||
     session.initializationError ||
@@ -1025,6 +1053,8 @@ export function commitDeferredSession(session: SessionState): void {
   }
   const deferredAuthRequired = session.deferredAuthRequired;
   session.deferredAuthRequired = undefined;
+  sessions.set(session.sessionId, session);
+  setSessionListingDir(session.cwd);
   session.deferConnect = false;
   void emitConnectEvent(session);
   if (deferredAuthRequired) {
@@ -1049,7 +1079,7 @@ type QueryOptionsBuilderParams = {
   sdkDebugFile?: string;
   enableSdkDebug: boolean;
   enableSpawnDebug: boolean;
-  sessionIdForLogs: () => string;
+  querySession: () => SessionState | undefined;
 };
 
 function logSdkProcessSpawnStarted(
@@ -1128,6 +1158,7 @@ function startupPermissionModeOptions(launchSettings: SessionLaunchSettings): {
 }
 
 export function buildQueryOptions(params: QueryOptionsBuilderParams) {
+  const sessionIdForLogs = () => params.querySession()?.sessionId ?? params.provisionalSessionId;
   // External runtimes can predate initialization over stdin.
   const delivery = params.claudeCodeExecutable ? ("argv" as const) : ("initialize" as const);
   const systemPrompt = buildSystemPrompt(params.launchSettings, BRIDGE_RUNTIME_GUARD_PROMPT);
@@ -1203,9 +1234,9 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
-      logSdkProcessSpawned(params.sessionIdForLogs() || undefined, child, options.cwd);
+      logSdkProcessSpawned(sessionIdForLogs() || undefined, child, options.cwd);
       child.on("error", (error) => {
-        const sessionId = params.sessionIdForLogs();
+        const sessionId = sessionIdForLogs();
         bridgeLogger.error({
           target: LOG_TARGETS.BRIDGE_SDK,
           eventName: "sdk_spawn_failed",
@@ -1217,7 +1248,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         });
       });
       child.on("exit", (code, signal) => {
-        logSdkProcessExit(params.sessionIdForLogs() || undefined, code, signal);
+        logSdkProcessExit(sessionIdForLogs() || undefined, code, signal);
       });
       return child;
     },
@@ -1282,7 +1313,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         eventName: "elicitation_request_created",
         message: "elicitation request created",
         outcome: "start",
-        sessionId: params.sessionIdForLogs(),
+        sessionId: sessionIdForLogs(),
         requestId,
         fields: {
           server_name: normalized.server_name,
@@ -1290,9 +1321,10 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
           has_url: normalized.url !== undefined,
         },
       });
-      const currentSession = sessions.get(params.sessionIdForLogs());
+      const currentSession = params.querySession();
       if (
         !currentSession ||
+        currentSession.deferConnect ||
         currentSession.closing ||
         currentSession.pendingElicitations.has(requestId)
       )
@@ -1349,7 +1381,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
           eventName: "user_dialog_received",
           message: "request_user_dialog received for unknown kind; unsupported",
           outcome: "unsupported",
-          sessionId: params.sessionIdForLogs(),
+          sessionId: sessionIdForLogs(),
           ...(typeof request.toolUseID === "string" ? { toolCallId: request.toolUseID } : {}),
           fields: { dialog_kind: request.dialogKind },
         });
@@ -1369,7 +1401,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         eventName: "user_dialog_received",
         message: "request_user_dialog received; awaiting host decision",
         outcome: "start",
-        sessionId: params.sessionIdForLogs(),
+        sessionId: sessionIdForLogs(),
         requestId,
         ...(typeof request.toolUseID === "string" ? { toolCallId: request.toolUseID } : {}),
         fields: {
@@ -1379,9 +1411,10 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         },
       });
 
-      const currentSession = sessions.get(params.sessionIdForLogs());
+      const currentSession = params.querySession();
       if (
         !currentSession ||
+        currentSession.deferConnect ||
         currentSession.closing ||
         currentSession.pendingUserDialogs.has(requestId)
       )
@@ -1393,7 +1426,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         currentSession.pendingUserDialogs,
         requestId,
         (resolve) => ({ resolve }),
-        () => emitUserDialogRequestEvent(params.sessionIdForLogs(), dialogRequest),
+        () => emitUserDialogRequestEvent(sessionIdForLogs(), dialogRequest),
         options.signal,
         () => {
           emitInteractionCancelled(currentSession.sessionId, requestId);

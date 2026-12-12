@@ -72,7 +72,7 @@ const {
 } = await import("./bridge/session_lifecycle.js");
 const { dispatchSideQuestion, closeSideQuestions } = await import("./bridge/side_questions.js");
 const { emitAuthRequired } = await import("./bridge/error_classification.js");
-const { emitConnectEvent, emitSessionUpdate, replaceProtocolEventWriter, writeEvent } =
+const { emitConnectEvent, emitSessionUpdate, queryOwner, replaceProtocolEventWriter, writeEvent } =
   await import("./bridge/events.js");
 const { emitToolCall, emitToolProgressUpdate, emitToolResultUpdate } = await import(
   "./bridge/tool_calls.js"
@@ -476,7 +476,8 @@ test("late initialization success cannot reconnect or commit after startup failu
               startup_failure_reason: "proxy_invalid",
               errors: ["SAFE-ORIGINAL-PROXY-CAUSE"],
             } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
-            await boundedBridgeTask(published.promise);
+            if (deferred) await boundedBridgeTask(session.queryConsumerTask!);
+            else await boundedBridgeTask(published.promise);
             initialized.resolve(result);
             releaseRead.resolve();
             input.close();
@@ -498,6 +499,10 @@ test("late initialization success cannot reconnect or commit after startup failu
           if (event.event === "connection_failed") published.resolve();
         },
       );
+      if (deferred) {
+        assert.deepEqual(events, []);
+        continue;
+      }
       assert.equal(events.length, 1);
       assert.equal(events[0]?.event, "connection_failed");
       assert.equal(events[0]?.request_id, "late-success-request");
@@ -4473,6 +4478,7 @@ test("parsed rewind-target requests use active or saved directories and distingu
     assert.equal(lists.length, key === "active" ? 0 : 1);
     for (const call of lists) {
       assert.equal(call.options.dir, result.dirs.listing);
+      assert.equal(call.options.limit, undefined);
       assert.equal(call.options.includeProgrammatic, true);
       assert.equal(call.options.includeWorktrees, true);
     }
@@ -5436,7 +5442,7 @@ test("query launch options preserve distinct fresh, resumed and forked identitie
         canUseTool,
         enableSdkDebug: false,
         enableSpawnDebug: false,
-        sessionIdForLogs: () => "new-provisional-id",
+        querySession: () => undefined,
       });
       assert.equal(options.cwd, "C:/work/project with spaces");
       assert.equal(options.resume, row.resume);
@@ -5709,7 +5715,7 @@ function spawnOwnedBridgeChild(
     canUseTool: async () => ({ behavior: "deny", message: "Independent unused permission" }),
     enableSdkDebug: false,
     enableSpawnDebug: false,
-    sessionIdForLogs: () => "owned-spawn-fixture",
+    querySession: () => undefined,
   });
   const child = options.spawnClaudeCodeProcess({
     command: config.command ?? process.execPath,
@@ -14629,7 +14635,7 @@ test("the pinned SDK forwards named options unchanged through the host to a real
       claudeCodeExecutable: fixture,
       enableSdkDebug: false,
       enableSpawnDebug: false,
-      sessionIdForLogs: () => session.sessionId,
+      querySession: () => session,
     });
     let generated: string[] | undefined;
     const sdkQuery = query({
@@ -14750,7 +14756,7 @@ test("pinned SDK preserves supplied citations and the host delivers streamed and
     claudeCodeExecutable: fixture,
     enableSdkDebug: false,
     enableSpawnDebug: false,
-    sessionIdForLogs: () => session.sessionId,
+    querySession: () => session,
   });
   const sdkQuery = query({
     prompt: "COMPAT-CITATIONS",
@@ -15579,7 +15585,6 @@ function guardedCandidate() {
       }
     },
   });
-  sessions.set(session.sessionId, session);
   return {
     session,
     fixture,
@@ -15690,16 +15695,18 @@ test("a genuinely fenced deferred candidate commits its final identity before ea
           startSessionTasks(candidate.session);
           admission = awaitSessionInitialization(candidate.session);
           await boundedBridgeTask(candidate.fenceEntered.promise);
-          emitSessionUpdate(
-            provisionalId,
-            { type: "session_status_update", status: "idle" },
-            "buffered-status-request",
-          );
-          writeEvent(
-            { event: "runtime_reload_completed", session_id: provisionalId, error_count: 3 },
-            "buffered-reload-request",
-          );
-          emitAuthRequired(candidate.session, "INDEPENDENT-DEFERRED-LOGIN-GUIDANCE");
+          queryOwner.run(candidate.session, () => {
+            emitSessionUpdate(
+              provisionalId,
+              { type: "session_status_update", status: "idle" },
+              "buffered-status-request",
+            );
+            writeEvent(
+              { event: "runtime_reload_completed", session_id: provisionalId, error_count: 3 },
+              "buffered-reload-request",
+            );
+            emitAuthRequired(candidate.session, "INDEPENDENT-DEFERRED-LOGIN-GUIDANCE");
+          });
           emitSessionUpdate(
             peer.sessionId,
             { type: "session_status_update", status: "requesting" },
@@ -16348,7 +16355,7 @@ function userDialogHandlerForTest(): NonNullable<Options["onUserDialog"]> {
     canUseTool: async () => ({ behavior: "deny", message: "not used" }),
     enableSdkDebug: false,
     enableSpawnDebug: false,
-    sessionIdForLogs: () => "session-dialog",
+    querySession: () => sessions.get("session-dialog"),
   });
   assert.deepEqual(options.supportedDialogKinds, ["refusal_fallback_prompt"]);
   const handler = options.onUserDialog;
@@ -16500,7 +16507,7 @@ function interactionCallbacks(session: SessionState) {
     canUseTool: async () => ({ behavior: "deny", message: "unused" }),
     enableSdkDebug: false,
     enableSpawnDebug: false,
-    sessionIdForLogs: () => session.sessionId,
+    querySession: () => session,
   });
   assert.ok(options.onUserDialog);
   assert.ok(options.onElicitation);
@@ -16822,7 +16829,7 @@ test("query options forward explicit checkpoint overrides and saved defaults whi
         canUseTool: async () => ({ behavior: "deny", message: "unused" }),
         enableSdkDebug: false,
         enableSpawnDebug: false,
-        sessionIdForLogs: () => row.name,
+        querySession: () => undefined,
       });
       assert.equal(options.enableFileCheckpointing, row.checkpoint, row.name);
       assert.equal(options.includeHookEvents, true);

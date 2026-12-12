@@ -554,6 +554,7 @@ readline
         if (message.command === 'resume_session') SESSION = message.launch_settings?.fork_session ? `${message.session_id}-fork` : message.session_id;
         if (message.continue_session) SESSION = 'fake-recent-session';
         send({
+          ...(message.command === 'resume_session' ? {request_id: message.request_id, resume_source_id: message.session_id} : {}),
           event: message.command === 'new_session' ? 'session_replaced' : 'connected',
           session_id: SESSION,
           cwd: message.cwd ?? cwd,

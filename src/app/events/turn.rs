@@ -1236,6 +1236,7 @@ mod tests {
         deliver(
             app,
             crate::agent::events::ClientEvent::Connected {
+                resume: None,
                 session_id: "session-1".into(),
                 cwd: directory.to_string_lossy().into_owned(),
                 current_model: model::CurrentModel::new("model", "model", "model")

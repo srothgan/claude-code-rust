@@ -19,6 +19,7 @@ use super::type_converters::{
 };
 
 struct ConnectedEventData {
+    resume: Option<crate::agent::events::SessionResume>,
     session_id: String,
     cwd: String,
     current_model: types::CurrentModel,
@@ -35,12 +36,17 @@ pub(super) async fn handle_bridge_event(
     event_tx: &mpsc::Sender<ClientEvent>,
     connection: &AgentConnection,
     connected_once: &mut bool,
-    resume_requested: bool,
     envelope: EventEnvelope,
 ) {
     let EventEnvelope { request_id, event } = envelope;
+    let resume = |source: Option<String>| {
+        source.zip(request_id.clone()).map(|(session_id, operation_id)| {
+            crate::agent::events::SessionResume { session_id, operation_id }
+        })
+    };
     match event {
         crate::agent::wire::BridgeEvent::Connected {
+            resume_source_id,
             session_id,
             cwd,
             current_model,
@@ -51,10 +57,14 @@ pub(super) async fn handle_bridge_event(
             ultracode,
             history_updates,
         } => {
+            if resume_source_id.is_some() && request_id.is_none() {
+                return;
+            }
             handle_connected_event(
                 event_tx,
                 connected_once,
                 ConnectedEventData {
+                    resume: resume(resume_source_id),
                     session_id,
                     cwd,
                     current_model,
@@ -213,13 +223,6 @@ pub(super) async fn handle_bridge_event(
             }
         }
         crate::agent::wire::BridgeEvent::SlashError { session_id, message } => {
-            if resume_requested
-                && !*connected_once
-                && message.to_ascii_lowercase().contains("unknown session")
-            {
-                let _ = event_tx.send(ClientEvent::FatalError(AppError::SessionNotFound)).await;
-                return;
-            }
             let _ = event_tx
                 .send(ClientEvent::SlashCommandError { session_id: Some(session_id), message })
                 .await;
@@ -290,6 +293,7 @@ pub(super) async fn handle_bridge_event(
                 .await;
         }
         crate::agent::wire::BridgeEvent::SessionReplaced {
+            resume_source_id,
             session_id,
             cwd,
             current_model,
@@ -301,6 +305,9 @@ pub(super) async fn handle_bridge_event(
             history_updates,
             restored_input,
         } => {
+            if resume_source_id.is_some() && request_id.is_none() {
+                return;
+            }
             let history_updates = history_updates
                 .unwrap_or_default()
                 .into_iter()
@@ -308,6 +315,7 @@ pub(super) async fn handle_bridge_event(
                 .collect();
             let _ = event_tx
                 .send(ClientEvent::SessionReplaced {
+                    resume: resume(resume_source_id),
                     session_id: model::SessionId::new(session_id),
                     cwd,
                     current_model,
@@ -321,8 +329,11 @@ pub(super) async fn handle_bridge_event(
                 })
                 .await;
         }
+        crate::agent::wire::BridgeEvent::SessionsListFailed { message } => {
+            let _ = event_tx.send(ClientEvent::SessionListing(Err(message))).await;
+        }
         crate::agent::wire::BridgeEvent::SessionsListed { sessions } => {
-            let _ = event_tx.send(ClientEvent::SessionsListed { sessions }).await;
+            let _ = event_tx.send(ClientEvent::SessionListing(Ok(sessions))).await;
         }
         crate::agent::wire::BridgeEvent::Initialized { .. } => {}
         crate::agent::wire::BridgeEvent::SettingsResult { session_id, result } => {
@@ -463,9 +474,13 @@ async fn handle_connected_event(
         .into_iter()
         .filter_map(map_session_update)
         .collect();
-    if *connected_once {
+    // The bridge explicitly chooses connected or session_replaced for a resume.
+    // Only the app can accept the operation. A stale reply must not classify
+    // the next initial connection as a replacement.
+    if *connected_once && event.resume.is_none() {
         let _ = event_tx
             .send(ClientEvent::SessionReplaced {
+                resume: event.resume,
                 session_id: model::SessionId::new(event.session_id),
                 cwd: event.cwd,
                 current_model: event.current_model,
@@ -479,9 +494,12 @@ async fn handle_connected_event(
             })
             .await;
     } else {
-        *connected_once = true;
+        if event.resume.is_none() {
+            *connected_once = true;
+        }
         let _ = event_tx
             .send(ClientEvent::Connected {
+                resume: event.resume,
                 session_id: model::SessionId::new(event.session_id),
                 cwd: event.cwd,
                 current_model: event.current_model,

@@ -1,5 +1,5 @@
 import { observeSessionModel } from "./session_model.js";
-import { getSessionMessages, listSessions, renameSession } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionMessages, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import type { Query, SessionMessage, SessionMutationOptions } from "@anthropic-ai/claude-agent-sdk";
 import type {
   BridgeCommand,
@@ -18,6 +18,7 @@ import { asRecordOrNull } from "./shared.js";
 import { mapSdkAccountInfo } from "./account_metadata.js";
 import {
   currentSessionListOptions,
+  findProjectSession,
   emitSessionsList,
   setSessionListingDir,
   slashError,
@@ -491,9 +492,7 @@ async function getRewindTargets(
   try {
     let cwd = activeSession?.cwd;
     if (!cwd) {
-      const listedSession = (await listSessions(currentSessionListOptions())).find(
-        (entry) => entry.sessionId === command.session_id,
-      );
+      const listedSession = await findProjectSession(command.session_id);
       if (!listedSession) {
         throw new Error(`unknown session: ${command.session_id}`);
       }

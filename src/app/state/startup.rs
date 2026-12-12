@@ -41,7 +41,7 @@ pub enum StartupPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupConnectionPhase {
     Running,
-    PickerPending { recent_sessions_loaded: bool },
+    PickerPending { listing_finished: bool },
     PickerResolved,
 }
 
@@ -130,19 +130,19 @@ impl StartupState {
         }
 
         self.phase = StartupPhase::ConnectionStarted(if self.session_picker_requested() {
-            StartupConnectionPhase::PickerPending { recent_sessions_loaded: false }
+            StartupConnectionPhase::PickerPending { listing_finished: false }
         } else {
             StartupConnectionPhase::Running
         });
         true
     }
 
-    pub fn mark_recent_sessions_loaded(&mut self) {
+    pub fn finish_session_listing(&mut self) {
         if let StartupPhase::ConnectionStarted(StartupConnectionPhase::PickerPending {
-            recent_sessions_loaded,
+            listing_finished,
         }) = &mut self.phase
         {
-            *recent_sessions_loaded = true;
+            *listing_finished = true;
         }
     }
 
@@ -159,7 +159,7 @@ impl StartupState {
         matches!(
             self.phase,
             StartupPhase::ConnectionStarted(StartupConnectionPhase::PickerPending {
-                recent_sessions_loaded: false
+                listing_finished: false
             })
         ) || (self.session_picker_requested()
             && !self.session_picker_resolved()
@@ -171,7 +171,7 @@ impl StartupState {
         matches!(
             self.phase,
             StartupPhase::ConnectionStarted(StartupConnectionPhase::PickerPending {
-                recent_sessions_loaded: true
+                listing_finished: true
             })
         )
     }
