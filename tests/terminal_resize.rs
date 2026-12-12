@@ -2950,11 +2950,11 @@ fn notifications_follow_focus_saved_categories_and_sdk_delivery_provenance_in_a_
     test.submit("Disabled category", "Disabled category");
     test.wait_screen_with("Native notice 3", &["[READY]"]);
     assert_eq!(notification_bells(&test), 1);
-    let saved: Value = serde_json::from_slice(
-        &std::fs::read(test.temp.path().join("app-config/settings.json"))
-            .expect("saved categories"),
-    )
-    .expect("category JSON");
+    // On macOS the launch directory can resolve through /var to /private/var.
+    let profile =
+        test.temp.path().join("app-config/settings.json").canonicalize().expect("saved profile");
+    let saved: Value = serde_json::from_slice(&std::fs::read(&profile).expect("saved categories"))
+        .expect("category JSON");
     assert_eq!(saved["notifications"]["modelDirected"], false);
     assert_eq!(saved["notifications"]["turnComplete"], false);
     assert_eq!(saved["notifications"]["actionsRequired"], true);
@@ -2962,10 +2962,10 @@ fn notifications_follow_focus_saved_categories_and_sdk_delivery_provenance_in_a_
         let requests = test.commands(command);
         assert!(!requests.is_empty(), "missing {command}");
         for request in requests {
-            assert_eq!(
-                Path::new(request["app_settings_path"].as_str().expect("selected profile")),
-                test.temp.path().join("app-config/settings.json")
-            );
+            let selected =
+                Path::new(request["app_settings_path"].as_str().expect("selected profile"));
+            assert!(selected.is_absolute(), "{command} received {selected:?}");
+            assert_eq!(selected.canonicalize().expect("selected profile exists"), profile);
         }
     }
     assert_eq!(
