@@ -359,3 +359,33 @@ pub(crate) fn transcript_region(app: &mut super::App, index: usize) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+pub(crate) fn insert_fixture_images(
+    input: &mut crate::app::InputState,
+    images: &[crate::app::platform::clipboard_image::ImageAttachment],
+) {
+    let cursor = input.cursor();
+    let source = input.lines().join("\n");
+    let mut offset = 0;
+    for (i, image) in images.iter().enumerate() {
+        let label = format!("[Image #{}]", i + 1);
+        let pos = offset + source[offset..].find(&label).unwrap();
+        let row = source[..pos].matches('\n').count();
+        let col = source[..pos].rsplit('\n').next().unwrap().chars().count();
+        input.replace_text((row, col), (row, col + label.len()), "");
+        input.insert_parts([crate::app::input::InputYankPart::Image(image.clone())]);
+        offset = pos + label.len();
+    }
+    input.set_cursor(cursor.0, cursor.1);
+}
+
+pub(crate) fn start_prompt(app: &mut super::App, uuid: &str) {
+    super::events::handle_client_event(
+        app,
+        crate::agent::events::ClientEvent::UserMessageStarted {
+            session_id: app.session_runtime.session_id.as_ref().unwrap().to_string(),
+            message_uuid: uuid.to_owned(),
+            source: crate::agent::types::UserMessageStartSource::CommandLifecycle,
+        },
+    );
+}

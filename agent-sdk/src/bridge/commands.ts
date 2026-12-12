@@ -481,6 +481,7 @@ export function parseCommandEnvelope(line: string): {
         return {
           command: "cancel_turn",
           session_id: expectString(raw, "session_id", "cancel_turn"),
+          message_uuid: optionalString(raw, "message_uuid", "cancel_turn"),
         };
       case "set_model":
         return {

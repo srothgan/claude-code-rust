@@ -36,7 +36,18 @@ fn submit(app: &mut App, receiver: &mut CommandReceiver, source: &str) -> String
             other => panic!("unexpected command {other:?}"),
         }
     }
-    uuid.expect("submitted prompt must reach the bridge")
+    let uuid = uuid.expect("submitted prompt must reach the bridge");
+    if app.active_turn_assistant_idx().is_none() {
+        handle_client_event(
+            app,
+            ClientEvent::UserMessageStarted {
+                session_id: "test-session".into(),
+                message_uuid: uuid.clone(),
+                source: crate::agent::types::UserMessageStartSource::CommandLifecycle,
+            },
+        );
+    }
+    uuid
 }
 
 fn drain_refreshes(receiver: &mut CommandReceiver) {
@@ -65,9 +76,9 @@ fn next_draft(app: &mut App) -> (String, String) {
     let paste = "draft \u{754c} details\n".repeat(120);
     app.input.set_text("next [Image #1]\n");
     app.input.insert_paste_block(&paste);
-    app.input.image_payloads.push(crate::app::platform::clipboard_image::ImageAttachment {
+    crate::app::test_support::insert_fixture_images(&mut app.input,&[crate::app::platform::clipboard_image::ImageAttachment {
         data:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=".into(),mime_type:"image/png".into(),
-    });
+    }]);
     (format!("next [Image #1]\n{paste}"), paste)
 }
 
@@ -344,12 +355,21 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
         if outcome != "complete" {
             crate::app::input::submit::request_cancel(&mut app).unwrap();
             assert!(
-                matches!(receiver.try_recv().unwrap().command,BridgeCommand::CancelTurn { session_id } if session_id=="test-session")
+                matches!(receiver.try_recv().unwrap().command,BridgeCommand::CancelTurn { session_id, .. } if session_id=="test-session")
             );
         }
         assert_owner_has_no_rows(&mut app, owner);
         if outcome == "cancel-error" {
-            fail_turn(&mut app, TurnErrorClass::Other, "cancelled operation");
+            handle_client_event(
+                &mut app,
+                ClientEvent::TurnError {
+                    session_id: "test-session".into(),
+                    message: "cancelled operation".into(),
+                    queued_turn_count: None,
+                    api_error_status: None,
+                    terminal_reason: Some(crate::agent::types::TerminalReason::AbortedStreaming),
+                },
+            );
         } else {
             handle_client_event(&mut app, turn_complete(None));
         }
@@ -372,7 +392,7 @@ fn empty_response_exit_removes_its_owner_without_consuming_the_next_draft() {
                     .any(|b| matches!(b,MessageBlock::Text(t) if t.text.contains("interrupted")))
             })
             .count();
-        assert_eq!(hints, usize::from(outcome != "complete" && !queued));
+        assert_eq!(hints, usize::from(outcome == "cancel-error" && !queued));
         let rows = serialize_live_rows_now(&mut app, 80, &BTreeSet::new());
         assert!(
             !rows
@@ -626,10 +646,10 @@ fn turn_failures_preserve_owned_output_draft_and_class_specific_recovery() {
             }
             let (expanded, paste) = next_draft(&mut app);
             let draft = app.input.snapshot();
-            let images = app.input.images();
+            let images = app.input.snapshot().images();
             fail_turn(&mut app, class, "Distinct supplied failure cause");
             assert_eq!(app.input.snapshot(), draft);
-            assert_eq!(app.input.images(), images);
+            assert_eq!(app.input.snapshot().images(), images);
             assert!(app.active_turn_assistant_idx().is_none());
             assert_eq!(app.transcript.messages()[previous].id, previous_id);
             assert_eq!(

@@ -315,10 +315,10 @@ async fn shutdown_requires_the_shutdown_command_and_reaps_cooperative_or_unrespo
         let bridge = fixture.spawn();
         assert!(fixture.mark("ready").await["pid"].as_u64().unwrap() > 0);
         let connection = bridge.connection();
-        connection.cancel("unrelated-command".into()).unwrap();
+        connection.interrupt("unrelated-command".into(), None, "interrupt-id".into()).unwrap();
         assert_eq!(
             fixture.mark("unrelated-command").await,
-            json!({"command":"cancel_turn","session_id":"unrelated-command"})
+            json!({"command":"cancel_turn","request_id":"interrupt-id","session_id":"unrelated-command"})
         );
         let outcome = tokio::time::timeout(
             Duration::from_secs(8),
@@ -335,7 +335,7 @@ async fn shutdown_requires_the_shutdown_command_and_reaps_cooperative_or_unrespo
         assert_eq!(
             fixture.commands(),
             [
-                json!({"command":"cancel_turn","session_id":"unrelated-command"}),
+                json!({"command":"cancel_turn","request_id":"interrupt-id","session_id":"unrelated-command"}),
                 json!({"command":"shutdown"})
             ]
         );
@@ -355,7 +355,10 @@ async fn shutdown_bounds_a_confirmed_unflushed_stdin_write_and_reaps_the_child()
         // This real acknowledgement waits behind the partially delivered large command.
         let acknowledgement = bridge.send(CommandEnvelope {
             request_id: None,
-            command: BridgeCommand::CancelTurn { session_id: "blocked-session".into() },
+            command: BridgeCommand::CancelTurn {
+                session_id: "blocked-session".into(),
+                message_uuid: None,
+            },
         });
         tokio::pin!(acknowledgement);
         assert!(poll_once(acknowledgement.as_mut()).is_pending());
@@ -429,7 +432,7 @@ async fn driver_sends_the_session_command_with_initialize_and_publishes_the_conn
                 () = &mut drive => panic!("driver exited before readiness"),
                 value = fixture.mark("session") => value,
             };
-            connection.cancel("before-ready".into()).unwrap();
+            connection.interrupt("before-ready".into(), None, "interrupt-id".into()).unwrap();
             tokio::select! {
                 () = &mut drive => panic!("driver exited before readiness"),
                 _ = fixture.mark("before-ready") => {},
@@ -438,7 +441,11 @@ async fn driver_sends_the_session_command_with_initialize_and_publishes_the_conn
             assert!(rx.try_recv().is_err(), "the session answers only after initialized");
             assert_eq!(
                 fixture.commands(),
-                [initialize, session, json!({"command":"cancel_turn","session_id":"before-ready"})]
+                [
+                    initialize,
+                    session,
+                    json!({"command":"cancel_turn","request_id":"interrupt-id","session_id":"before-ready"})
+                ]
             );
             fs::write(fixture.0.path().join("release.json"), b"true").unwrap();
             let event = tokio::select! {
@@ -518,10 +525,10 @@ async fn control_delivery_proceeds_while_a_correlated_application_event_waits_fo
         );
         tokio::pin!(dispatch);
         assert!(poll_once(dispatch.as_mut()).is_pending());
-        connection.cancel("cancel-session-7".into()).unwrap();
+        connection.interrupt("cancel-session-7".into(), None, "interrupt-id".into()).unwrap();
         assert_eq!(
             fixture.mark("cancel-session-7").await,
-            json!({"command":"cancel_turn","session_id":"cancel-session-7"})
+            json!({"command":"cancel_turn","request_id":"interrupt-id","session_id":"cancel-session-7"})
         );
         assert!(poll_once(dispatch.as_mut()).is_pending());
         assert!(matches!(rx.recv().await, Some(ClientEvent::LogoutCompleted)));
@@ -535,7 +542,7 @@ async fn control_delivery_proceeds_while_a_correlated_application_event_waits_fo
     assert_eq!(
         fixture.commands(),
         [
-            json!({"command":"cancel_turn","session_id":"cancel-session-7"}),
+            json!({"command":"cancel_turn","request_id":"interrupt-id","session_id":"cancel-session-7"}),
             json!({"command":"shutdown"})
         ]
     );

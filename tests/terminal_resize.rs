@@ -2118,6 +2118,13 @@ fn cancelling_a_stream_preserves_the_draft_and_allows_the_next_turn() {
     let cancels = test.commands("cancel_turn");
     assert_eq!(cancels.len(), 1);
     assert_eq!(cancels[0]["session_id"], "fake-session");
+    assert_eq!(cancels[0]["message_uuid"], test.prompts()[0]["message_uuid"]);
+    let request_id = cancels[0]["request_id"].as_str().expect("correlated interrupt");
+    assert!(
+        test.journal()
+            .iter()
+            .any(|e| e["event"] == "turn_interrupt_receipt" && e["request_id"] == request_id)
+    );
     test.assert_ordered_reply(3);
     for (rows, cols) in [(25, 61), (38, 87)] {
         let offset = test.log_offset();

@@ -16,7 +16,6 @@ use crate::app::{App, AppStatus, FocusOwner};
 use crate::app::{
     dialogs::permissions, dialogs::questions, input::mention, session::subagent, slash,
 };
-use crate::app::{input::atoms, input::atoms::InputAtomKind};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -334,7 +333,7 @@ fn execute_app_action(app: &mut App, action: AppAction) -> KeyOutcome {
 
 fn has_local_draft(app: &App) -> bool {
     !app.input.is_empty()
-        || !app.input.images().is_empty()
+        || !app.input.snapshot().images().is_empty()
         || app.paste.has_pending_text()
         || app.paste.burst.has_held_input()
         || app.pending_submit.is_some()
@@ -425,73 +424,20 @@ fn delete_input_word_after(app: &mut App) -> bool {
     delete_input_content(app, crate::app::InputState::textarea_delete_word_after)
 }
 
-fn capture_input_yank(app: &App, text: &str) -> Vec<InputYankPart> {
-    let mut parts = Vec::new();
-    for (row, line) in text.split('\n').enumerate() {
-        if row > 0 {
-            parts.push(InputYankPart::Text("\n".to_owned()));
-        }
-        let mut offset = 0;
-        for atom in atoms::resolve_line_atoms(row, line) {
-            parts.push(InputYankPart::Text(line[offset..atom.start_byte].to_owned()));
-            let part = match atom.kind {
-                InputAtomKind::ImageBadge { one_based_index } => app
-                    .input
-                    .image_payloads
-                    .get(one_based_index - 1)
-                    .cloned()
-                    .map(InputYankPart::Image),
-                InputAtomKind::PasteBlock { index, .. } => {
-                    app.input.paste_blocks.get(index).cloned().map(InputYankPart::Paste)
-                }
-            };
-            parts.push(part.unwrap_or_else(|| {
-                InputYankPart::Text(line[atom.start_byte..atom.end_byte].to_owned())
-            }));
-            offset = atom.end_byte;
-        }
-        parts.push(InputYankPart::Text(line[offset..].to_owned()));
-    }
-    parts
-}
-
 fn delete_input_content(
     app: &mut App,
     edit: impl FnOnce(&mut crate::app::InputState) -> bool,
 ) -> bool {
-    let before = atoms::resolve_input_atoms(app.input.lines());
     if !edit(&mut app.input) {
         return false;
     }
-    let killed = app.input.take_yank_text();
-    if !killed.is_empty() {
-        app.input_yank = capture_input_yank(app, &killed);
+    if !app.input.killed.is_empty() {
+        app.input_yank = std::mem::take(&mut app.input.killed);
     }
-    let after = atoms::resolve_input_atoms(app.input.lines());
-    let mut removed_image = false;
-    for atom in before {
-        if after.iter().any(|remaining| remaining.kind == atom.kind) {
-            continue;
-        }
-        match atom.kind {
-            InputAtomKind::ImageBadge { .. } => removed_image = true,
-            InputAtomKind::PasteBlock { index, .. } => {
-                app.paste.clear_sessions_for_placeholder(index);
-            }
-        }
-    }
-    if removed_image {
-        // Resolve old badge identities before renumbering, including cursor-positioned pastes.
-        app.input.image_payloads = after
-            .iter()
-            .filter_map(|atom| match atom.kind {
-                InputAtomKind::ImageBadge { one_based_index } => {
-                    app.input.image_payloads.get(one_based_index - 1).cloned()
-                }
-                InputAtomKind::PasteBlock { .. } => None,
-            })
-            .collect();
-        app.input.renumber_image_badges();
+    if let Some(index) = app.paste.active_session.and_then(|s| s.placeholder_index)
+        && !app.input.attachments.iter().any(|a| !a.is_image() && a.index == index)
+    {
+        app.paste.clear_active_session();
     }
     app.request_chat_repaint();
     true
@@ -615,14 +561,17 @@ fn execute_terminal_action(action: TerminalAction) -> KeyOutcome {
 
 fn handle_turn_control(app: &mut App) -> bool {
     app.pending_submit = None;
-    // Clear any pending image attachments on Escape.
-    if !app.input.image_payloads.is_empty() {
-        app.input.image_payloads.clear();
+    if app.input.remove_images() {
         app.request_chat_repaint();
     }
-    if matches!(app.status, AppStatus::Thinking | AppStatus::Running)
+    if app.can_cancel_turn()
         && let Err(message) = crate::app::input::submit::request_cancel(app)
     {
+        crate::app::events::push_submission_feedback(
+            app,
+            crate::app::SystemSeverity::Error,
+            &format!("Could not send interrupt. You can retry. {message}"),
+        );
         tracing::error!(
             target: crate::logging::targets::APP_INPUT,
             event_name = "cancel_request_failed",
@@ -788,7 +737,7 @@ fn handle_clipboard_paste_key(app: &mut App, key: KeyEvent) -> bool {
             app.input.insert_parts([InputYankPart::Image(attachment)]);
             app.request_chat_repaint();
             tracing::debug!(
-                count = app.input.image_payloads.len(),
+                count = app.input.attachments.iter().filter(|a| a.is_image()).count(),
                 "clipboard_paste: attached image from clipboard"
             );
         }
@@ -867,31 +816,21 @@ fn handle_printable_key(app: &mut App, key: KeyEvent) -> bool {
 
 fn try_move_input_cursor_up(app: &mut App) -> bool {
     if app.input.is_empty()
+        && let Some(draft) = app.pending_user_messages.recovered.pop_front()
+    {
+        app.input.restore_snapshot(draft);
+        return true;
+    }
+    if app.input.is_empty()
         && let Some(text) = app.transcript.latest_user_text().map(str::to_owned)
     {
-        app.input.set_text(&remove_recalled_image_badges(&text));
+        app.input.set_text(&text);
         return true;
     }
 
     let before = (app.input.cursor_row(), app.input.cursor_col());
     let _ = app.input.textarea_move_up();
     (app.input.cursor_row(), app.input.cursor_col()) != before
-}
-
-fn remove_recalled_image_badges(text: &str) -> String {
-    text.split('\n')
-        .enumerate()
-        .map(|(row, line)| {
-            let mut recalled_line = line.to_owned();
-            for atom in atoms::resolve_line_atoms(row, line).into_iter().rev() {
-                if matches!(atom.kind, InputAtomKind::ImageBadge { .. }) {
-                    recalled_line.replace_range(atom.start_byte..atom.end_byte, "");
-                }
-            }
-            recalled_line
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn try_move_input_cursor_down(app: &mut App) -> bool {
@@ -1172,9 +1111,9 @@ mod tests {
                 Some("review [Image #1]\n[Image #2] keep [Image #0] [Image #x]"),
                 "",
                 (0, 0),
-                "review \n keep [Image #0] [Image #x]",
-                (1, 27),
-                Some("review \n keep [Image #0] [Image #x]!"),
+                "review [Image #1]\n[Image #2] keep [Image #0] [Image #x]",
+                (1, 37),
+                Some("review [Image #1]\n[Image #2] keep [Image #0] [Image #x]!"),
             ),
             (
                 Some("history prompt"),
@@ -1292,7 +1231,7 @@ mod tests {
                 bytes: vec![10, 20, 220, 128, 30, 40, 210, 255].into(),
             })
         }
-        let removed = "\u{e9}  x\nz [Image #1]\u{5c3e}";
+        let removed = "\u{e9}  x\nz [Image #2]\u{5c3e}";
         for (key, modifiers, col, expected, surviving) in [
             (KeyCode::Backspace, KeyModifiers::NONE, 12, removed, vec![1]),
             (KeyCode::Delete, KeyModifiers::NONE, 2, removed, vec![1]),
@@ -1302,12 +1241,12 @@ mod tests {
             (KeyCode::Delete, KeyModifiers::ALT, 2, removed, vec![1]),
             (KeyCode::Char('w'), KeyModifiers::CONTROL, 12, removed, vec![1]),
             (KeyCode::Char('d'), KeyModifiers::ALT, 2, removed, vec![1]),
-            (KeyCode::Char('u'), KeyModifiers::CONTROL, 12, " x\nz [Image #1]\u{5c3e}", vec![1]),
+            (KeyCode::Char('u'), KeyModifiers::CONTROL, 12, " x\nz [Image #2]\u{5c3e}", vec![1]),
             (
                 KeyCode::Char('k'),
                 KeyModifiers::CONTROL,
                 2,
-                "\u{e9} \nz [Image #1]\u{5c3e}",
+                "\u{e9} \nz [Image #2]\u{5c3e}",
                 vec![1],
             ),
             (
@@ -1348,7 +1287,7 @@ mod tests {
                         &mut app,
                         Event::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL)),
                     );
-                    ("\u{e9} [Image #2] x\nz [Image #1]\u{5c3e}", vec![1, 0])
+                    ("\u{e9} [Image #1] x\nz [Image #2]\u{5c3e}", vec![0, 1])
                 } else {
                     (expected, surviving.clone())
                 };
@@ -1361,7 +1300,7 @@ mod tests {
                     &surviving,
                 );
                 assert!(app.input.is_empty());
-                assert!(app.input.image_payloads.is_empty());
+                assert!(app.input.snapshot().images().is_empty());
                 while let Ok(envelope) = commands.try_recv() {
                     assert!(
                         !matches!(envelope.command, BridgeCommand::Prompt { .. }),

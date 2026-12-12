@@ -829,8 +829,7 @@ mod tests {
             app.pending_user_messages
                 .try_push_sending(PendingUserMessage::sending(
                     "message-1".to_owned(),
-                    "pending input".to_owned(),
-                    Vec::new(),
+                    crate::app::input::InputSnapshot::plain("pending input"),
                 ))
                 .expect("pending input");
             app.input.set_text("draft");
@@ -856,9 +855,13 @@ mod tests {
             assert!(app.shutdown_requested());
             assert!(app.session_runtime.session_id.is_none());
             assert!(app.pending_user_messages.is_empty());
-            assert_eq!(app.input.text(), "pending input\ndraft");
-            assert_eq!(app.transcript.messages().len(), 1);
-            let crate::app::MessageBlock::Text(text) = &app.transcript.messages()[0].blocks[0]
+            assert_eq!(app.input.text(), "draft");
+            assert_eq!(
+                app.pending_user_messages.recovered.front().unwrap().text(),
+                "pending input"
+            );
+            let crate::app::MessageBlock::Text(text) =
+                &app.transcript.messages().last().unwrap().blocks[0]
             else {
                 panic!("error message")
             };

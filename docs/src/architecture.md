@@ -25,8 +25,8 @@ Support commands such as `doctor`, CLI help, completions and manual generation t
 ## Follow one prompt
 
 1. Startup resolves the working directory and launch arguments. The app handles trust, authentication and session selection before admitting an initial prompt.
-2. The composer submits a prompt through the application's existing input and command path. The bridge client sends a command envelope over stdin.
-3. The TypeScript bridge maps the command to the active SDK session. The SDK supplies model output, tool activity and interaction requests.
+2. Rust saves a snapshot of the draft under a new message UUID. It expands attached pastes and sends images in document order before the text. The pending preview stays outside permanent scrollback.
+3. The bridge acknowledges admission to the SDK input queue. A correlated start commits the submitted messages through that UUID in order and assigns one assistant reply to the batch. The SDK supplies model output, tool activity and interaction requests.
 4. The bridge converts those results into typed events. Rust applies them to the relevant session state; permission and question requests become interactive UI.
 5. Rendering projects the canonical transcript into terminal rows. Finished output enters terminal scrollback; the live reply, composer and footer remain in the active area.
 6. A permission answer or other interaction travels back through the command path. Completion, cancellation and failure are handled by their lifecycle owners, rather than inferred from displayed text.

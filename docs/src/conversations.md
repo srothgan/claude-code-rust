@@ -8,7 +8,15 @@ While Claude is working, type a follow-up and press `Enter`. Repeat for each mes
 
 To switch to the follow-ups immediately, press `Alt+S` when **interrupt & send all now** appears. This stops the current turn and sends the entire queue in order, including messages hidden from the preview. Anything you are still drafting stays in the composer, including pasted text and images.
 
-The shortcut appears once the session confirms that all queued messages are waiting and supports sending them immediately. If you only need to interrupt the current turn, press `Esc`. This also clears unsent image attachments and leaves queued messages available to run.
+The shortcut appears once the session confirms that all queued messages are waiting and supports sending them immediately. Press `Esc` to interrupt the current turn. If the bridge still holds the prompt, it withdraws it before Claude receives it. Other queued messages remain available to run. Escape also removes unsent images from the composer. You can undo that edit.
+
+If an interrupt fails, press `Esc` again to retry. A reply can still finish normally while an interrupt is in progress.
+
+## Recover a draft
+
+If a prompt is rejected or withdrawn, it returns to an empty composer with its attachments and cursor position intact. If you already started another draft, finish it or clear the composer, then press `Up` to recover the saved prompt. Recover additional drafts the same way, one at a time.
+
+If the connection drops before a prompt starts, delivery may be uncertain. Check the conversation after reconnecting before you press `Enter` to retry. The app does not resend these drafts automatically.
 
 ## Continue from the shell
 

@@ -177,9 +177,23 @@ pub(super) async fn handle_bridge_event(
                 .send(ClientEvent::UserMessageRejected { session_id, message_uuid, reason })
                 .await;
         }
-        crate::agent::wire::BridgeEvent::TurnInterruptReceipt { session_id, still_queued } => {
-            let _ =
-                event_tx.send(ClientEvent::TurnInterruptReceipt { session_id, still_queued }).await;
+        crate::agent::wire::BridgeEvent::TurnInterruptReceipt {
+            session_id,
+            still_queued,
+            error,
+            withdrawn,
+        } => {
+            if let Some(request_id) = request_id {
+                let _ = event_tx
+                    .send(ClientEvent::TurnInterruptReceipt {
+                        session_id,
+                        request_id,
+                        still_queued,
+                        error,
+                        withdrawn,
+                    })
+                    .await;
+            }
         }
         crate::agent::wire::BridgeEvent::TurnComplete {
             session_id,

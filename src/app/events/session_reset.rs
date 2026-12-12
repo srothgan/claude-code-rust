@@ -338,7 +338,10 @@ mod tests {
             app.input.set_text("pre \u{754c} |tail [Image #1]");
             app.input.set_cursor(0, 6);
             let image = session_image();
-            app.input.image_payloads.push(image.clone());
+            crate::app::test_support::insert_fixture_images(
+                &mut app.input,
+                std::slice::from_ref(&image),
+            );
             crate::app::handle_terminal_event(
                 &mut app,
                 crossterm::event::Event::Paste(pasted.clone()),
@@ -356,7 +359,7 @@ mod tests {
                 snapshot,
                 "finalization does not duplicate accepted paste"
             );
-            assert_eq!(app.input.images(), std::slice::from_ref(&image));
+            assert_eq!(app.input.snapshot().images(), std::slice::from_ref(&image));
             assert!(rx.try_recv().is_err());
             press(&mut app, crossterm::event::KeyCode::Char('!'));
             crate::app::input::submit::submit_input(&mut app);

@@ -567,11 +567,6 @@ impl CommandReceiver {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct PromptResponse {
-    pub stop_reason: String,
-}
-
 impl AgentConnection {
     #[cfg(test)]
     #[must_use]
@@ -581,7 +576,7 @@ impl AgentConnection {
 
     /// Convenience wrapper for text-only prompts. Prefer `prompt_with_images`
     /// for new call sites that may need image support.
-    pub fn prompt_text(&self, session_id: String, text: String) -> anyhow::Result<PromptResponse> {
+    pub fn prompt_text(&self, session_id: String, text: String) -> anyhow::Result<()> {
         self.prompt_with_images(session_id, uuid::Uuid::new_v4().to_string(), text, Vec::new())
     }
 
@@ -591,7 +586,7 @@ impl AgentConnection {
         message_uuid: String,
         text: String,
         images: Vec<crate::app::platform::clipboard_image::ImageAttachment>,
-    ) -> anyhow::Result<PromptResponse> {
+    ) -> anyhow::Result<()> {
         self.prompt_with_images_and_pastes(session_id, message_uuid, text, images, Vec::new())
     }
 
@@ -602,7 +597,7 @@ impl AgentConnection {
         text: String,
         images: Vec<crate::app::platform::clipboard_image::ImageAttachment>,
         inline_pastes: Vec<String>,
-    ) -> anyhow::Result<PromptResponse> {
+    ) -> anyhow::Result<()> {
         let mut chunks = Vec::with_capacity(1 + images.len());
 
         // Add image chunks first (convention: images before text).
@@ -631,8 +626,7 @@ impl AgentConnection {
         self.send(CommandEnvelope {
             request_id: None,
             command: BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes },
-        })?;
-        Ok(PromptResponse { stop_reason: "end_turn".to_owned() })
+        })
     }
 
     pub fn send_queued_now(
@@ -648,9 +642,18 @@ impl AgentConnection {
     }
 
     pub fn cancel(&self, session_id: String) -> anyhow::Result<()> {
+        self.interrupt(session_id, None, uuid::Uuid::new_v4().to_string())
+    }
+
+    pub(crate) fn interrupt(
+        &self,
+        session_id: String,
+        message_uuid: Option<String>,
+        request_id: String,
+    ) -> anyhow::Result<()> {
         self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::CancelTurn { session_id },
+            request_id: Some(request_id),
+            command: BridgeCommand::CancelTurn { session_id, message_uuid },
         })
     }
 

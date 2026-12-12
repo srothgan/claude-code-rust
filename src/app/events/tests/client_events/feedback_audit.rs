@@ -210,6 +210,8 @@ fn active_slash_errors_stay_on_the_current_running_or_thinking_response_and_do_n
         )]));
         let previous = app.transcript.messages()[0].id;
         prompt(&mut app, &mut commands, "original request");
+        let id = app.pending_user_messages.iter().next().unwrap().uuid.clone();
+        crate::app::test_support::start_prompt(&mut app, &id);
         if thinking {
             handle_client_event(
                 &mut app,

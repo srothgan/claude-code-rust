@@ -1047,7 +1047,23 @@ export function scheduleBridgeCommand(
     parsed.command,
     async () => {
       try {
-        await handleCommand(parsed.command, parsed.requestId);
+        const command = parsed.command;
+        if (
+          command.command === "cancel_turn" &&
+          command.message_uuid &&
+          scheduler.withdrawPrompt(command.session_id, command.message_uuid)
+        ) {
+          writeEvent(
+            {
+              event: "turn_interrupt_receipt",
+              session_id: command.session_id,
+              withdrawn: command.message_uuid,
+            },
+            parsed.requestId,
+          );
+          return;
+        }
+        await handleCommand(command, parsed.requestId);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         bridgeLogger.error({

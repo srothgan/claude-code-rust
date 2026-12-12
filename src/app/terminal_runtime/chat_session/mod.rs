@@ -2397,7 +2397,7 @@ mod tests {
         let original = app.input.lines().join("\n");
         let expanded = app.input.text();
         let cursor = app.input.cursor();
-        let paste = app.input.inline_pastes();
+        let paste = app.input.snapshot().inline_pastes();
         let start = original.find('[').unwrap();
         let end = original[start..].find(']').unwrap() + start + 1;
         let label = original[start..end].to_owned();
@@ -2408,15 +2408,15 @@ mod tests {
         assert_eq!(app.input.lines().join("\n"), original);
         assert_eq!(app.input.text(), expanded);
         assert_eq!(app.input.cursor(), cursor);
-        assert_eq!(app.input.images(), images);
-        assert_eq!(app.input.inline_pastes(), paste);
+        assert_eq!(app.input.snapshot().images(), images);
+        assert_eq!(app.input.snapshot().inline_pastes(), paste);
         app.input.set_cursor(0, 0);
         app.input.insert_str("é ");
         let changed = app.input.lines().join("\n");
         draw_composer_fixture(&mut app, 34, 24)
             .assert_tokens(&changed, &[&label, "[Image #1]", "[Image #2]"]);
-        assert_eq!(app.input.images(), images);
-        assert_eq!(app.input.inline_pastes(), paste);
+        assert_eq!(app.input.snapshot().images(), images);
+        assert_eq!(app.input.snapshot().inline_pastes(), paste);
     }
     #[test]
     fn composer_bounded_viewport_keeps_both_draft_ends_editable() {
@@ -2454,7 +2454,8 @@ mod tests {
         for cancel in [false, true] {
             let mut app = App::test_default();
             app.status = AppStatus::Running;
-            app.turn.cancel_requested = cancel;
+            app.turn.interrupt =
+                cancel.then_some(crate::app::state::Interrupt::Acknowledged { target: None });
             app.input.set_text("FIRST\nSECOND\nTHIRD");
             app.input.set_cursor(2, 5);
             let plain = draw_composer_fixture(&mut app, 80, 30);
@@ -2467,8 +2468,7 @@ mod tests {
             app.pending_user_messages
                 .try_push_sending(crate::app::PendingUserMessage::sending(
                     "queued".into(),
-                    "QUEUED_BODY".into(),
-                    vec![],
+                    crate::app::input::InputSnapshot::plain("QUEUED_BODY"),
                 ))
                 .unwrap();
             let combined = draw_composer_fixture(&mut app, 80, 30);
@@ -2507,11 +2507,12 @@ mod tests {
         app.status = AppStatus::Ready;
         app.session_runtime.prompt_suggestion = Some("Inspect retries".into());
         for cancel in [false, true] {
-            app.turn.cancel_requested = cancel;
+            app.turn.interrupt =
+                cancel.then_some(crate::app::state::Interrupt::Acknowledged { target: None });
             let v = draw_composer_fixture(&mut app, 80, 22);
             assert!(v.hints().contains("Inspect retries") && v.hints().contains("Tab"));
         }
-        app.turn.cancel_requested = false;
+        app.turn.clear_cancel_state();
         app.input.set_text("DRAFT");
         let v = draw_composer_fixture(&mut app, 80, 22);
         assert!(!v.hints().contains("Inspect retries"));
@@ -2547,8 +2548,7 @@ mod tests {
             app.pending_user_messages
                 .try_push_sending(crate::app::PendingUserMessage::sending(
                     id.into(),
-                    format!("{body}\nPRIVATE_SECOND"),
-                    vec![],
+                    crate::app::input::InputSnapshot::plain(&format!("{body}\nPRIVATE_SECOND")),
                 ))
                 .unwrap();
         }
@@ -2572,8 +2572,7 @@ mod tests {
         app.pending_user_messages
             .try_push_sending(crate::app::PendingUserMessage::sending(
                 "f".into(),
-                "FIG\nPRIVATE_SECOND".into(),
-                vec![],
+                crate::app::input::InputSnapshot::plain("FIG\nPRIVATE_SECOND"),
             ))
             .unwrap();
         let next = paint_composer_fixture(&mut app, &mut terminal, Rect::new(0, 0, 80, 22));

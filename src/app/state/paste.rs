@@ -66,15 +66,6 @@ impl PasteState {
         self.clear_pending_queue();
         self.clear_active_session();
     }
-
-    pub fn clear_sessions_for_placeholder(&mut self, index: usize) {
-        if self.active_session.is_some_and(|session| session.placeholder_index == Some(index)) {
-            self.active_session = None;
-        }
-        if self.pending_session.is_some_and(|session| session.placeholder_index == Some(index)) {
-            self.pending_session = None;
-        }
-    }
 }
 
 impl Default for PasteState {
@@ -102,9 +93,7 @@ impl App {
         self.pending_submit = None;
         if self.paste.pending_text.is_empty() {
             let continued_session = self.paste.active_session.and_then(|session| {
-                let current_line = self.input.lines().get(self.input.cursor_row())?;
-                let idx =
-                    parse_paste_placeholder_before_cursor(current_line, self.input.cursor_col())?;
+                let idx = self.input.paste_before_cursor()?;
                 (session.placeholder_index == Some(idx)).then_some(session)
             });
             self.paste.pending_session =

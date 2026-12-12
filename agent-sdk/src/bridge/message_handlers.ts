@@ -1595,6 +1595,9 @@ function emitUserMessageStartedForUuid(
   messageUuid: string,
   source: "command_lifecycle" | "stream_event" | "assistant" | "result",
 ): void {
+  const prompts = session.deliveredPrompts;
+  const index = prompts?.indexOf(messageUuid) ?? -1;
+  if (index > 0) prompts?.splice(0, index);
   writeEvent({
     event: "user_message_started",
     session_id: session.sessionId,
@@ -1745,7 +1748,14 @@ export function handleResultMessage(session: SessionState, message: Record<strin
     return;
   }
   if (message.parent_tool_use_id === null || message.parent_tool_use_id === undefined) {
+    const prompts = session.deliveredPrompts;
+    const ids = userMessageUuids(message);
+    // A previous execution can finish after a newer correlated start.
+    if (prompts?.length && ids.length && !ids.some((id) => prompts.includes(id))) return;
+    resetMainAgentActivity(session);
     emitUserMessageStarted(session, message, "result");
+    const finished = prompts?.shift();
+    if (!ids.length && finished) emitUserMessageStartedForUuid(session, finished, "result");
     void emitSessionTitle(session);
   }
   emitFastModeUpdateIfChanged(session, message.fast_mode_state, message.fast_mode_disabled_reason);
@@ -1905,6 +1915,7 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
       });
       return;
     }
+    session.deliveredPrompts = undefined;
     closeSideQuestions(session.sessionId, session.query);
     void refreshUltracode(session);
     void refreshSessionEffort(session);
@@ -2568,7 +2579,6 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
   }
 
   if (type === "result") {
-    resetMainAgentActivity(session);
     handleResultMessage(session, msg);
     return;
   }

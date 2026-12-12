@@ -198,6 +198,8 @@ export type SessionState = {
   pendingSystemNotices?: Array<{ severity: SystemNoticeSeverity; message: string }>;
   deferredAuthRequired?: { detail?: string };
   input: AsyncQueue<SDKUserMessage>;
+  /** In SDK handoff order. Starts can coalesce a prefix into the current execution. */
+  deliveredPrompts?: string[];
   connected: boolean;
   closing: boolean;
   connectEvent: ConnectEventKind;

@@ -286,7 +286,7 @@ fn completion_delivery_follows_admitted_turn_outcomes_and_recovers_after_suppres
             complete(&mut app, reason);
             complete(&mut app, reason);
         }
-        if outcome == "success" {
+        if matches!(outcome, "success" | "cancel") {
             assert_delivery("Turn complete");
         } else {
             assert!(deliveries().is_empty());

@@ -680,7 +680,7 @@ fn initial_connection_preserves_editable_source_cursor_and_image_payload() {
     app.input.set_text("before |after [Image #1]");
     app.input.set_cursor(0, 7);
     let image = session_image();
-    app.input.image_payloads.push(image.clone());
+    crate::app::test_support::insert_fixture_images(&mut app.input, std::slice::from_ref(&image));
     let draft = app.input.snapshot();
     handle_client_event(&mut app, session_connection("connected", directory.path()));
     drain_session_refreshes(&mut rx, "connected");

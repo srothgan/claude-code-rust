@@ -131,7 +131,7 @@ fn permission_initial_selected_index(request: &model::RequestPermissionRequest) 
 struct TurnExitState {
     tail_assistant_idx: Option<usize>,
     turn_was_active: bool,
-    cancel_requested: bool,
+    aborted: bool,
 }
 
 fn log_permission_mcp_provenance(
@@ -543,28 +543,31 @@ fn reject_permission_request(
     let _ = response_tx.send(model::RequestPermissionResponse::new(outcome));
 }
 
-pub(super) fn handle_turn_cancelled_event(app: &mut App) {
-    app.turn.cancel_requested = true;
-    let _ = app.finalize_in_progress_tool_calls(model::ToolCallStatus::Failed);
-}
-
-fn begin_turn_exit(app: &mut App, emit_manual_compaction_success: bool) -> TurnExitState {
+fn begin_turn_exit(
+    app: &mut App,
+    emit_manual_compaction_success: bool,
+    reason: Option<crate::agent::types::TerminalReason>,
+) -> TurnExitState {
+    use crate::agent::types::TerminalReason::{AbortedStreaming, AbortedTools};
+    if app.can_cancel_turn() && !app.has_execution() {
+        start_pending_on_output(app);
+    }
     let state = TurnExitState {
         tail_assistant_idx: app
             .transcript
             .messages()
             .iter()
             .rposition(|m| matches!(m.role, MessageRole::Assistant)),
-        turn_was_active: matches!(app.status, AppStatus::Thinking | AppStatus::Running),
-        cancel_requested: app.turn.cancel_requested,
+        turn_was_active: app.can_cancel_turn(),
+        aborted: matches!(reason, Some(AbortedStreaming | AbortedTools)),
     };
-    if (state.turn_was_active || state.cancel_requested)
+    if (state.turn_was_active || state.aborted)
         && let Some(index) = app.active_turn_assistant_idx()
     {
         app.transcript.messages_mut()[index].timing.finish();
     }
-    compaction::finish_inferred(app, emit_manual_compaction_success);
-    app.turn.cancel_requested = false;
+    compaction::finish_inferred(app, emit_manual_compaction_success && !state.aborted);
+    app.turn.clear_cancel_state();
     state
 }
 
@@ -575,10 +578,10 @@ fn finish_ready_turn_exit(app: &mut App, exit: TurnExitState, tool_status: model
     app.sync_git_context();
 
     let removed_tail_assistant = remove_empty_tail_assistant(app, exit.tail_assistant_idx);
-    if exit.cancel_requested && app.pending_user_messages.is_empty() {
+    if exit.aborted && app.pending_user_messages.is_empty() {
         push_interrupted_hint(app);
     }
-    if removed_tail_assistant.is_none() && (exit.turn_was_active || exit.cancel_requested) {
+    if removed_tail_assistant.is_none() && (exit.turn_was_active || exit.aborted) {
         mark_turn_exit_assistant_layout_dirty(app, exit.tail_assistant_idx);
     }
     app.turn.reset_for_turn_exit();
@@ -590,7 +593,7 @@ pub(super) fn handle_turn_complete_event(
     terminal_reason: Option<crate::agent::types::TerminalReason>,
 ) {
     log_queued_turn_count(app, queued_turn_count, "success");
-    let exit = begin_turn_exit(app, true);
+    let exit = begin_turn_exit(app, true, terminal_reason);
     let turn_was_active = exit.turn_was_active;
     if let Some(reason) = terminal_reason {
         tracing::debug!(
@@ -601,25 +604,13 @@ pub(super) fn handle_turn_complete_event(
             terminal_reason = reason.as_stored(),
         );
     }
-    let tool_status = if exit.cancel_requested {
-        model::ToolCallStatus::Failed
-    } else {
-        model::ToolCallStatus::Completed
-    };
+    let tool_status =
+        if exit.aborted { model::ToolCallStatus::Failed } else { model::ToolCallStatus::Completed };
     finish_ready_turn_exit(app, exit, tool_status);
     request_post_turn_resize_purge_replay_if_needed(app);
     crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::refresh_session_transcript_if_shown(app);
-    if turn_was_active
-        && !exit.cancel_requested
-        && !matches!(
-            terminal_reason,
-            Some(
-                crate::agent::types::TerminalReason::AbortedStreaming
-                    | crate::agent::types::TerminalReason::AbortedTools
-            )
-        )
-    {
+    if turn_was_active && !exit.aborted {
         app.notifications.notify(
             &app.config,
             crate::app::platform::notify::NotifyEvent::TurnComplete,
@@ -638,16 +629,16 @@ pub(super) fn handle_turn_error_event(
     terminal_reason: Option<crate::agent::types::TerminalReason>,
 ) {
     log_queued_turn_count(app, queued_turn_count, "error");
-    let exit = begin_turn_exit(app, false);
+    let exit = begin_turn_exit(app, false, terminal_reason);
 
-    if exit.cancel_requested {
+    if exit.aborted {
         let summary = summarize_internal_error(msg);
-        // The user asked for the cancellation, so this is routine and stays out of the
+        // The SDK confirmed the cancellation, so this stays out of the
         // default log; a genuine turn error below is still logged as an error.
         tracing::debug!(
             target: crate::logging::targets::APP_SESSION,
             event_name = "turn_error_suppressed",
-            message = "turn error suppressed after cancellation request",
+            message = "SDK confirmed an aborted turn",
             outcome = "cancelled",
             error_preview = %summary,
             api_error_status = api_error_status.unwrap_or_default(),
@@ -702,8 +693,10 @@ pub(super) fn handle_queued_send_status(
         return;
     }
     match status {
-        Status::Stopped if matches!(app.status, AppStatus::Thinking | AppStatus::Running) => {
-            handle_turn_cancelled_event(app);
+        Status::Stopped if app.can_cancel_turn() => {
+            app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged {
+                target: app.turn.execution_uuid.clone(),
+            });
         }
         Status::Unavailable | Status::Unknown => super::push_submission_feedback(
             app,
@@ -724,6 +717,20 @@ pub(super) fn handle_user_message_queued_event(app: &mut App, message_uuid: &str
         message_uuid,
         pending_message_count = app.pending_user_messages.len(),
     );
+}
+
+pub(super) fn start_pending_on_output(app: &mut App) {
+    if app.has_execution() || app.turn.compaction.is_active() {
+        return;
+    }
+    let first = app.pending_user_messages.iter().next().map(|m| m.uuid.clone());
+    if let Some(id) = first {
+        handle_user_message_started_event(
+            app,
+            &id,
+            crate::agent::types::UserMessageStartSource::StreamEvent,
+        );
+    }
 }
 
 pub(super) fn handle_user_message_started_event(
@@ -756,8 +763,12 @@ pub(super) fn handle_user_message_started_event(
         );
         user.timing.timestamp = message.timestamp;
         app.push_message_tracked(user);
-        app.start_assistant_response();
     }
+    if app.turn.interrupt.as_ref().is_some_and(|i| !i.targets(message_uuid)) {
+        app.turn.clear_cancel_state();
+    }
+    app.turn.execution_uuid = Some(message_uuid.to_owned());
+    app.start_assistant_response();
     tracing::info!(
         target: crate::logging::targets::APP_INPUT,
         event_name = "user_message_started",
@@ -782,47 +793,83 @@ pub(super) fn handle_user_message_rejected_event(app: &mut App, message_uuid: &s
         );
         return;
     };
-    restore_pending_user_messages(app, vec![message]);
+    recover_unstarted(app, message);
     super::notices::emit_system_notice(
         app,
         SystemSeverity::Error,
-        &format!("Queued message was not accepted and has been restored: {reason}"),
+        &format!(
+            "Message was not accepted. Use Up in an empty composer for saved drafts. {reason}"
+        ),
     );
 }
 
-pub(super) fn handle_turn_interrupt_receipt_event(app: &mut App, still_queued: &[String]) {
-    let matched = app.pending_user_messages.reconcile_interrupt_survivors(still_queued);
-    tracing::info!(
-        target: crate::logging::targets::APP_INPUT,
-        event_name = "turn_interrupt_queue_reconciled",
-        message = "interrupt receipt reconciled queued user messages",
-        outcome = "success",
-        receipt_message_count = still_queued.len(),
-        matched_message_count = matched,
-        pending_message_count = app.pending_user_messages.len(),
-    );
+fn recover_unstarted(app: &mut App, message: crate::app::PendingUserMessage) {
+    if app.turn.interrupt.as_ref().is_some_and(|i| i.targets(&message.uuid)) {
+        app.turn.clear_cancel_state();
+    }
+    app.recover_draft(message.draft);
+    if !app.has_execution()
+        && app.pending_user_messages.is_empty()
+        && !app.turn.compaction.is_active()
+        && app.can_cancel_turn()
+    {
+        app.status = AppStatus::Ready;
+        app.turn.reset_for_turn_exit();
+    }
+}
+
+pub(super) fn handle_turn_interrupt_receipt_event(
+    app: &mut App,
+    id: &str,
+    still_queued: Option<&[String]>,
+    error: Option<&str>,
+    withdrawn: Option<&str>,
+) {
+    use crate::app::state::Interrupt;
+    let Some(Interrupt::Requested { request_id, target }) = &app.turn.interrupt else {
+        return;
+    };
+    if request_id != id || *target != app.interrupt_target() {
+        return;
+    }
+    if let Some(uuid) = withdrawn {
+        if target.as_deref() == Some(uuid)
+            && let Some(message) = app.pending_user_messages.remove(uuid)
+        {
+            recover_unstarted(app, message);
+            super::push_submission_feedback(
+                app,
+                SystemSeverity::Info,
+                "Prompt withdrawn before SDK delivery. Use Up in an empty composer for saved drafts.",
+            );
+        }
+    } else if let Some(error) = error {
+        app.turn.clear_cancel_state();
+        super::push_submission_feedback(
+            app,
+            SystemSeverity::Error,
+            &format!("Interrupt failed. You can retry. {error}"),
+        );
+    } else {
+        if let Some(ids) = still_queued {
+            app.pending_user_messages.reconcile_interrupt_survivors(ids);
+        }
+        app.turn.interrupt = Some(Interrupt::Acknowledged { target: target.clone() });
+    }
 }
 
 pub(super) fn recover_all_pending_user_messages(app: &mut App) {
     let messages = app.pending_user_messages.drain();
-    restore_pending_user_messages(app, messages);
-}
-
-fn restore_pending_user_messages(app: &mut App, messages: Vec<super::super::PendingUserMessage>) {
-    if messages.is_empty() {
-        return;
+    if !messages.is_empty() {
+        for message in messages {
+            app.recover_draft(message.draft);
+        }
+        super::push_system_message_with_severity(
+            app,
+            Some(SystemSeverity::Warning),
+            "Delivery is uncertain. Check the conversation before retrying. Use Up in an empty composer to recover each saved draft.",
+        );
     }
-    let current_text = app.input.text();
-    let mut text_parts: Vec<String> = messages.iter().map(|message| message.text.clone()).collect();
-    if !current_text.trim().is_empty() {
-        text_parts.push(current_text);
-    }
-    let mut images = messages.into_iter().flat_map(|message| message.images).collect::<Vec<_>>();
-    images.extend(app.input.images());
-    app.input.set_text(&text_parts.join("\n"));
-    app.input.image_payloads = images;
-    app.input.renumber_image_badges();
-    app.request_active_surface_repaint();
 }
 
 fn log_queued_turn_count(app: &App, queued_turn_count: Option<usize>, outcome: &str) {
@@ -1091,7 +1138,7 @@ mod tests {
         images: &[crate::app::platform::clipboard_image::ImageAttachment],
     ) -> String {
         app.input.set_text(text);
-        app.input.image_payloads = images.to_vec();
+        crate::app::test_support::insert_fixture_images(&mut app.input, images);
         crate::app::input::submit::submit_input(app);
         assert_prompt(rx, text, images)
     }
@@ -1156,7 +1203,7 @@ mod tests {
         let pending: Vec<_> = app
             .pending_user_messages
             .iter()
-            .map(|p| (p.uuid.clone(), p.text.clone(), p.images.clone()))
+            .map(|p| (p.uuid.clone(), p.text.clone(), p.draft.images()))
             .collect();
         for uuid in [&ids[1], &ids[1], "unknown"] {
             deliver(
@@ -1171,7 +1218,10 @@ mod tests {
             &mut app,
             ClientEvent::TurnInterruptReceipt {
                 session_id: "session-1".into(),
-                still_queued: vec![ids[1].clone(), "unknown".into()],
+                request_id: "unknown".into(),
+                error: None,
+                withdrawn: None,
+                still_queued: Some(vec![ids[1].clone(), "unknown".into()]),
             },
         );
         started(&mut app, "unknown");
@@ -1179,7 +1229,7 @@ mod tests {
         assert_eq!(
             app.pending_user_messages
                 .iter()
-                .map(|p| (p.uuid.clone(), p.text.clone(), p.images.clone()))
+                .map(|p| (p.uuid.clone(), p.text.clone(), p.draft.images()))
                 .collect::<Vec<_>>(),
             pending
         );
@@ -1260,7 +1310,7 @@ mod tests {
     }
 
     #[test]
-    fn rejected_message_restores_ordered_payload_before_newer_draft() {
+    fn recovery_keeps_newer_draft_and_returns_each_unstarted_message_separately() {
         use crate::agent::events::ClientEvent;
         for cause in ["rejection", "authentication", "connection"] {
             let directory = tempfile::tempdir().unwrap();
@@ -1274,7 +1324,10 @@ mod tests {
             let one = admit(&mut app, &mut rx, "old [Image #1]", std::slice::from_ref(&old));
             let two = admit(&mut app, &mut rx, "neighbor [Image #1]", std::slice::from_ref(&other));
             app.input.set_text("new \u{754c} [Image #1] trailing");
-            app.input.image_payloads.push(draft.clone());
+            crate::app::test_support::insert_fixture_images(
+                &mut app.input,
+                std::slice::from_ref(&draft),
+            );
             let reset = || {
                 if cause == "authentication" {
                     ClientEvent::AuthRequired {
@@ -1297,16 +1350,10 @@ mod tests {
                     }));
                 }
             }
-            let (expected, images) = if cause == "rejection" {
-                ("old [Image #1]\nnew \u{754c} [Image #2] trailing", vec![old, draft])
-            } else {
-                (
-                    "old [Image #1]\nneighbor [Image #2]\nnew \u{754c} [Image #3] trailing",
-                    vec![old, other, draft],
-                )
-            };
+            let expected = "new 界 [Image #1] trailing";
+            let images = vec![draft];
             assert_eq!(app.input.text(), expected);
-            assert_eq!(app.input.images(), images);
+            assert_eq!(app.input.snapshot().images(), images);
             if cause == "rejection" {
                 assert_eq!(
                     app.pending_user_messages
@@ -1333,12 +1380,22 @@ mod tests {
                 reconnect_recovered_draft(&mut app, &mut rx, directory.path());
             }
             assert_eq!(app.input.text(), expected);
-            assert_eq!(app.input.images(), images);
+            assert_eq!(app.input.snapshot().images(), images);
             crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Char('!'));
             assert_eq!(app.input.text(), format!("{expected}!"));
             crate::app::input::submit::submit_input(&mut app);
             assert_prompt(&mut rx, &format!("{expected}!"), &images);
             assert!(app.input.is_empty());
+            crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Up);
+            assert_eq!(app.input.text(), "old [Image #1]");
+            assert_eq!(app.input.snapshot().images(), [old]);
+            app.input.clear();
+            if cause != "rejection" {
+                crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Up);
+                assert_eq!(app.input.text(), "neighbor [Image #1]");
+                assert_eq!(app.input.snapshot().images(), [other]);
+            }
+            assert!(app.pending_user_messages.recovered.is_empty());
         }
     }
 
@@ -1545,17 +1602,12 @@ mod tests {
         let (mut app, mut rx) = crate::app::test_support::app_with_connection();
         admit(&mut app, &mut rx, "main question", &[]);
         live_text(&mut app, "Working reply");
-        let mut images: Vec<_> = (1..=9).map(colored_image).collect();
-        let source = "queued [Image #1] [Image #2] [Image #3] [Image #4] [Image #5] [Image #6] [Image #7] [Image #8] [Image #9]";
-        let uuid = admit(&mut app, &mut rx, source, &images);
-        let tenth = colored_image(10);
-        images.push(tenth.clone());
-        app.input.set_text("new \u{754c}\u{1f980} [Image #1] trailing");
-        app.input.image_payloads.push(tenth);
+        let images: Vec<_> = (1..=10).map(colored_image).collect();
+        let restored = "queued 界🦀 [Image #1] [Image #2] [Image #3] [Image #4] [Image #5] [Image #6] [Image #7] [Image #8] [Image #9] [Image #10] trailing";
+        let uuid = admit(&mut app, &mut rx, restored, &images);
         reject(&mut app, &uuid);
-        let restored = format!("{source}\nnew \u{754c}\u{1f980} [Image #10] trailing");
         assert_eq!(app.input.text(), restored);
-        assert_eq!(app.input.images(), images);
+        assert_eq!(app.input.snapshot().images(), images);
         crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Char('!'));
         assert_eq!(app.input.text(), format!("{restored}!"));
         crate::app::input::submit::submit_input(&mut app);

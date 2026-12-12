@@ -1003,6 +1003,7 @@ export type BridgeCommand =
     }
   | {
       command: "cancel_turn";
+      message_uuid?: string;
       session_id: string;
     }
   | {
@@ -1333,7 +1334,9 @@ export type BridgeEvent =
   | {
       event: "turn_interrupt_receipt";
       session_id: string;
-      still_queued: string[];
+      still_queued?: string[];
+      error?: string;
+      withdrawn?: string;
     }
   | {
       event: "turn_complete";

@@ -38,8 +38,16 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
         ClientEvent::UserMessageRejected { session_id: _, message_uuid, reason } => {
             turn::handle_user_message_rejected_event(app, &message_uuid, &reason);
         }
-        ClientEvent::TurnInterruptReceipt { session_id: _, still_queued } => {
-            turn::handle_turn_interrupt_receipt_event(app, &still_queued);
+        ClientEvent::TurnInterruptReceipt {
+            request_id, still_queued, error, withdrawn, ..
+        } => {
+            turn::handle_turn_interrupt_receipt_event(
+                app,
+                &request_id,
+                still_queued.as_deref(),
+                error.as_deref(),
+                withdrawn.as_deref(),
+            );
         }
         ClientEvent::TurnComplete { session_id: _, queued_turn_count, terminal_reason } => {
             turn::handle_turn_complete_event(app, queued_turn_count, terminal_reason);

@@ -842,8 +842,7 @@ fn composed_regions_keep_queue_btw_draft_and_selected_live_tail_visible() {
     app.pending_user_messages
         .try_push_sending(crate::app::PendingUserMessage::sending(
             "q".into(),
-            "QUEUED_BODY".into(),
-            Vec::new(),
+            crate::app::input::InputSnapshot::plain("QUEUED_BODY"),
         ))
         .unwrap();
     app.btw.try_push("failed".into(), "FAILED_SIDE".into()).unwrap();

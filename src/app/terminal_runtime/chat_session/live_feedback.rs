@@ -32,7 +32,7 @@ fn admit(f: &mut SessionFixture, rx: &mut crate::agent::client::CommandReceiver)
     crate::app::test_support::press(&mut f.app, crossterm::event::KeyCode::Enter);
     let mut prompt = false;
     while let Ok(command) = rx.try_recv() {
-        prompt |= matches!(command.command, BridgeCommand::Prompt { .. });
+        if let BridgeCommand::Prompt{message_uuid,..}=command.command{crate::app::test_support::start_prompt(&mut f.app,&message_uuid);prompt=true;}
     }
     assert!(prompt, "turn must enter the real command queue");
     let verb = choices(&mut f.app);

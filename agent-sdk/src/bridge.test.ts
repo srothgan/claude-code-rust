@@ -5545,9 +5545,149 @@ test("send now requires advertised native support and correlates only the guarde
   }
 });
 
+test("SDK idle observations and terminal results retain their independent delivery order", async () => {
+  for (const idleFirst of [true, false]) {
+    await withCommandTargets(async (target) => {
+      const scheduler = new BridgeCommandScheduler();
+      const session_id = target.sessionId;
+      const events = await captureBridgeEventsAsync(async () => {
+        await scheduleBridgeCommand(scheduler, {
+          command: {
+            command: "prompt",
+            session_id,
+            message_uuid: "question",
+            chunks: [{ kind: "text", value: "test" }],
+          },
+        });
+        const input = target.input[Symbol.asyncIterator]();
+        assert.equal((await input.next()).value.uuid, "question");
+        const idle = { type: "system", subtype: "session_state_changed", state: "idle" };
+        const result = { type: "result", subtype: "success" };
+        for (const frame of idleFirst ? [idle, result] : [result, idle]) {
+          handleSdkMessage(
+            target,
+            frame as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage,
+          );
+        }
+      });
+      const order = events.flatMap((event) => {
+        if (event.event === "turn_complete") return ["result"];
+        if (event.event === "user_message_started") return [event.message_uuid];
+        if ((event.update as { state?: string } | undefined)?.state === "idle") return ["idle"];
+        return [];
+      });
+      assert.deepEqual(
+        order,
+        idleFirst ? ["idle", "question", "result"] : ["question", "result", "idle"],
+      );
+    });
+  }
+});
+
+test("targeted cancellation withdraws only bridge-owned input and never interrupts a later execution", async () => {
+  for (const boundary of ["blocked", "buffered", "waiting-reader", "read"]) {
+    await withCommandTargets(async (target) => {
+      const scheduler = new BridgeCommandScheduler();
+      const release = bridgeDeferred<void>();
+      const session_id = target.sessionId;
+      let interrupts = 0;
+      target.query = {
+        close: () => {},
+        interrupt: async () => {
+          interrupts++;
+          return { still_queued: [] };
+        },
+      } as unknown as SessionState["query"];
+      const prompt = (message_uuid: string) =>
+        scheduleBridgeCommand(scheduler, {
+          command: {
+            command: "prompt",
+            session_id,
+            message_uuid,
+            chunks: [{ kind: "text", value: message_uuid }],
+          },
+        });
+      const cancel = (requestId: string) =>
+        scheduleBridgeCommand(
+          scheduler,
+          parseCommandEnvelope(
+            JSON.stringify({
+              command: "cancel_turn",
+              session_id,
+              message_uuid: "target",
+              request_id: requestId,
+            }),
+          ),
+        );
+      const input = target.input[Symbol.asyncIterator]();
+      const events = await captureBridgeEventsAsync(async () => {
+        try {
+          if (boundary === "blocked")
+            scheduler.schedule(
+              { command: "set_model", session_id, model: "hold" },
+              () => release.promise,
+            );
+          const waiting = boundary === "waiting-reader" ? input.next() : undefined;
+          const first = prompt("target");
+          if (boundary !== "blocked") await first;
+          if (boundary === "read" || waiting) {
+            assert.equal((await (waiting ?? input.next())).value.uuid, "target");
+          }
+          const later = prompt("later");
+          await boundedBridgeTask(cancel("stop")!);
+          release.resolve();
+          await Promise.all([first, later]);
+          assert.equal((await boundedBridgeTask(input.next())).value.uuid, "later");
+          handleSdkMessage(target, {
+            type: "command_lifecycle",
+            state: "started",
+            command_uuid: "later",
+          } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+          await cancel("late");
+          handleResultMessage(target, {
+            type: "result",
+            subtype: "success",
+            user_message_uuid: "target",
+          });
+          handleResultMessage(target, {
+            type: "result",
+            subtype: "success",
+            user_message_uuid: "later",
+          });
+          target.input.close();
+          assert.equal((await input.next()).done, true);
+        } finally {
+          release.resolve();
+          await scheduler.whenIdle();
+        }
+      });
+      const withdrawn = boundary === "blocked" || boundary === "buffered";
+      assert.equal(interrupts, withdrawn ? 0 : 1, boundary);
+      assert.deepEqual(
+        events.filter((e) => e.request_id === "stop"),
+        [
+          {
+            event: "turn_interrupt_receipt",
+            session_id,
+            request_id: "stop",
+            ...(withdrawn ? { withdrawn: "target" } : { still_queued: [] }),
+          },
+        ],
+      );
+      assert.equal(typeof events.find((e) => e.request_id === "late")?.error, "string");
+      assert.equal(events.filter((e) => e.event === "turn_complete").length, 1);
+      assert.equal(
+        events.filter((e) => e.event === "user_message_queued" && e.message_uuid === "later")
+          .length,
+        1,
+      );
+    });
+  }
+});
+
 test("scheduled interrupts wait for the target native receipt and preserve exact queued identities without touching a sibling", async () => {
   for (const row of [
-    { receipt: undefined, expected: [] },
+    { receipt: undefined, expected: undefined },
     { receipt: { still_queued: [] }, expected: [] },
     {
       receipt: { still_queued: ["queued-first", 7, null, "queued-second"] },
@@ -5611,7 +5751,7 @@ test("scheduled interrupts wait for the target native receipt and preserve exact
           event: "turn_interrupt_receipt",
           session_id: target.sessionId,
           request_id: "interrupt-target-request",
-          still_queued: row.expected,
+          ...(row.expected ? { still_queued: row.expected } : {}),
         },
       ]);
       assert.equal(targetCalls, 1);
@@ -5627,10 +5767,10 @@ test("scheduled interrupts wait for the target native receipt and preserve exact
         await scheduleBridgeCommand(scheduler, parsed);
       });
       assert.equal(unknown.length, 1);
-      assert.equal(unknown[0]?.event, "slash_error");
+      assert.equal(unknown[0]?.event, "turn_interrupt_receipt");
       assert.equal(unknown[0]?.session_id, "unknown-interrupt-session");
       assert.equal(unknown[0]?.request_id, "unknown-interrupt-request");
-      assert.match(String(unknown[0]?.message), /unknown session/i);
+      assert.match(String(unknown[0]?.error), /unknown session/i);
       assert.equal(targetCalls, 1);
       assert.equal(siblingCalls, 0);
     });
@@ -5668,10 +5808,10 @@ test("a failed scheduled native interrupt reports an operation error and the sam
       await boundedBridgeTask(scheduler.whenIdle());
     });
     assert.equal(failed.length, 1);
-    assert.equal(failed[0]?.event, "slash_error");
+    assert.equal(failed[0]?.event, "turn_interrupt_receipt");
     assert.equal(failed[0]?.request_id, "failed-interrupt-request");
     assert.equal(failed[0]?.session_id, target.sessionId);
-    assert.match(String(failed[0]?.message), /OWNED-INTERRUPT-CAUSE/);
+    assert.match(String(failed[0]?.error), /OWNED-INTERRUPT-CAUSE/);
     const retried = await captureBridgeEventsAsync(async () => {
       const parsed = parseCommandEnvelope(
         JSON.stringify({

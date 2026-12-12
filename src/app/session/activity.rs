@@ -117,13 +117,12 @@ impl App {
     pub(crate) fn begin_turn_activity(&mut self, now: Instant) {
         if self.turn.activity.is_none() {
             self.turn.activity = Some(TurnActivity::new(now));
-            self.session_runtime.runtime_session_state = None;
         }
     }
 
     /// One display decision shared by rendering and repaint scheduling.
     pub(crate) fn activity_presentation(&self, now: Instant) -> Option<ActivityPresentation> {
-        let label = if self.turn.cancel_requested {
+        let label = if self.turn.interrupt.is_some() {
             ActivityLabel::Cancelling
         } else {
             if !self.is_agent_turn_active()

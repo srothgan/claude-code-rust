@@ -119,7 +119,13 @@ pub enum ClientEvent {
     /// The bridge proved that a submitted prompt cannot enter the SDK input stream.
     UserMessageRejected { session_id: String, message_uuid: String, reason: String },
     /// Snapshot of UUID-stamped messages that will survive an interrupt.
-    TurnInterruptReceipt { session_id: String, still_queued: Vec<String> },
+    TurnInterruptReceipt {
+        session_id: String,
+        request_id: String,
+        still_queued: Option<Vec<String>>,
+        error: Option<String>,
+        withdrawn: Option<String>,
+    },
     /// Claude CLI removed an MCP server from a persisted config scope.
     McpConfigRemoveSucceeded {
         cwd_raw: String,

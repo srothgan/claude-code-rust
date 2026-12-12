@@ -141,6 +141,8 @@ pub enum BridgeCommand {
     },
     CancelTurn {
         session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_uuid: Option<String>,
     },
     SetModel {
         session_id: String,
@@ -348,7 +350,7 @@ impl BridgeCommand {
             | Self::Prompt { session_id, .. }
             | Self::SideQuestion { session_id, .. }
             | Self::SendQueuedNow { session_id, .. }
-            | Self::CancelTurn { session_id }
+            | Self::CancelTurn { session_id, .. }
             | Self::SetModel { session_id, .. }
             | Self::SetMode { session_id, .. }
             | Self::SetEffort { session_id, .. }
@@ -565,7 +567,12 @@ pub enum BridgeEvent {
     },
     TurnInterruptReceipt {
         session_id: String,
-        still_queued: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        still_queued: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        withdrawn: Option<String>,
     },
     TurnComplete {
         session_id: String,

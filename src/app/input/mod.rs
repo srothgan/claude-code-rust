@@ -11,6 +11,9 @@ pub(crate) mod mention;
 pub(crate) mod paste_burst;
 pub(super) mod submit;
 
+use super::platform::clipboard_image::ImageAttachment;
+use atoms::{Attachment, Payload, Point};
+use std::collections::VecDeque;
 use tui_textarea::{AtomicRange, CursorMove, TextArea, WrapMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,9 +21,7 @@ pub struct InputSnapshot {
     pub lines: Vec<String>,
     pub cursor_row: usize,
     pub cursor_col: usize,
-    pub paste_blocks: Vec<String>,
-    /// Backing images retained while editor history can restore their badges.
-    pub(crate) image_payloads: Vec<super::platform::clipboard_image::ImageAttachment>,
+    attachments: Vec<Attachment>,
 }
 
 #[derive(Debug)]
@@ -31,23 +32,18 @@ pub struct InputState {
     /// Bumped only when visible input content changes (not cursor-only movement).
     /// Used to key wrap/highlight caches that don't depend on cursor position.
     pub content_version: u64,
-    /// Stored paste blocks: each entry holds the full text of a large paste (>1000 chars).
-    /// A placeholder token `[Pasted Text N]` is inserted into `lines` at the paste point.
-    /// On `text()`, placeholders are expanded back to the original pasted content.
-    pub paste_blocks: Vec<String>,
-    /// Backing images retained while editor history can restore their badges.
-    pub(crate) image_payloads: Vec<super::platform::clipboard_image::ImageAttachment>,
+    attachments: Vec<Attachment>,
+    undo: VecDeque<InputSnapshot>,
+    redo: Vec<InputSnapshot>,
+    killed: Vec<InputYankPart>,
     /// Cached visual line measurement: (`content_version`, width, `max_rows`, result).
     cached_measure: Option<(u64, u16, u16, u16)>,
     /// Tracks which `content_version` highlights were last applied for.
     /// Initialized to `u64::MAX` so the first render always applies highlights.
     pub highlight_version: u64,
-    editor: TextArea<'static>,
+    editor: Box<TextArea<'static>>,
 }
 
-/// Prefix/suffix used to identify paste placeholder lines in the input buffer.
-const PASTE_PREFIX: &str = "[Pasted Text ";
-const PASTE_SUFFIX: &str = "]";
 /// Character threshold above which pasted content is collapsed to a placeholder.
 pub const PASTE_PLACEHOLDER_CHAR_THRESHOLD: usize = 1000;
 
@@ -59,8 +55,28 @@ pub(crate) enum InputYankPart {
     Paste(String),
 }
 
+impl InputSnapshot {
+    pub(crate) fn plain(text: &str) -> Self {
+        let lines: Vec<String> =
+            normalize_line_endings(text).split('\n').map(String::from).collect();
+        let cursor_row = lines.len() - 1;
+        let cursor_col = lines[cursor_row].chars().count();
+        Self { lines, cursor_row, cursor_col, attachments: Vec::new() }
+    }
+    pub(crate) fn text(&self) -> String {
+        atoms::expanded(&self.lines, &self.attachments)
+    }
+    pub(crate) fn images(&self) -> Vec<ImageAttachment> {
+        atoms::images(&self.attachments)
+    }
+    pub(crate) fn inline_pastes(&self) -> Vec<String> {
+        atoms::inline_pastes(&self.attachments)
+    }
+}
+
 impl InputState {
     fn configure_editor(editor: &mut TextArea<'static>) {
+        editor.set_max_histories(0);
         editor.set_wrap_mode(WrapMode::WordOrGlyph);
     }
 
@@ -74,13 +90,15 @@ impl InputState {
     }
 
     pub fn new() -> Self {
-        let mut editor = TextArea::default();
+        let mut editor = Box::<TextArea>::default();
         Self::configure_editor(&mut editor);
         Self {
             version: 0,
             content_version: 0,
-            paste_blocks: Vec::new(),
-            image_payloads: Vec::new(),
+            attachments: Vec::new(),
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+            killed: Vec::new(),
             cached_measure: None,
             highlight_version: u64::MAX,
             editor,
@@ -129,26 +147,13 @@ impl InputState {
         self.set_cursor(self.cursor_row(), col)
     }
 
-    pub fn replace_lines_and_cursor(
-        &mut self,
-        mut lines: Vec<String>,
-        cursor_row: usize,
-        cursor_col: usize,
-    ) {
-        if lines.is_empty() {
-            lines.push(String::new());
-        }
-        self.editor.set_lines(lines, (cursor_row, cursor_col));
-        // Replacing the editor drops its history, so hidden payloads have no owner.
-        self.discard_image_redo();
-        self.refresh_atomic_ranges();
-        self.bump_content_version();
+    fn refresh_atomic_ranges(&mut self) {
+        self.editor
+            .set_atomic_ranges(self.attachments.iter().map(Attachment::range).collect::<Vec<_>>());
     }
 
-    fn refresh_atomic_ranges(&mut self) {
-        let lines = self.lines().to_vec();
-        let ranges = crate::app::input::atoms::atomic_ranges_for_textarea(&lines);
-        self.editor.set_atomic_ranges(ranges);
+    pub(crate) fn highlights(&self) -> impl Iterator<Item = (AtomicRange, bool)> + '_ {
+        self.attachments.iter().map(|a| (a.range(), a.is_image()))
     }
 
     #[must_use]
@@ -162,31 +167,7 @@ impl InputState {
 
     #[must_use]
     pub fn text(&self) -> String {
-        if self.paste_blocks.is_empty() {
-            return self.lines().join("\n");
-        }
-        // Expand paste placeholders back to their full content.
-        let mut result = String::new();
-        for (i, line) in self.lines().iter().enumerate() {
-            if i > 0 {
-                result.push('\n');
-            }
-            result.push_str(&expand_placeholders_in_line(line, &self.paste_blocks));
-        }
-        result
-    }
-
-    #[must_use]
-    pub fn inline_pastes(&self) -> Vec<String> {
-        crate::app::input::atoms::resolve_input_atoms(self.lines())
-            .into_iter()
-            .filter_map(|atom| match atom.kind {
-                crate::app::input::atoms::InputAtomKind::PasteBlock { index, .. } => {
-                    self.paste_blocks.get(index).cloned()
-                }
-                crate::app::input::atoms::InputAtomKind::ImageBadge { .. } => None,
-            })
-            .collect()
+        atoms::expanded(self.lines(), &self.attachments)
     }
 
     #[must_use]
@@ -194,69 +175,120 @@ impl InputState {
         self.lines().len() == 1 && self.lines()[0].is_empty()
     }
 
-    /// Visible badges select outgoing payloads; hidden images remain available to editor redo.
-    pub(crate) fn images(&self) -> Vec<super::platform::clipboard_image::ImageAttachment> {
-        let ids: std::collections::BTreeSet<_> =
-            crate::app::input::atoms::resolve_input_atoms(self.lines())
-                .into_iter()
-                .filter_map(|atom| match atom.kind {
-                    crate::app::input::atoms::InputAtomKind::ImageBadge { one_based_index } => {
-                        Some(one_based_index)
-                    }
-                    crate::app::input::atoms::InputAtomKind::PasteBlock { .. } => None,
-                })
-                .collect();
-        self.image_payloads
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| ids.contains(&(index + 1)))
-            .map(|(_, image)| image.clone())
-            .collect()
-    }
-
-    fn visible_image_extent(&self) -> usize {
-        crate::app::input::atoms::resolve_input_atoms(self.lines())
-            .into_iter()
-            .filter_map(|atom| match atom.kind {
-                crate::app::input::atoms::InputAtomKind::ImageBadge { one_based_index } => {
-                    Some(one_based_index)
-                }
-                crate::app::input::atoms::InputAtomKind::PasteBlock { .. } => None,
-            })
-            .max()
-            .unwrap_or(0)
-            .min(self.image_payloads.len())
-    }
-
-    fn discard_image_redo(&mut self) {
-        self.image_payloads.truncate(self.visible_image_extent());
-    }
-
-    /// Insert one composer edit with its payloads. The editor remains the only undo authority.
     pub(crate) fn insert_parts(&mut self, parts: impl IntoIterator<Item = InputYankPart>) {
-        use std::fmt::Write as _;
-        self.discard_image_redo();
-        let mut text = String::new();
-        for part in parts {
-            match part {
-                InputYankPart::Text(value) => text.push_str(&value),
-                InputYankPart::Image(image) => {
-                    self.image_payloads.push(image);
-                    let _ = write!(text, "[Image #{}]", self.image_payloads.len());
-                }
-                InputYankPart::Paste(value) => {
-                    let placeholder = self.allocate_paste_block_for_insertion(&value, &text);
-                    text.push_str(&placeholder);
-                }
+        self.replace(self.cursor(), self.cursor(), parts, None);
+    }
+
+    pub(crate) fn replace_text(&mut self, start: Point, end: Point, text: &str) {
+        self.replace(start, end, [InputYankPart::Text(text.to_owned())], None);
+    }
+
+    fn replace(
+        &mut self,
+        mut start: Point,
+        mut end: Point,
+        parts: impl IntoIterator<Item = InputYankPart>,
+        index: Option<usize>,
+    ) {
+        if start > end || end.0 >= self.lines().len() {
+            return;
+        }
+        for a in &self.attachments {
+            if a.start < start && start < a.end() {
+                start = a.start;
+            }
+            if a.start < end && end < a.end() {
+                end = a.end();
             }
         }
-        self.insert_str_inner(&text);
+        let mut text = String::new();
+        let mut added: Vec<Attachment> = Vec::new();
+        let mut at = start;
+        for part in parts {
+            let payload = match part {
+                InputYankPart::Text(value) => {
+                    let value = normalize_line_endings(&value);
+                    for c in value.chars() {
+                        if c == '\n' {
+                            at = (at.0 + 1, 0);
+                        } else {
+                            at.1 += 1;
+                        }
+                    }
+                    text.push_str(&value);
+                    continue;
+                }
+                InputYankPart::Image(image) => Payload::Image(image.into()),
+                InputYankPart::Paste(value) => {
+                    Payload::Paste(normalize_line_endings(&value).into())
+                }
+            };
+            let image = matches!(payload, Payload::Image(_));
+            let mut id = index.unwrap_or(0);
+            while self
+                .attachments
+                .iter()
+                .filter(|a| a.start < start || a.start >= end)
+                .chain(&added)
+                .any(|a| a.index == id && a.is_image() == image)
+            {
+                id += 1;
+            }
+            let a = Attachment::insert(at, id, payload, &mut text);
+            at = a.end();
+            added.push(a);
+        }
+        if start == end && text.is_empty() {
+            return;
+        }
+        let before = self.snapshot();
+        if self.cursor() != start {
+            self.set_cursor(start.0, start.1);
+        }
+        if start != end {
+            self.editor.start_selection();
+            self.set_cursor(end.0, end.1);
+            self.editor.cut();
+            self.editor.set_yank_text("");
+        }
+        self.editor.insert_str(text);
+        atoms::splice(&mut self.attachments, start, end, self.editor.cursor(), added);
+        self.record(before);
+    }
+
+    fn record(&mut self, before: InputSnapshot) {
+        if self.undo.len() == 50 {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(before);
+        self.redo.clear();
+        self.refresh_atomic_ranges();
+        self.bump_content_version();
+    }
+
+    pub(super) fn remove_images(&mut self) -> bool {
+        if !self.attachments.iter().any(Attachment::is_image) {
+            return false;
+        }
+        let before = self.snapshot();
+        let mut cursor = self.cursor();
+        for a in before.attachments.iter().rev().filter(|a| a.is_image()) {
+            if a.start.0 == cursor.0 && a.end() <= cursor {
+                cursor.1 -= a.end().1 - a.start.1;
+            }
+            self.set_cursor(a.end().0, a.end().1);
+            self.editor.delete_char();
+            atoms::splice(&mut self.attachments, a.start, a.end(), a.start, Vec::new());
+            self.refresh_atomic_ranges();
+        }
+        self.editor.set_yank_text("");
+        self.set_cursor(cursor.0, cursor.1);
+        self.record(before);
+        true
     }
 
     pub fn clear(&mut self) {
-        self.paste_blocks.clear();
-        self.image_payloads.clear();
-        self.replace_lines_and_cursor(vec![String::new()], 0, 0);
+        self.set_text("");
     }
 
     #[must_use]
@@ -266,29 +298,26 @@ impl InputState {
             lines: self.lines().to_vec(),
             cursor_row,
             cursor_col,
-            paste_blocks: self.paste_blocks.clone(),
-            image_payloads: self.image_payloads.clone(),
+            attachments: self.attachments.clone(),
         }
+    }
+
+    fn load(&mut self, snapshot: InputSnapshot) {
+        self.attachments = snapshot.attachments;
+        self.editor.set_lines(snapshot.lines, (snapshot.cursor_row, snapshot.cursor_col));
+        self.refresh_atomic_ranges();
+        self.bump_content_version();
     }
 
     pub fn restore_snapshot(&mut self, snapshot: InputSnapshot) {
-        self.paste_blocks = snapshot.paste_blocks;
-        self.image_payloads = snapshot.image_payloads;
-        self.replace_lines_and_cursor(snapshot.lines, snapshot.cursor_row, snapshot.cursor_col);
+        self.undo.clear();
+        self.redo.clear();
+        self.killed.clear();
+        self.load(snapshot);
     }
 
-    /// Replace the input with the given text, placing the cursor at the end.
     pub fn set_text(&mut self, text: &str) {
-        let normalized = normalize_line_endings(text);
-        let mut lines: Vec<String> = normalized.split('\n').map(String::from).collect();
-        if lines.is_empty() {
-            lines.push(String::new());
-        }
-        let row = lines.len().saturating_sub(1);
-        let col = lines[row].chars().count();
-        self.paste_blocks.clear();
-        self.image_payloads.clear();
-        self.replace_lines_and_cursor(lines, row, col);
+        self.restore_snapshot(InputSnapshot::plain(text));
     }
 
     fn apply_cursor_edit(&mut self, edit: impl FnOnce(&mut TextArea<'_>)) -> bool {
@@ -302,41 +331,63 @@ impl InputState {
     }
 
     pub fn textarea_insert_char(&mut self, c: char) -> bool {
-        self.discard_image_redo();
-        self.editor.insert_char(c);
-        self.refresh_atomic_ranges();
-        self.bump_content_version();
+        self.insert_str(&c.to_string());
+        true
+    }
+    pub fn textarea_insert_newline(&mut self) -> bool {
+        self.insert_str("\n");
         true
     }
 
-    pub fn textarea_insert_newline(&mut self) -> bool {
-        self.discard_image_redo();
-        self.editor.insert_newline();
-        self.refresh_atomic_ranges();
-        self.bump_content_version();
+    /// Textarea deletion removes a span ending or starting at the old cursor.
+    /// Use the actual removed span, never a search for the deleted text.
+    fn delete(&mut self, edit: impl FnOnce(&mut TextArea<'static>) -> bool) -> bool {
+        let before = self.snapshot();
+        if !edit(&mut self.editor) {
+            return false;
+        }
+        let start = self.cursor();
+        let end = if before.lines.len() == self.lines().len() {
+            (
+                start.0,
+                start.1 + before.lines[start.0].chars().count()
+                    - self.lines()[start.0].chars().count(),
+            )
+        } else {
+            (start.0 + 1, 0)
+        };
+        self.killed.clear();
+        if !self.editor.yank_text().is_empty() {
+            self.editor.set_yank_text("");
+            let line = &before.lines[start.0];
+            let mut byte = char_to_byte_index(line, start.1);
+            for a in self.attachments.iter().filter(|a| a.start >= start && a.end() <= end) {
+                let left = char_to_byte_index(line, a.start.1);
+                if byte < left {
+                    self.killed.push(InputYankPart::Text(line[byte..left].to_owned()));
+                }
+                self.killed.push(a.part());
+                byte = char_to_byte_index(line, a.end().1);
+            }
+            if end.0 == start.0 {
+                let right = char_to_byte_index(line, end.1);
+                if byte < right {
+                    self.killed.push(InputYankPart::Text(line[byte..right].to_owned()));
+                }
+            } else {
+                self.killed.push(InputYankPart::Text("\n".into()));
+            }
+        }
+        atoms::splice(&mut self.attachments, start, end, start, Vec::new());
+        self.record(before);
         true
     }
 
     pub fn textarea_delete_char_before(&mut self) -> bool {
-        let image_extent = self.visible_image_extent();
-        let changed = self.editor.delete_char();
-        if changed {
-            self.image_payloads.truncate(image_extent);
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
-        changed
+        self.delete(TextArea::delete_char)
     }
-
     pub fn textarea_delete_char_after(&mut self) -> bool {
-        let image_extent = self.visible_image_extent();
-        let changed = self.editor.delete_next_char();
-        if changed {
-            self.image_payloads.truncate(image_extent);
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
-        changed
+        self.delete(TextArea::delete_next_char)
     }
 
     pub fn textarea_move_left(&mut self) -> bool {
@@ -391,21 +442,21 @@ impl InputState {
     }
 
     pub fn textarea_undo(&mut self) -> bool {
-        let changed = self.editor.undo();
-        if changed {
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
-        changed
+        let Some(snapshot) = self.undo.pop_back() else {
+            return false;
+        };
+        self.redo.push(self.snapshot());
+        self.load(snapshot);
+        true
     }
 
     pub fn textarea_redo(&mut self) -> bool {
-        let changed = self.editor.redo();
-        if changed {
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
-        changed
+        let Some(snapshot) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push_back(self.snapshot());
+        self.load(snapshot);
+        true
     }
 
     pub fn textarea_move_word_left(&mut self) -> bool {
@@ -421,147 +472,42 @@ impl InputState {
     }
 
     pub fn textarea_delete_word_before(&mut self) -> bool {
-        let image_extent = self.visible_image_extent();
-        let changed = self.editor.delete_word();
-        if changed {
-            self.image_payloads.truncate(image_extent);
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
-        changed
+        self.delete(TextArea::delete_word)
     }
-
     pub fn textarea_delete_word_after(&mut self) -> bool {
-        let image_extent = self.visible_image_extent();
-        let changed = self.editor.delete_next_word();
-        if changed {
-            self.image_payloads.truncate(image_extent);
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
-        changed
+        self.delete(TextArea::delete_next_word)
     }
-
     pub fn textarea_delete_line_before(&mut self) -> bool {
-        let image_extent = self.visible_image_extent();
-        let changed = self.editor.delete_line_by_head();
-        if changed {
-            self.image_payloads.truncate(image_extent);
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
-        changed
+        self.delete(TextArea::delete_line_by_head)
     }
-
     pub fn textarea_delete_line_after(&mut self) -> bool {
-        let image_extent = self.visible_image_extent();
-        let changed = self.editor.delete_line_by_end();
-        if changed {
-            self.image_payloads.truncate(image_extent);
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
-        changed
-    }
-
-    /// Transfer the editor's killed text to the composer, which owns its atom payloads.
-    pub(super) fn take_yank_text(&mut self) -> String {
-        let text = self.editor.yank_text();
-        self.editor.set_yank_text("");
-        text
+        self.delete(TextArea::delete_line_by_end)
     }
 
     pub fn insert_str(&mut self, s: &str) {
-        if s.is_empty() {
-            return;
-        }
-        self.discard_image_redo();
-        self.insert_str_inner(s);
+        self.replace_text(self.cursor(), self.cursor(), s);
+    }
+    pub fn insert_paste_block(&mut self, text: &str) {
+        self.insert_parts([InputYankPart::Paste(text.to_owned())]);
     }
 
-    fn insert_str_inner(&mut self, s: &str) {
-        if s.is_empty() {
-            return;
-        }
-        let normalized = normalize_line_endings(s);
-        if normalized.is_empty() {
-            return;
-        }
-        let changed = self.editor.insert_str(&normalized);
-        if changed {
-            self.refresh_atomic_ranges();
-            self.bump_content_version();
-        }
+    pub(crate) fn paste_before_cursor(&self) -> Option<usize> {
+        self.attachments.iter().find(|a| a.end() == self.cursor() && !a.is_image()).map(|a| a.index)
     }
 
-    /// Insert a large paste as a compact placeholder token at the cursor.
-    /// The full text is stored in `paste_blocks` and expanded by `text()` on submit.
-    /// Returns the placeholder label for display purposes.
-    pub fn insert_paste_block(&mut self, text: &str) -> String {
-        let placeholder = self.allocate_paste_block_placeholder(text);
-        let (cursor_row, cursor_col) = self.cursor();
-        let mut lines = self.lines().to_vec();
-        let Some(current_line) = lines.get_mut(cursor_row) else {
-            return placeholder;
-        };
-        let byte_idx = char_to_byte_index(current_line, cursor_col);
-        current_line.insert_str(byte_idx, &placeholder);
-        let new_cursor_col = cursor_col + placeholder.chars().count();
-        self.replace_lines_and_cursor(lines, cursor_row, new_cursor_col);
-        placeholder
-    }
-
-    /// Store the full text as a paste block and return its placeholder label.
-    pub fn allocate_paste_block_placeholder(&mut self, text: &str) -> String {
-        self.allocate_paste_block_for_insertion(text, "")
-    }
-
-    /// Reserve a distinct block while assembling one editor insertion with multiple atoms.
-    pub(super) fn allocate_paste_block_for_insertion(
-        &mut self,
-        text: &str,
-        pending: &str,
-    ) -> String {
-        let normalized = normalize_line_endings(text);
-        let mut used_lines = self.lines().to_vec();
-        used_lines.extend(pending.split('\n').map(str::to_owned));
-        let idx = next_free_paste_block_index(&used_lines, &self.paste_blocks);
-        if idx < self.paste_blocks.len() {
-            normalized.clone_into(&mut self.paste_blocks[idx]);
-        } else {
-            self.paste_blocks.push(normalized.clone());
-        }
-        paste_placeholder_label(idx, count_text_chars(&normalized))
-    }
-
-    /// Append text to the paste block under the cursor if the cursor currently
-    /// sits at the end of a placeholder token.
-    ///
-    /// This handles terminals that deliver one clipboard paste as multiple
-    /// `Event::Paste` chunks.
     pub fn append_to_active_paste_block(&mut self, text: &str) -> bool {
-        let (cursor_row, cursor_col) = self.cursor();
-        let Some(current_line) = self.lines().get(cursor_row).cloned() else {
+        let Some(a) = self.attachments.iter().find(|a| a.end() == self.cursor()) else {
             return false;
         };
-        let Some((start, end, idx)) = find_placeholder_ending_at_col(&current_line, cursor_col)
-        else {
+        let Payload::Paste(value) = &a.payload else {
             return false;
         };
-
-        let normalized = normalize_line_endings(text);
-        let Some(block) = self.paste_blocks.get_mut(idx) else {
-            return false;
-        };
-        block.push_str(&normalized);
-
-        let head = &current_line[..start];
-        let tail = &current_line[end..];
-        let placeholder = paste_placeholder_label(idx, count_text_chars(block));
-        let mut lines = self.lines().to_vec();
-        lines[cursor_row] = format!("{head}{placeholder}{tail}");
-        let new_col = head.chars().count() + placeholder.chars().count();
-        self.replace_lines_and_cursor(lines, cursor_row, new_col);
+        self.replace(
+            a.start,
+            a.end(),
+            [InputYankPart::Paste(format!("{value}{text}"))],
+            Some(a.index),
+        );
         true
     }
 
@@ -584,44 +530,6 @@ impl InputState {
 
         self.cached_measure = Some((self.content_version, content_width, max_rows, result));
         result
-    }
-
-    /// Renumber all `[Image #N]` badges in the input to match the current
-    /// attachment indices (1-based). Call after removing an image.
-    pub fn renumber_image_badges(&mut self) {
-        let mut lines = self.lines().to_vec();
-        let (cursor_row, cursor_col) = self.cursor();
-        let mut new_cursor_col = cursor_col;
-        let mut counter = 0usize;
-        for (row_idx, line) in lines.iter_mut().enumerate() {
-            let atoms = crate::app::input::atoms::resolve_line_atoms(row_idx, line);
-            let mut result = String::with_capacity(line.len());
-            let mut search_from = 0usize;
-            let mut col_delta: isize = 0;
-            for atom in atoms {
-                if !matches!(atom.kind, crate::app::input::atoms::InputAtomKind::ImageBadge { .. })
-                {
-                    continue;
-                }
-                counter += 1;
-                let new_badge = format!("[Image #{counter}]");
-                result.push_str(&line[search_from..atom.start_byte]);
-                result.push_str(&new_badge);
-                if row_idx == cursor_row && cursor_col >= atom.end_col {
-                    let old_len = atom.end_col.saturating_sub(atom.start_col);
-                    let new_len = new_badge.chars().count();
-                    col_delta += new_len.cast_signed() - old_len.cast_signed();
-                }
-                search_from = atom.end_byte;
-            }
-            result.push_str(&line[search_from..]);
-            *line = result;
-            if row_idx == cursor_row {
-                new_cursor_col =
-                    usize::try_from(cursor_col.cast_signed() + col_delta).unwrap_or(cursor_col);
-            }
-        }
-        self.replace_lines_and_cursor(lines, cursor_row, new_cursor_col);
     }
 }
 
@@ -660,78 +568,7 @@ pub fn count_text_chars(text: &str) -> usize {
 }
 
 fn paste_placeholder_label(idx: usize, char_count: usize) -> String {
-    format!("{PASTE_PREFIX}{} - {char_count} chars{PASTE_SUFFIX}", idx + 1)
-}
-
-fn find_next_placeholder_with_suffix(
-    line: &str,
-    search_from: usize,
-) -> Option<(usize, usize, usize)> {
-    crate::app::input::atoms::resolve_line_atoms(0, line).into_iter().find_map(|atom| {
-        if atom.start_byte < search_from {
-            return None;
-        }
-        match atom.kind {
-            crate::app::input::atoms::InputAtomKind::PasteBlock { index, .. } => {
-                Some((atom.start_byte, atom.end_byte, index))
-            }
-            crate::app::input::atoms::InputAtomKind::ImageBadge { .. } => None,
-        }
-    })
-}
-
-fn expand_placeholders_in_line(line: &str, paste_blocks: &[String]) -> String {
-    let mut out = String::new();
-    let mut cursor = 0usize;
-    while let Some((start, end, idx)) = find_next_placeholder_with_suffix(line, cursor) {
-        out.push_str(&line[cursor..start]);
-        if let Some(content) = paste_blocks.get(idx) {
-            out.push_str(content);
-        } else {
-            out.push_str(&line[start..end]);
-        }
-        cursor = end;
-    }
-    if cursor == 0 {
-        return line.to_owned();
-    }
-    out.push_str(&line[cursor..]);
-    out
-}
-
-fn next_free_paste_block_index(lines: &[String], paste_blocks: &[String]) -> usize {
-    let mut used = vec![false; paste_blocks.len()];
-    for line in lines {
-        let mut cursor = 0usize;
-        while let Some((_, end, idx)) = find_next_placeholder_with_suffix(line, cursor) {
-            if idx < used.len() {
-                used[idx] = true;
-            }
-            cursor = end;
-        }
-    }
-    used.iter().position(|in_use| !*in_use).unwrap_or(paste_blocks.len())
-}
-
-fn find_placeholder_ending_at_col(line: &str, cursor_col: usize) -> Option<(usize, usize, usize)> {
-    let cursor_byte = char_to_byte_index(line, cursor_col);
-    let mut search_from = 0usize;
-    while let Some((start, end, idx)) = find_next_placeholder_with_suffix(line, search_from) {
-        if end == cursor_byte {
-            return Some((start, end, idx));
-        }
-        if end > cursor_byte {
-            return None;
-        }
-        search_from = end;
-    }
-    None
-}
-
-/// Parse the placeholder index directly before the cursor, even when the
-/// placeholder is embedded within a line.
-pub fn parse_paste_placeholder_before_cursor(line: &str, cursor_col: usize) -> Option<usize> {
-    find_placeholder_ending_at_col(line, cursor_col).map(|(_, _, idx)| idx)
+    format!("[Pasted Text {} - {char_count} chars]", idx + 1)
 }
 
 #[cfg(test)]
@@ -816,73 +653,54 @@ mod tests {
     // line_count
 
     #[test]
-    fn set_text_registers_atomic_ranges() {
+    fn image_deletion_restores_cursor_payload_and_literal_text_together() {
         let mut input = InputState::new();
-        input.set_text("é [Image #1] [Pasted Text 2 - 3 chars]");
-
-        assert_eq!(
-            input.atomic_ranges(),
-            &[
-                AtomicRange {
-                    row: 0,
-                    start_col: "é ".chars().count(),
-                    end_col: "é [Image #1]".chars().count(),
-                },
-                AtomicRange {
-                    row: 0,
-                    start_col: "é [Image #1] ".chars().count(),
-                    end_col: "é [Image #1] [Pasted Text 2 - 3 chars]".chars().count(),
-                },
-            ]
-        );
-
-        let mut input = InputState::new();
-        input.set_text("\u{e9}[Pasted Text 2 - 3 chars][Image #7]\n\u{732b} [Image #3]");
-        assert_eq!(
-            input.atomic_ranges(),
-            &[
-                AtomicRange { row: 0, start_col: 1, end_col: 26 },
-                AtomicRange { row: 0, start_col: 26, end_col: 36 },
-                AtomicRange { row: 1, start_col: 2, end_col: 12 },
-            ]
-        );
-        input.set_cursor(0, 1);
-        input.textarea_insert_char('!');
-        assert_eq!(
-            input.atomic_ranges(),
-            &[
-                AtomicRange { row: 0, start_col: 2, end_col: 27 },
-                AtomicRange { row: 0, start_col: 27, end_col: 37 },
-                AtomicRange { row: 1, start_col: 2, end_col: 12 },
-            ]
-        );
-        input.set_cursor(1, 2);
-        input.textarea_delete_char_after();
-        assert_eq!(input.lines(), ["\u{e9}![Pasted Text 2 - 3 chars][Image #7]", "\u{732b} "]);
-        assert_eq!(
-            input.atomic_ranges(),
-            &[
-                AtomicRange { row: 0, start_col: 2, end_col: 27 },
-                AtomicRange { row: 0, start_col: 27, end_col: 37 },
-            ]
-        );
+        let image = crate::app::test_support::session_image();
+        input.set_text("é\n猫[Image #1] literal");
+        input.set_cursor(1, 1);
+        input.insert_parts([InputYankPart::Image(image.clone())]);
+        let before = input.snapshot();
+        assert_eq!(before.images(), [image]);
+        assert!(input.textarea_delete_char_before());
+        let after = input.snapshot();
+        assert!(after.images().is_empty());
+        assert_eq!(after.text(), "é\n猫[Image #1] literal");
+        assert_eq!(input.cursor(), (1, 1));
+        assert!(input.textarea_undo());
+        assert_eq!(input.snapshot(), before);
+        assert!(input.textarea_redo());
+        assert_eq!(input.snapshot(), after);
+        assert_eq!(input.editor().max_histories(), 0);
     }
 
     #[test]
-    fn atomic_deletion_refreshes_ranges_and_undo_restores_them() {
+    fn literal_badges_do_not_refer_to_payloads() {
         let mut input = InputState::new();
-        input.set_text("a[Image #1]b");
-        let _ = input.set_cursor_col("a[Image #1]".chars().count());
-
-        let deleted = input.textarea_delete_char_before();
-
-        assert!(deleted);
-        assert_eq!(input.text(), "ab");
-        assert!(input.atomic_ranges().is_empty());
-
+        let paste = "a".repeat(1001);
+        input.set_text("é\n猫!");
+        input.set_cursor(1, 1);
+        let before = input.snapshot();
+        input.insert_paste_block(&paste);
+        let after = input.snapshot();
         assert!(input.textarea_undo());
-        assert_eq!(input.text(), "a[Image #1]b");
-        assert_eq!(input.atomic_ranges().len(), 1);
+        assert_eq!(input.snapshot(), before);
+        assert!(input.textarea_redo());
+        assert_eq!(input.snapshot(), after);
+        let label = "[Pasted Text 1 - 1001 chars]";
+        input.insert_str(label);
+        assert_eq!(input.text(), format!("é\n猫{paste}{label}!"));
+        assert_eq!(input.snapshot().inline_pastes(), [paste]);
+        assert_eq!(
+            input.atomic_ranges(),
+            [AtomicRange { row: 1, start_col: 1, end_col: 1 + label.len() }]
+        );
+        assert_eq!(input.paste_before_cursor(), None);
+        input.set_cursor(1, 1);
+        input.textarea_delete_char_after();
+        assert_eq!(input.text(), format!("é\n猫{label}!"));
+        assert!(input.snapshot().inline_pastes().is_empty());
+        assert!(input.textarea_undo());
+        assert_eq!(input.snapshot().inline_pastes().len(), 1);
     }
 
     #[test]
@@ -892,22 +710,15 @@ mod tests {
         input.insert_paste_block("a\r\nb\rc");
 
         assert_eq!(input.lines(), vec!["[Pasted Text 1 - 5 chars]"]);
-        assert_eq!(input.paste_blocks, vec!["a\nb\nc"]);
+        assert_eq!(input.snapshot().inline_pastes(), vec!["a\nb\nc"]);
         assert_eq!(input.text(), "a\nb\nc");
-    }
-
-    #[test]
-    fn parse_placeholder_before_cursor_detects_inline_placeholder() {
-        let line = "a[Pasted Text 2 - 42 chars]tail";
-        let cursor_col = "a[Pasted Text 2 - 42 chars]".chars().count();
-        assert_eq!(parse_paste_placeholder_before_cursor(line, cursor_col), Some(1));
     }
 
     #[test]
     fn text_expands_placeholder_even_with_trailing_text() {
         let mut input = InputState::new();
         input.insert_paste_block("line1\nline2");
-        input.replace_lines_and_cursor(vec!["[Pasted Text 1 - 11 chars] + extra".to_owned()], 0, 0);
+        input.insert_str(" + extra");
         let _ = input.set_cursor_col(input.lines()[0].chars().count());
         assert_eq!(input.text(), "line1\nline2 + extra");
     }
@@ -930,14 +741,14 @@ mod tests {
         input.insert_str(" between ");
         input.insert_paste_block(&"b".repeat(1_002));
 
-        assert_eq!(input.inline_pastes(), vec!["a".repeat(1_001), "b".repeat(1_002)]);
+        assert_eq!(input.snapshot().inline_pastes(), vec!["a".repeat(1_001), "b".repeat(1_002)]);
     }
 
     #[test]
     fn insert_paste_block_reuses_number_after_placeholder_removed() {
         let mut input = InputState::new();
         input.insert_paste_block(&"a".repeat(1001));
-        input.replace_lines_and_cursor(vec![String::new()], 0, 0);
+        input.textarea_delete_char_before();
         let _ = input.set_cursor_col(0);
 
         input.insert_paste_block(&"b".repeat(1001));
@@ -972,7 +783,7 @@ mod tests {
     fn append_to_active_paste_block_rejects_dirty_placeholder_line() {
         let mut input = InputState::new();
         input.insert_paste_block("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk");
-        input.replace_lines_and_cursor(vec!["[Pasted Text 1 - 21 chars]tail".to_owned()], 0, 0);
+        input.insert_str("tail");
         let _ = input.set_cursor_col(input.lines()[0].chars().count());
         assert!(!input.append_to_active_paste_block("x"));
     }
@@ -986,12 +797,12 @@ mod tests {
         input.clear();
         assert_eq!(input.text(), "");
         assert_eq!(input.cursor(), (0, 0));
-        assert!(input.inline_pastes().is_empty());
-        assert!(input.paste_blocks.is_empty());
+        assert!(input.snapshot().inline_pastes().is_empty());
+        assert!(input.snapshot().inline_pastes().is_empty());
         input.insert_paste_block(&"n".repeat(1003));
         assert_eq!(input.lines(), ["[Pasted Text 1 - 1003 chars]"]);
         assert_eq!(input.text(), "n".repeat(1003));
-        assert_eq!(input.inline_pastes(), ["n".repeat(1003)]);
+        assert_eq!(input.snapshot().inline_pastes(), ["n".repeat(1003)]);
     }
 
     #[test]

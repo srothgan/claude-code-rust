@@ -58,7 +58,15 @@ Reading position is anchored to retained content so the same passage can be foun
 
 Copying a response uses the underlying message text, including content beyond the visible viewport. [Response selection and clipboard handling](https://github.com/srothgan/claude-code-rust/blob/main/src/app/copy.rs)
 
+## Drafts and pending prompts
+
+The composer records attachment positions with their payloads. Typing a badge literally produces plain text. Undo and redo restore the text, cursor and attachments together. [Composer edits](https://github.com/srothgan/claude-code-rust/blob/main/src/app/input/mod.rs)
+
+Launch prompts, idle submissions and follow-ups share a pending queue. A bridge acknowledgement keeps the draft recoverable. A matching start consumes the pending prefix once. If output arrives before the start, an existing reply keeps its output. With no active reply, the first pending prompt takes ownership. [Submission tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/input/submit.rs) [Draft recovery](conversations.md#recover-a-draft)
+
 ## Turn activity and thinking
+
+An SDK idle observation can hide the activity indicator while a reply still owns output. The terminal result or session teardown releases that owner. An interrupt request carries its own ID and targets the current prompt UUID when available. The bridge can withdraw a scheduled or buffered prompt until it hands the message to the SDK. After handoff it requests an interrupt. A failed request permits retry. Only a terminal abort marks the turn interrupted. [Turn events](https://github.com/srothgan/claude-code-rust/blob/main/src/app/events/turn.rs) [Interrupt dispatch](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/command_dispatch.ts)
 
 The bridge observes SDK activity transitions. The footer can render those transitions without guessing from pauses in output. [Bridge activity projection](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/activity.ts) [Rust activity state](https://github.com/srothgan/claude-code-rust/blob/main/src/app/session/activity.rs)
 

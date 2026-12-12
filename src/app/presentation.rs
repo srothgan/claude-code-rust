@@ -401,7 +401,11 @@ mod tests {
                 other => panic!("unexpected command {other:?}"),
             }
         }
-        uuid.expect("prompt")
+        let uuid = uuid.expect("prompt");
+        if !app.has_execution() {
+            crate::app::test_support::start_prompt(app, &uuid);
+        }
+        uuid
     }
 
     fn chunk(source: &str, uuid: &str, user: bool) -> model::SessionUpdate {

@@ -40,9 +40,7 @@ pub use messages::{
     hash_text_block_content, hash_welcome_block_content,
 };
 pub use paste::PasteState;
-pub(crate) use pending_messages::{
-    PendingUserMessage, PendingUserMessageInsertError, PendingUserMessages,
-};
+pub(crate) use pending_messages::{PendingUserMessage, PendingUserMessages};
 pub use sdk_inventory::SdkInventoryState;
 pub(crate) use session_identity::TranscriptUpdateSource;
 pub use session_runtime::SessionRuntimeState;
@@ -52,6 +50,7 @@ pub use tool_call_info::{
 };
 pub use transcript::Transcript;
 pub use turn::{ActiveCompaction, CompactionState, TurnState};
+pub(crate) use turn::{Interrupt, PromptAdmission};
 pub use turn_notices::{TurnNoticeLocation, TurnNoticeRef};
 pub(crate) use types::ComposerBlockReason;
 pub use types::{
@@ -96,9 +95,7 @@ mod prelude {
     pub(super) use crate::app::input::keymap::ResolvedKeymap;
     pub(super) use crate::app::input::mention;
     pub(super) use crate::app::input::paste_burst;
-    pub(super) use crate::app::input::{
-        InputSnapshot, InputState, parse_paste_placeholder_before_cursor,
-    };
+    pub(super) use crate::app::input::{InputSnapshot, InputState};
     pub(super) use crate::app::platform::git_context::GitContextState;
     pub(super) use crate::app::platform::notify;
     pub(super) use crate::app::plugins::PluginsState;

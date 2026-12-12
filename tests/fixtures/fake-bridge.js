@@ -784,7 +784,7 @@ readline
           send({ event: 'queued_send_status', session_id: SESSION, message_uuid: message.message_uuid, request_id: message.request_id, status: 'stopped' });
           // One start for the last UUID represents the entire saved batch.
           pending.splice(0, pending.length - 1);
-          finish({ event: 'turn_error', session_id: SESSION, message: 'Interrupted fixture turn' });
+          finish({ event: 'turn_error', session_id: SESSION, message: 'Interrupted fixture turn', terminal_reason: 'aborted_streaming' });
         }
         break;
       case 'cancel_turn':
