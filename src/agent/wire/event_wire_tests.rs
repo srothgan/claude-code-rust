@@ -458,7 +458,7 @@ fn history_export_envelopes_preserve_source_chunks_and_failure_cause() {
 fn partial_usage_snapshot_preserves_supplied_values_and_unknown_sections() {
     let envelope = decode(
         json!({"request_id":"usage-operation","event":"usage_snapshot","session_id":"usage-session",
-        "snapshot":{"rate_limits_available":true,"five_hour":{"utilization":42.0,"resets_at":"2026-08-12T10:00:00Z"},
+        "snapshot":{"rate_limits_available":true,"five_hour":{"utilization":42.0,"utilization_precise":41.9,"resets_at":"2026-08-12T10:00:00Z"},
             "session":{"total_cost_usd":0.125,"total_lines_added":12.0,"model_count":2},
             "activity_day":{"request_count":4,"session_count":2}}}),
     );
@@ -474,6 +474,7 @@ fn partial_usage_snapshot_preserves_supplied_values_and_unknown_sections() {
         snapshot.five_hour,
         Some(types::StructuredUsageWindow {
             utilization: 42.0,
+            utilization_precise: Some(41.9),
             resets_at: Some("2026-08-12T10:00:00Z".into())
         })
     );

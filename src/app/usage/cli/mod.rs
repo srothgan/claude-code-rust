@@ -157,6 +157,7 @@ fn extract_window(text: &str, labels: &[&str], window_label: &str) -> Option<Usa
 
         return Some(UsageWindow {
             label: window_label.to_owned(),
+            utilization_precise: None,
             utilization,
             resets_at: None,
             reset_description,

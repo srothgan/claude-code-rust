@@ -4157,6 +4157,34 @@ test("parsed context requests publish independent bounded percentages and the re
   }
 });
 
+test("structured usage keeps display precision separate from limits and model identity", () => {
+  for (const invalid of [undefined, null, "22.3", NaN, Infinity, -0.1, 100.1]) {
+    const snapshot = normalizeStructuredUsage({
+      rate_limits: {
+        five_hour: { utilization: 100, utilization_precise: 99.9 },
+        seven_day: { utilization: 22, utilization_precise: invalid },
+        seven_day_opus: { utilization: null, utilization_precise: 5.5 },
+        model_scoped: [
+          { display_name: "Fable", utilization: 0, utilization_precise: 0 },
+          { display_name: "Other", utilization: 83, utilization_precise: 82.7 },
+          { display_name: "Fallback", utilization: 11, utilization_precise: invalid },
+        ],
+        extra_usage: { utilization: 4, utilization_precise: 4.1 },
+      },
+    });
+    assert.deepEqual(snapshot, {
+      five_hour: { utilization: 100, utilization_precise: 99.9 },
+      seven_day: { utilization: 22 },
+      model_scoped: [
+        { display_name: "Fable", utilization: 0, utilization_precise: 0 },
+        { display_name: "Other", utilization: 83, utilization_precise: 82.7 },
+        { display_name: "Fallback", utilization: 11 },
+      ],
+      extra_usage: { utilization: 4 },
+    });
+  }
+});
+
 test("structured usage normalizes named windows, aggregate costs and activity without erasing valid siblings", () => {
   const rows = [
     {

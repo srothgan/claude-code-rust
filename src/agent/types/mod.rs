@@ -68,14 +68,15 @@ pub struct ModeState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructuredUsageWindow {
     pub utilization: f64,
+    pub utilization_precise: Option<f64>,
     pub resets_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructuredModelUsageWindow {
     pub display_name: String,
-    pub utilization: f64,
-    pub resets_at: Option<String>,
+    #[serde(flatten)]
+    pub window: StructuredUsageWindow,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

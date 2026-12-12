@@ -799,6 +799,8 @@ export interface RewindTarget {
 
 export interface StructuredUsageWindow {
   utilization: number;
+  /** Display only. The limit can be reached even at 99.9%. */
+  utilization_precise?: number;
   resets_at?: string;
 }
 

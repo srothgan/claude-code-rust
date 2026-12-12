@@ -263,9 +263,13 @@ function structuredUsageWindow(value: unknown): StructuredUsageWindow | undefine
   if (utilization === undefined) {
     return undefined;
   }
+  const precise = finiteNumber(record, "utilization_precise");
   const resetsAt = typeof record?.resets_at === "string" ? record.resets_at.trim() : "";
   return {
     utilization: Math.max(0, Math.min(100, utilization)),
+    ...(precise !== undefined && precise >= 0 && precise <= 100
+      ? { utilization_precise: precise }
+      : {}),
     ...(resetsAt ? { resets_at: resetsAt } : {}),
   };
 }

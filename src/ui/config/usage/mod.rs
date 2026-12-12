@@ -244,7 +244,10 @@ fn render_error(buffer: &mut Buffer, area: Rect, error: &str) {
 }
 
 fn window_detail_text(window: &UsageWindow) -> String {
-    format!("{:.0}% used", window.utilization)
+    match window.utilization_precise {
+        Some(precise) => format!("{precise:.1}% used"),
+        None => format!("{:.0}% used", window.utilization),
+    }
 }
 
 fn gauge_style(utilization: f64) -> Style {

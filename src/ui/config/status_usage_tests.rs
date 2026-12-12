@@ -88,6 +88,7 @@ fn snapshot() -> UsageSnapshot {
 fn window(label: &str, utilization: f64, reset: &str) -> UsageWindow {
     UsageWindow {
         label: label.into(),
+        utilization_precise: None,
         utilization,
         resets_at: None,
         reset_description: Some(reset.into()),
@@ -156,6 +157,44 @@ fn session_totals_distinguish_elapsed_api_time_and_unknown_line_counts() {
         assert!(!totals.contains(excluded), "{totals}");
         assert!(!rendered.iter().any(|row| row.contains("% used")));
     }
+}
+
+#[test]
+fn usage_precision_is_display_only_and_clears_on_refresh() {
+    use crate::app::usage::{apply_refresh_success, apply_structured_sdk_result};
+    let mut app = usage_app();
+    let raw = serde_json::json!({
+        "five_hour":{"utilization":100,"utilization_precise":99.9},
+        "seven_day":{"utilization":65,"utilization_precise":64.9},
+        "seven_day_opus":{"utilization":22,"utilization_precise":123},
+        "model_scoped":[{"display_name":"Fable","utilization":0,"utilization_precise":0}]
+    });
+    apply_structured_sdk_result(&mut app, Some(serde_json::from_value(raw).unwrap()), None);
+    for width in [40, 100] {
+        let buffer = shell(&mut app, width, 40);
+        let rendered = rows(&buffer);
+        for (label, value) in [
+            ("5-hour", "99.9% used"),
+            ("7-day ", "64.9% used"),
+            ("7-day Opus", "22% used"),
+            ("7-day Fable", "0.0% used"),
+        ] {
+            let start = rendered.iter().position(|row| row.starts_with(label)).unwrap();
+            assert!(rendered[start].contains(value), "{rendered:?}");
+            let y = u16::try_from(start + 1).unwrap();
+            if label == "5-hour" {
+                assert_eq!(buffer[(width - 3, y)].symbol(), "\u{2588}");
+            } else if label == "7-day " {
+                assert_eq!(buffer[(3, y)].fg, crate::ui::theme::STATUS_WARNING);
+            }
+        }
+    }
+    let mut fallback = snapshot();
+    fallback.source = UsageSourceKind::Cli;
+    fallback.five_hour = Some(window("5-hour", 100.0, "resets soon"));
+    apply_refresh_success(&mut app, fallback);
+    let after = rows(&shell(&mut app, 40, 30)).join("\n");
+    assert!(after.contains("100% used") && !after.contains("99.9%"));
 }
 
 #[test]
