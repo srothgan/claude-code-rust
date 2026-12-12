@@ -2648,6 +2648,7 @@ mod tests {
                         .any(|span| labels.contains(&span.content.as_ref()))
                 );
             }
+            crate::app::terminal_runtime::present_interaction(&mut app);
             press(&mut app, KeyCode::Enter);
             if let Some(rx) = permission_rx.as_mut() {
                 assert_eq!(

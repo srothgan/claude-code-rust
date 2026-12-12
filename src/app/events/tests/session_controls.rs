@@ -638,6 +638,7 @@ async fn question_isolation() {
     }
     press(&mut app, KeyCode::Home, KeyModifiers::NONE);
     press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+    crate::app::terminal_runtime::present_interaction(&mut app);
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(
         rx.try_recv().expect("explicit question answer").outcome,

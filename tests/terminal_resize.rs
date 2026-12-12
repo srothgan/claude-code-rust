@@ -1417,14 +1417,14 @@ fn background_permission_remains_interactive_after_launch_enters_history() {
         test.resize_keeping(25, 61, &["Allow once", "Deny once"]);
         let screen = test.screen();
         let rows: Vec<_> = screen.lines().collect();
-        let tool =
-            rows.iter().rposition(|row| row.contains("PRIMARY_TASK")).expect("permission tool row");
-        assert!(
-            rows.iter()
-                .skip(tool)
-                .take(9)
-                .any(|row| row.contains("Allow once") && row.contains("Deny once"))
-        );
+        let controls = rows
+            .iter()
+            .position(|row| row.contains("Allow once") && row.contains("Deny once"))
+            .expect("inline permission choices");
+        assert!(rows[..controls].iter().rev().take(8).any(|row| row.contains("PRIMARY_TASK")));
+        assert!(rows[controls + 1..].iter().any(|row| {
+            row.contains("Enter") && row.contains("PRIMARY_TASK") && row.contains("Allow once")
+        }));
         assert!(test.commands("permission_response").is_empty());
         test.signal("turn-end");
         // The pending-permission notice owns the footer slot after completion.

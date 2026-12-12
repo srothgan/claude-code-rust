@@ -186,6 +186,7 @@ fn accepted_interactions_remain_usable_with_independent_notification_preferences
                     } else {
                         assert!(deliveries().is_empty());
                     }
+                    crate::app::terminal_runtime::present_interaction(&mut app);
                     crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Enter);
                     assert!(
                         response.delivered(),

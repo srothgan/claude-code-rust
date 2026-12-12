@@ -413,6 +413,7 @@ fn suspend_tui_process(
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
 ) -> anyhow::Result<()> {
     platform::tab_title::restore_tab_title(&app.cwd_raw);
+    app.chat_render.presentation = None;
     terminal_runtime.restore(app);
 
     #[cfg(unix)]
@@ -486,6 +487,7 @@ fn handle_runtime_client_event(
         crate::perf_trace::mark(name);
     }
     if invalidates_cached_chat_seed {
+        app.chat_render.presentation = None;
         terminal_runtime.invalidate_cached_chat_seed("external_terminal_owner");
     }
     if start_service_status_check {

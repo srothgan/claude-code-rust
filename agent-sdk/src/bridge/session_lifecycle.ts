@@ -11,7 +11,6 @@ import {
   type CanUseTool,
   type PermissionMode,
   type PermissionResult,
-  type PermissionUpdate,
   type Query,
   type SDKUserMessage,
   type SettingSource,
@@ -52,7 +51,7 @@ import { bridgeLogger, LOG_TARGETS, logSdkStderrLine } from "./logger.js";
 import { AsyncQueue, asRecordOrNull } from "./shared.js";
 import { beginSessionModeRead, observeSessionMode } from "./commands.js";
 import { waitForAnswer } from "./pending_answer.js";
-import { permissionOptionsFromSuggestions, permissionResultFromOutcome } from "./permissions.js";
+import { permissionOffer } from "./permissions.js";
 import {
   failConnection,
   emitSessionUpdate,
@@ -130,13 +129,12 @@ function permissionDisplayFromCanUseOptions(
 }
 
 export type PendingPermission = {
-  resolve?: (result: PermissionResult) => void;
-  onOutcome?: (outcome: PermissionOutcome) => void;
   toolName: string;
   inputData: Record<string, unknown>;
-  suggestions?: PermissionUpdate[];
-  offeredOptionIds?: ReadonlySet<string>;
-};
+} & (
+  | { onOutcome: (outcome: PermissionOutcome) => void }
+  | { resolve: (result: PermissionResult) => void; offer: ReturnType<typeof permissionOffer> }
+);
 
 export type PendingQuestion = {
   onOutcome: (outcome: QuestionOutcome) => void;
@@ -387,8 +385,8 @@ export async function closeSession(session: SessionState): Promise<void> {
   session.input.close();
   session.query.close();
   for (const pending of session.pendingPermissions.values()) {
-    pending.resolve?.({ behavior: "deny", message: "Session closed" });
-    pending.onOutcome?.({ outcome: "cancelled" });
+    if ("onOutcome" in pending) pending.onOutcome({ outcome: "cancelled" });
+    else pending.resolve({ behavior: "deny", message: "Session closed" });
   }
   session.pendingPermissions.clear();
   for (const pending of session.pendingQuestions.values()) {
@@ -547,13 +545,15 @@ export async function createSession(params: {
           default_to_no: true,
         }
       : permissionDisplayFromCanUseOptions(options);
+    const offer = permissionOffer(
+      toolName,
+      options.suggestions,
+      options.suppressAlwaysAllowRule === true,
+      unchecked,
+    );
     const request: PermissionRequest = {
       tool_call: existing,
-      options: permissionOptionsFromSuggestions(
-        options.suggestions,
-        options.suppressAlwaysAllowRule === true,
-        unchecked,
-      ),
+      options: offer.options,
       ...(display ? { display } : {}),
       ...(options.mcpServer &&
       typeof options.mcpServer.name === "string" &&
@@ -589,9 +589,8 @@ export async function createSession(params: {
       (resolve) => ({
         resolve,
         toolName,
-        inputData: inputData,
-        suggestions: unchecked ? undefined : options.suggestions,
-        offeredOptionIds: new Set(request.options.map((option) => option.option_id)),
+        inputData,
+        offer,
       }),
       () => emitPermissionRequestEvent(session.sessionId, request),
       options.signal,
@@ -1452,8 +1451,8 @@ export function handlePermissionResponse(
     return;
   }
 
-  let outcome = command.outcome as PermissionOutcome;
-  if (resolver.onOutcome) {
+  const outcome = command.outcome as PermissionOutcome;
+  if ("onOutcome" in resolver) {
     bridgeLogger.info({
       target: LOG_TARGETS.BRIDGE_PERMISSION,
       eventName: "permission_response_applied",
@@ -1470,42 +1469,13 @@ export function handlePermissionResponse(
     resolver.onOutcome(outcome);
     return;
   }
-  if (!resolver.resolve) {
-    bridgeLogger.warn({
-      target: LOG_TARGETS.BRIDGE_PERMISSION,
-      eventName: "permission_response_dropped",
-      message: "permission response dropped because resolver callback was missing",
-      outcome: "dropped",
-      sessionId: command.session_id,
-      toolCallId: command.tool_call_id,
-      fields: { reason: "missing_resolver_callback" },
-    });
-    return;
-  }
-  if (outcome.outcome === "selected" && !resolver.offeredOptionIds?.has(outcome.option_id)) {
-    outcome = { outcome: "selected", option_id: "reject_once" };
-  }
+  const permissionResult = resolver.offer.result(outcome, command.tool_call_id, resolver.inputData);
   const selectedOption = outcome.outcome === "selected" ? outcome.option_id : "cancelled";
-  if (
-    outcome.outcome === "selected" &&
-    (outcome.option_id === "allow_once" ||
-      outcome.option_id === "allow_session" ||
-      outcome.option_id === "allow_always")
-  ) {
+  if (permissionResult.behavior === "allow") {
     setToolCallStatus(session, command.tool_call_id, "in_progress");
-  } else if (outcome.outcome === "selected") {
-    setToolCallStatus(session, command.tool_call_id, "failed", "Permission denied");
   } else {
-    setToolCallStatus(session, command.tool_call_id, "failed", "Permission cancelled");
+    setToolCallStatus(session, command.tool_call_id, "failed", permissionResult.message);
   }
-
-  const permissionResult = permissionResultFromOutcome(
-    outcome,
-    command.tool_call_id,
-    resolver.inputData,
-    resolver.suggestions,
-    resolver.toolName,
-  );
   bridgeLogger.info({
     target: LOG_TARGETS.BRIDGE_PERMISSION,
     eventName: "permission_response_applied",

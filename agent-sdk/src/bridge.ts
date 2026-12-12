@@ -93,10 +93,6 @@ export {
   updateAvailableCommands,
 } from "./bridge/available_commands.js";
 export {
-  permissionOptionsFromSuggestions,
-  permissionResultFromOutcome,
-} from "./bridge/permissions.js";
-export {
   mapSessionMessagesToUpdates,
   mapSdkSessions,
 } from "./bridge/history.js";

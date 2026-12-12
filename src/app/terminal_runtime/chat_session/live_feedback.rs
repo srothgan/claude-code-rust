@@ -152,6 +152,7 @@ fn admitted_activity_keeps_choices_through_output_and_real_wait_resume() {
         crate::app::test_support::press(&mut f.app, crossterm::event::KeyCode::Tab);
     }
     assert_eq!(f.app.focus_owner(), crate::app::FocusOwner::Permission);
+    f.settle();
     crate::app::test_support::press(&mut f.app, crossterm::event::KeyCode::Enter);
     assert!(response.try_recv().is_ok());
     f.settle();
@@ -220,6 +221,7 @@ fn deadline_ticks_draw_complete_tip_traversals_without_animation_or_hidden_repai
         crate::app::test_support::press(&mut f.app, crossterm::event::KeyCode::Tab);
     }
     assert_eq!(f.app.focus_owner(), crate::app::FocusOwner::Permission);
+    f.settle();
     crate::app::test_support::press(&mut f.app, crossterm::event::KeyCode::Enter);
     assert!(response.try_recv().is_ok());
     event(

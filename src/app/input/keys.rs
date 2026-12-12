@@ -593,6 +593,11 @@ fn execute_interaction_action(
     action: InteractionAction,
     key: KeyEvent,
 ) -> KeyOutcome {
+    if matches!(action, InteractionAction::Confirm)
+        && !crate::app::inline_interactions::can_confirm(app, super::clock::received_at())
+    {
+        return KeyOutcome::Handled(true);
+    }
     if crate::app::inline_interactions::has_focused_user_dialog(app) {
         crate::app::dialogs::user_dialog::execute_user_dialog_action(app, action, key)
     } else if questions::has_focused_question(app) {

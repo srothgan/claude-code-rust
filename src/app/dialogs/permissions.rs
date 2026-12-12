@@ -16,47 +16,6 @@ fn focused_permission(app: &App) -> Option<&crate::app::InlinePermission> {
     focused_interaction(app)?.pending_permission.as_ref()
 }
 
-fn focused_option_index_by_kind(app: &App, kind: PermissionOptionKind) -> Option<usize> {
-    focused_option_index_where(app, |opt| opt.kind == kind)
-}
-
-fn focused_option_index_where<F>(app: &App, mut predicate: F) -> Option<usize>
-where
-    F: FnMut(&model::PermissionOption) -> bool,
-{
-    focused_permission(app)?.options.iter().position(&mut predicate)
-}
-
-fn normalized_option_tokens(option: &model::PermissionOption) -> String {
-    let mut out = String::new();
-    for ch in option.name.chars().chain(option.option_id.chars()) {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        }
-    }
-    out
-}
-
-fn option_tokens(option: &model::PermissionOption) -> (bool, bool, bool, bool) {
-    let tokens = normalized_option_tokens(option);
-    let allow_like =
-        tokens.contains("allow") || tokens.contains("accept") || tokens.contains("approve");
-    let reject_like =
-        tokens.contains("reject") || tokens.contains("deny") || tokens.contains("disallow");
-    let persistent_like = tokens.contains("always")
-        || tokens.contains("dontask")
-        || tokens.contains("remember")
-        || tokens.contains("persist")
-        || tokens.contains("bypasspermissions");
-    let session_like = tokens.contains("session") || tokens.contains("onesession");
-    (allow_like, reject_like, persistent_like, session_like)
-}
-
-fn option_is_reject_fallback(option: &model::PermissionOption) -> bool {
-    let (allow_like, reject_like, _, _) = option_tokens(option);
-    reject_like && !allow_like
-}
-
 pub(in crate::app) fn focused_permission_is_plan_approval(app: &App) -> bool {
     focused_permission(app).is_some_and(|pending| {
         pending.options.iter().any(|opt| {
@@ -109,8 +68,12 @@ pub(in crate::app) fn execute_permission_action(
             KeyOutcome::Handled(true)
         }
         InteractionAction::Cancel => {
-            if !respond_permission_reject_or_cancel(app, option_count) {
-                return KeyOutcome::Ignored;
+            if let Some(idx) = focused_permission(app)
+                .and_then(|p| crate::app::inline_interactions::rejection_index(&p.options))
+            {
+                respond_permission(app, Some(idx));
+            } else {
+                respond_permission_cancel(app);
             }
             KeyOutcome::Handled(true)
         }
@@ -162,22 +125,6 @@ fn move_permission_option_right(app: &mut App, option_count: usize) {
         changed = true;
     }
     invalidate_if_changed(app, dirty_idx, changed);
-}
-
-fn respond_permission_reject_or_cancel(app: &mut App, option_count: usize) -> bool {
-    if let Some(idx) = focused_option_index_by_kind(app, PermissionOptionKind::RejectOnce)
-        .or_else(|| focused_option_index_by_kind(app, PermissionOptionKind::RejectAlways))
-        .or_else(|| focused_option_index_where(app, option_is_reject_fallback))
-    {
-        respond_permission(app, Some(idx));
-        true
-    } else if option_count > 0 {
-        respond_permission(app, Some(option_count - 1));
-        true
-    } else {
-        respond_permission_cancel(app);
-        true
-    }
 }
 
 fn respond_permission(app: &mut App, override_index: Option<usize>) {
@@ -443,10 +390,10 @@ mod tests {
         let styles = card_option_styles(&mut app, "first", &labels);
         assert_ne!(styles[1], styles[0]);
         assert_eq!(styles[0], styles[2]);
-        press(&mut app, KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         assert_permission_response(&mut first, "first-always");
         assert_pending(&mut second);
-        press(&mut app, KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         assert_permission_response(&mut second, "second-once");
         assert_eq!(app.input.text(), "preserved draft");
         assert!(commands.try_recv().is_err(), "answering must not submit or cancel the turn");
@@ -473,6 +420,9 @@ mod tests {
             let mut second = admitted_permission(&mut app, "second", false);
             app.input.set_text("keep draft");
             for key in keys {
+                if key == KeyCode::Enter {
+                    crate::app::terminal_runtime::present_interaction(&mut app);
+                }
                 press(&mut app, key);
                 if plan && matches!(key, KeyCode::Down | KeyCode::Up) {
                     let styles =
@@ -487,7 +437,7 @@ mod tests {
             assert_permission_response(&mut first, expected);
             assert_pending(&mut second);
             assert!(commands.try_recv().is_err(), "first Escape must not cancel the turn");
-            press(&mut app, KeyCode::Enter);
+            crate::app::test_support::confirm_interaction(&mut app);
             assert_permission_response(&mut second, "second-once");
             assert_eq!(app.input.text(), "keep draft");
         }

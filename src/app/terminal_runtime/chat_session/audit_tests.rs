@@ -152,6 +152,258 @@ struct SessionFixture {
     app: App,
 }
 
+fn pending_choice(
+    f: &mut SessionFixture,
+    id: &str,
+    options: Vec<crate::agent::model::PermissionOption>,
+    display: Option<crate::agent::model::PermissionDisplay>,
+) -> tokio::sync::oneshot::Receiver<crate::agent::model::RequestPermissionResponse> {
+    use crate::agent::model;
+    use crate::app::test_support::{admit_tool, request_permission};
+    f.app.session_runtime.session_id = Some("session-1".into());
+    f.app.status = AppStatus::Running;
+    admit_tool(&mut f.app, model::ToolCall::new(id, id).status(model::ToolCallStatus::InProgress));
+    request_permission(
+        &mut f.app,
+        model::RequestPermissionRequest::new(
+            "session-1",
+            model::ToolCallUpdate::new(id, model::ToolCallUpdateFields::new()),
+            options,
+            display,
+        ),
+    )
+}
+
+#[test]
+fn permission_requires_fresh_input_after_change_failure_and_clipping() {
+    use crate::app::input::clock::EventTime;
+    use crate::app::test_support::{
+        EventClock, assert_pending, assert_permission_response, permission_options, press,
+    };
+    use crossterm::event::KeyCode;
+    let clock = EventClock::new();
+    let mut f = SessionFixture::new(48, 16);
+    for i in 0..24 {
+        f.message(&format!("Earlier message {i}"));
+    }
+    let mut options = permission_options("build");
+    options[1].description = Some(
+        "projectSettings · addRules allow · Bash(git status:*), Read(/owned/shared/**)".into(),
+    );
+    let mut request = pending_choice(&mut f, "build", options, None);
+    let early = clock.at(1);
+    clock.at(2);
+    f.settle();
+    {
+        let _delay = EventTime::enter(early, clock.at(3));
+        press(&mut f.app, KeyCode::Enter);
+    }
+    assert_pending(&mut request);
+    press(&mut f.app, KeyCode::Right);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut request);
+    f.resize(20, 2);
+    assert!(f.io.screen_rows().join("").contains("Resize"));
+    clock.at(4);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut request);
+    f.resize(48, 16);
+    f.io.fail_on(Some("draw-after"));
+    f.app.request_chat_repaint();
+    assert!(f.session.update(&mut f.app).is_err());
+    clock.at(5);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut request);
+    f.io.fail_on(None);
+    press(&mut f.app, KeyCode::PageUp);
+    f.settle();
+    assert!(f.app.chat_render.viewport.is_reading());
+    let rows = f.io.screen_rows().join(" ");
+    for part in ["projectSettings", "Bash(git", "Read(/owned/shared/**)", "build always"] {
+        assert!(rows.contains(part), "{part} missing from {rows}");
+    }
+    let fresh = clock.at(6);
+    clock.at(7);
+    f.app.request_chat_repaint();
+    f.settle();
+    let _delay = EventTime::enter(fresh, clock.at(8));
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut request, "build-always");
+}
+
+#[test]
+fn unchecked_permission_and_followup_question_need_separate_visible_answers() {
+    use crate::agent::model;
+    use crate::app::test_support::{
+        assert_pending, assert_permission_response, permission_options, press,
+    };
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(34, 15);
+    let mut options = permission_options("ask");
+    options.remove(1);
+    let display = model::PermissionDisplay {
+        default_to_no: true,
+        auto_mode_unchecked: Some(model::UncheckedAction {
+            tool_name: "AskUserQuestion".into(),
+            input: serde_json::json!({"question":"Deploy to staging?"}),
+        }),
+        ..Default::default()
+    };
+    let mut permission = pending_choice(&mut f, "ask", options, Some(display));
+    press(&mut f.app, KeyCode::Left);
+    f.settle();
+    let rows = f.io.screen_rows().join("").replace(' ', "");
+    for part in [
+        "Automaticreviewunavailable",
+        "Onlythiscall",
+        "AskUserQuestion",
+        "Deploytostaging?",
+        "askonce",
+    ] {
+        assert!(rows.contains(part), "{part} missing from {rows}");
+    }
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut permission, "ask-once");
+    let (response_tx, mut receiver) = tokio::sync::oneshot::channel();
+    crate::app::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::QuestionRequest {
+            session_id: "session-1".into(),
+            request: model::RequestQuestionRequest::new(
+                "session-1",
+                model::ToolCallUpdate::new("ask", model::ToolCallUpdateFields::new()),
+                model::QuestionPrompt::new(
+                    "Deploy?",
+                    "Target",
+                    false,
+                    vec![model::QuestionOption::new("yes", "Staging")],
+                ),
+                0,
+                1,
+            ),
+            response_tx,
+        },
+    );
+    press(&mut f.app, KeyCode::Char(' '));
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut receiver);
+    f.settle();
+    assert!(f.io.screen_rows().join(" ").contains("Deploy? · Staging"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_eq!(
+        receiver.try_recv().unwrap().outcome,
+        model::RequestQuestionOutcome::Answered(model::AnsweredQuestionOutcome::new(vec![
+            "yes".into()
+        ]))
+    );
+}
+
+#[test]
+fn replacement_permission_cannot_inherit_a_matching_answer_or_unflushed_frame() {
+    use crate::agent::model;
+    use crate::app::inline_interactions::finish_frame;
+    use crate::app::test_support::{
+        assert_pending, assert_permission_response, permission_options, press, request_permission,
+    };
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(80, 24);
+    let mut original = pending_choice(&mut f, "repeat", permission_options("repeat"), None);
+    f.settle();
+    crate::app::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::InteractionCancelled {
+            session_id: "session-1".into(),
+            interaction_id: "repeat".into(),
+        },
+    );
+    assert!(matches!(original.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)));
+    let mut replacement = request_permission(
+        &mut f.app,
+        model::RequestPermissionRequest::new(
+            "session-1",
+            model::ToolCallUpdate::new("repeat", model::ToolCallUpdateFields::new()),
+            permission_options("repeat"),
+            None,
+        ),
+    );
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut replacement);
+    f.session.apply_rebuild(&mut f.app);
+    f.session.update(&mut f.app).unwrap();
+    assert!(f.io.screen_rows().join("").contains("repeat once"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut replacement);
+    finish_frame(&mut f.app, false);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut replacement);
+    f.settle();
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut replacement, "repeat-once");
+}
+
+#[test]
+fn escape_cancels_permission_without_an_explicit_deny() {
+    use crate::app::test_support::{permission_options, press};
+    let mut f = SessionFixture::new(40, 10);
+    let mut options = permission_options("first");
+    options.pop();
+    let mut request = pending_choice(&mut f, "first", options, None);
+    press(&mut f.app, crossterm::event::KeyCode::Esc);
+    assert_eq!(
+        request.try_recv().unwrap().outcome,
+        crate::agent::model::RequestPermissionOutcome::Cancelled
+    );
+}
+
+#[test]
+fn buffered_enters_cannot_confirm_successive_unpainted_requests() {
+    use crate::agent::model;
+    use crate::app::test_support::{
+        assert_pending, assert_permission_response, permission_options, press,
+    };
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(80, 24);
+    let mut requests =
+        ["first", "second"].map(|id| pending_choice(&mut f, id, permission_options(id), None));
+    let mut duplicate = crate::app::test_support::request_permission(
+        &mut f.app,
+        model::RequestPermissionRequest::new(
+            "session-1",
+            model::ToolCallUpdate::new("first", model::ToolCallUpdateFields::new()),
+            permission_options("duplicate"),
+            None,
+        ),
+    );
+    assert_permission_response(&mut duplicate, "duplicate-deny");
+    for _ in 0..2 {
+        press(&mut f.app, KeyCode::Enter);
+    }
+    for request in &mut requests {
+        assert_pending(request);
+    }
+    f.settle();
+    assert!(f.io.screen_rows().join("\n").contains("first once"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut requests[0], "first-once");
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut requests[1]);
+    f.settle();
+    assert!(f.io.screen_rows().join("\n").contains("second once"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut requests[1], "second-once");
+}
+
+pub(crate) fn present_interaction(app: &mut App) {
+    let mut session = SessionFixture::new(120, 50).session;
+    app.chat_render.terminal_width = 120;
+    app.chat_render.terminal_height = 50;
+    app.chat_render.line_wrap_disabled = true;
+    app.request_chat_repaint();
+    session.apply_rebuild(app);
+    session.update(app).unwrap();
+    crate::app::inline_interactions::finish_frame(app, true);
+}
+
 impl SessionFixture {
     fn new(width: u16, height: u16) -> Self {
         let io = TestIo::new(width, height);
@@ -185,6 +437,7 @@ impl SessionFixture {
             self.session
                 .update_with_budget(&mut self.app, Some(std::time::Duration::ZERO))
                 .unwrap();
+            crate::app::inline_interactions::finish_frame(&mut self.app, true);
             if !self.session.has_pending_work() && !self.app.surface_dirty.chat.repaint {
                 return;
             }

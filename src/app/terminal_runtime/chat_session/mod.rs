@@ -67,6 +67,7 @@ pub(super) enum ExcludedHistory {
 pub(super) struct ComposerCache {
     activity: crate::ui::rows::activity::ActivityRowsCache,
     hints: crate::ui::WrapMemo,
+    choice: crate::ui::WrapMemo,
 }
 
 struct ReplayPreparation {
@@ -725,7 +726,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         base_excluded_ids: Rc<BTreeSet<HistoryOutputId>>,
     ) -> anyhow::Result<()> {
         app.surface_dirty.chat.take_repaint();
-        let composer = stage_profile::time("composer", || {
+        let mut composer = stage_profile::time("composer", || {
             Self::build_composer_surface(app, &mut self.composer_cache, width)
         });
         let mut history_plan = stage_profile::time("history_plan", || {
@@ -815,6 +816,13 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         let viewport_area = outcome.viewport_area;
         let (live_area, activity_area, hint_area, btw_area, editor_area, footer_area) =
             layout_plan.areas(viewport_area);
+        let complete = hint_area.width == width
+            && usize::from(hint_area.height) == layout_plan.hint_window.visible_len
+            && layout_plan.hint_window.visible_len >= composer.choice_rows;
+        crate::app::inline_interactions::stage_decision(
+            app,
+            composer.decision.take().filter(|_| complete),
+        );
         complete_draw(
             app,
             DrawCompletion {
@@ -1041,7 +1049,32 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         if app.chat_render.viewport.is_reading() {
             hint_lines.push(crate::ui::rows::input::reading_hint_line(app));
         }
-        let hint_rows = cache.hints.wrap(hint_lines, width);
+        let mut hint_rows = cache.hints.wrap(hint_lines, width);
+        // Keep the entire selected answer in the mutable area even while the
+        // transcript is scrolled. A partial action or rule cannot authorize it.
+        let mut decision = crate::app::inline_interactions::focused_decision(app);
+        let mut choice_rows = 0;
+        if let Some(choice) = &decision {
+            let style = Style::default().fg(theme::RUST_ORANGE);
+            let lines = choice
+                .lines
+                .iter()
+                .flat_map(|text| text.lines())
+                .map(|line| Line::styled(line.to_owned(), style))
+                .collect();
+            let rows = cache.choice.wrap(lines, width);
+            if width < 2
+                || rows.is_empty()
+                || rows.len() > usize::from(app.chat_render.terminal_height)
+            {
+                decision = None;
+                hint_rows.push(Line::styled("Resize to review · Esc to cancel", style));
+                choice_rows = 1;
+            } else {
+                choice_rows = rows.len();
+                hint_rows.extend(rows);
+            }
+        }
         let btw_rows = build_btw_status_rows(app, width);
         let footer = serialize_footer_rows(app, width);
         let footer_rows = Vec::from(footer.rows);
@@ -1057,7 +1090,15 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             ComposerEditor::TextArea { desired_height }
         };
 
-        ComposerSurface { activity_rows, hint_rows, btw_rows, editor, footer_rows }
+        ComposerSurface {
+            decision,
+            choice_rows,
+            activity_rows,
+            hint_rows,
+            btw_rows,
+            editor,
+            footer_rows,
+        }
     }
 }
 
@@ -1092,6 +1133,7 @@ fn record_viewport_anchor(
 }
 
 fn mark_chat_terminal_history_out_of_sync(app: &mut App) {
+    app.chat_render.presentation = None;
     app.request_chat_purge_replay_rebuild(ChatPurgeReplayOptions::terminal_history_out_of_sync());
 }
 
@@ -1468,6 +1510,8 @@ pub(super) struct ComposerRowCounts {
 }
 
 struct ComposerSurface {
+    decision: Option<crate::app::inline_interactions::Decision>,
+    choice_rows: usize,
     activity_rows: Vec<Line<'static>>,
     hint_rows: Vec<Line<'static>>,
     btw_rows: Vec<Line<'static>>,
@@ -1590,8 +1634,10 @@ struct MutableLayoutPlan {
 impl MutableLayoutPlan {
     fn new(live_rows: &[Line<'static>], composer: &ComposerSurface, screen_height: u16) -> Self {
         let screen_height = screen_height.max(1);
-        let footer_window = RowWindow::tail(composer.footer_rows.len(), screen_height);
-        let editor_budget = screen_height.saturating_sub(footer_window.visible_len_u16());
+        let reserved = u16::try_from(composer.choice_rows).unwrap_or(u16::MAX).min(screen_height);
+        let remaining = screen_height - reserved;
+        let footer_window = RowWindow::tail(composer.footer_rows.len(), remaining);
+        let editor_budget = remaining.saturating_sub(footer_window.visible_len_u16());
         let editor_height = composer.editor.total_len_u16().min(editor_budget);
         let btw_budget = editor_budget.saturating_sub(editor_height);
         // BTW rows are already ordered by status priority; keep the active row on short screens.
@@ -1599,7 +1645,8 @@ impl MutableLayoutPlan {
             start: 0,
             visible_len: composer.btw_rows.len().min(usize::from(btw_budget)),
         };
-        let hint_budget = btw_budget.saturating_sub(btw_window.visible_len_u16());
+        let hint_budget =
+            btw_budget.saturating_sub(btw_window.visible_len_u16()).saturating_add(reserved);
         let hint_window = RowWindow::tail(composer.hint_rows.len(), hint_budget);
         let activity_budget = hint_budget.saturating_sub(hint_window.visible_len_u16());
         let activity_window = RowWindow {
@@ -1906,6 +1953,9 @@ fn preview_rows(rows: &[Line<'static>], limit: usize) -> String {
         .collect::<Vec<_>>()
         .join(" | ")
 }
+
+#[cfg(test)]
+pub(crate) use tests::present_interaction;
 
 #[cfg(test)]
 mod tests {

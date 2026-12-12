@@ -68,6 +68,11 @@ pub(crate) fn press(app: &mut super::App, code: crossterm::event::KeyCode) {
     super::finalize_deferred_submit(app);
 }
 
+pub(crate) fn confirm_interaction(app: &mut super::App) {
+    super::terminal_runtime::present_interaction(app);
+    press(app, crossterm::event::KeyCode::Enter);
+}
+
 pub(crate) fn deliver_update(app: &mut super::App, update: model::SessionUpdate) {
     super::handle_client_event(
         app,

@@ -532,13 +532,15 @@ fn reject_permission_request(
     response_tx: tokio::sync::oneshot::Sender<model::RequestPermissionResponse>,
     options: &[model::PermissionOption],
 ) {
-    if let Some(last_opt) = options.last() {
-        let _ = response_tx.send(model::RequestPermissionResponse::new(
+    let outcome = crate::app::inline_interactions::rejection_index(options).map_or(
+        model::RequestPermissionOutcome::Cancelled,
+        |idx| {
             model::RequestPermissionOutcome::Selected(model::SelectedPermissionOutcome::new(
-                last_opt.option_id.clone(),
-            )),
-        ));
-    }
+                options[idx].option_id.clone(),
+            ))
+        },
+    );
+    let _ = response_tx.send(model::RequestPermissionResponse::new(outcome));
 }
 
 pub(super) fn handle_turn_cancelled_event(app: &mut App) {
@@ -1454,7 +1456,7 @@ mod tests {
             assert_eq!(record["permission_display_name"], "Build command");
             assert_eq!(record["permission_display_description"], "Writes build output");
             press(&mut app, KeyCode::Right);
-            press(&mut app, KeyCode::Enter);
+            crate::app::test_support::confirm_interaction(&mut app);
             assert_permission_response(&mut receiver, "target-always");
             assert_pending(&mut neighbor);
             if present {
@@ -1462,7 +1464,7 @@ mod tests {
                 assert_eq!(tool.status, model::ToolCallStatus::InProgress);
                 assert!(tool.pending_permission.is_none());
             }
-            press(&mut app, KeyCode::Enter);
+            crate::app::test_support::confirm_interaction(&mut app);
             assert_permission_response(&mut neighbor, "neighbor-once");
             assert!(commands.try_recv().is_err());
         }
@@ -1471,7 +1473,7 @@ mod tests {
     #[test]
     fn nested_background_permission_remains_answerable_after_real_foreground_completion() {
         use crate::app::test_support::{
-            admit_tool, app_with_connection, assert_permission_response, deliver_update, press,
+            admit_tool, app_with_connection, assert_permission_response, deliver_update,
         };
         let (mut app, mut commands) = app_with_connection();
         app.status = AppStatus::Running;
@@ -1532,7 +1534,7 @@ mod tests {
         assert_eq!(context.subagent_label, "nearest-name");
         assert_eq!(context.parent_model.as_deref(), Some("nested-model"));
         assert_eq!(context.child_tool_name, "Bash");
-        press(&mut app, crossterm::event::KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         assert_permission_response(&mut receiver, "nested-command-once");
         assert!(commands.try_recv().is_err());
     }

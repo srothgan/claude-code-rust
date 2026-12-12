@@ -2889,6 +2889,7 @@ fn tab_focuses_question_and_enter_confirms_only_after_explicit_handoff() {
     assert_eq!(app.focus_owner(), FocusOwner::Permission);
     assert_eq!(question_focus_state(&app, "question-tab"), Some(true));
 
+    crate::app::terminal_runtime::present_interaction(&mut app);
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     let response = response_rx.try_recv().expect("question should be answered after Tab focus");
     assert!(matches!(response.outcome, model::RequestQuestionOutcome::Answered(_)));
@@ -2968,6 +2969,10 @@ fn stale_inline_interaction_queue_head_is_pruned_before_enter_response() {
     );
     app.pending_interaction_ids.insert(0, "stale-id".into());
 
+    handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    crate::app::test_support::assert_pending(&mut response_rx);
+    assert_eq!(app.pending_interaction_ids, vec!["perm-1"]);
+    crate::app::terminal_runtime::present_interaction(&mut app);
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
 
     let response = response_rx.try_recv().expect("permission response");
@@ -3250,6 +3255,7 @@ fn permission_ctrl_n_does_not_bypass_mention_focus() {
     assert!(!app.slash.is_visible());
     assert_eq!(app.focus_owner(), FocusOwner::Permission);
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)));
+    crate::app::terminal_runtime::present_interaction(&mut app);
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     let response =
         response_rx.try_recv().expect("released menu returns input to the same permission");

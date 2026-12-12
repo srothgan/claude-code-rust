@@ -259,6 +259,7 @@ fn completed_prefix_can_commit_while_real_permission_choices_remain_interactive(
     assert_focused_option(&region(&moved, &target), labels, 1);
     assert!(!text(moved.rows()).join("\n").contains("COMPLETED_PREFIX"));
     assert!(receiver.try_recv().is_err());
+    crate::app::terminal_runtime::present_interaction(&mut app);
     press(&mut app, KeyCode::Enter);
     let response = receiver.try_recv().expect("selected permission response");
     assert!(

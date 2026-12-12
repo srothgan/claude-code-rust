@@ -209,7 +209,7 @@ fn wait_and_compact(app: &mut App, owner: usize) {
     let mut response = request_permission(app, request);
     phase(app, model::AgentActivityPhase::Thinking);
     assert_thinking(app, owner, false);
-    press(app, KeyCode::Enter);
+    crate::app::test_support::confirm_interaction(app);
     assert!(matches!(
         response.try_recv().expect("real permission response").outcome,
         model::RequestPermissionOutcome::Selected(_)
