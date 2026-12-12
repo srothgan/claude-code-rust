@@ -11,6 +11,8 @@ pub struct TaskMetadata {
     pub request_id: Option<String>,
     pub subagent_type: Option<String>,
     pub task_description: Option<String>,
+    /// Live SDK fallback, cleared when launch metadata arrives or execution ends.
+    pub progress_description: Option<String>,
     pub task_type: Option<String>,
     pub workflow_name: Option<String>,
     pub prompt: Option<String>,

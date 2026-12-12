@@ -41,6 +41,33 @@ fn title_case(
     TitleCase { tool, visible: visible.to_vec(), absent: absent.to_vec() }
 }
 
+#[test]
+fn progress_description_keeps_command_and_clips_at_the_title_width() {
+    let mut tool = title_case("Bash", "echo orchid", &[], &[]).tool;
+    tool.task_metadata = Some(
+        serde_json::from_value(serde_json::json!({
+            "progress_description": format!("Checking {}", "\u{754c}".repeat(70))
+        }))
+        .unwrap(),
+    );
+    for status in [
+        model::ToolCallStatus::InProgress,
+        model::ToolCallStatus::Detached,
+        model::ToolCallStatus::Completed,
+    ] {
+        tool.status = status;
+        let line = standard::render_tool_call_title(
+            &tool,
+            ToolCallRenderContext::default(),
+            52,
+            crate::ui::SpinnerState::Static,
+        );
+        assert!(line.width() <= 52);
+        assert!(line.to_string().contains("echo orchid"));
+        assert_eq!(line.to_string().contains("Checking"), !status.is_terminal());
+    }
+}
+
 fn task_title_cases() -> Vec<TitleCase> {
     let mut cases = Vec::new();
     let mut background =

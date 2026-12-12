@@ -298,6 +298,7 @@ export interface TaskMetadata {
   parent_agent_id?: string;
   ambient?: boolean;
   subagent_retry?: SubagentRetryUpdate;
+  progress_description?: string;
 }
 
 export interface ToolLocation {

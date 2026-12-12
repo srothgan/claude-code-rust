@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { proactiveNotification } from "./notifications.js";
 import type { TaskMetadata, ToolCall, ToolCallUpdateFields } from "../types.js";
 import { emitSessionUpdate } from "./events.js";
@@ -186,6 +187,7 @@ function mergeTaskMetadata(
   if (update.subagent_retry?.state === "clear") {
     delete merged.subagent_retry;
   }
+  if (!merged.progress_description) delete merged.progress_description;
   return merged;
 }
 
@@ -346,13 +348,37 @@ function taskTitleContext(
   };
 }
 
+export function isTerminalToolStatus(status: ToolCallUpdateFields["status"]): boolean {
+  return status === "completed" || status === "failed" || status === "killed";
+}
+
+function acceptsProgressDescription(
+  session: SessionState,
+  base: ToolCall,
+  fields?: ToolCallUpdateFields,
+): boolean {
+  const name = toolName(base, fields) ?? "";
+  if (!isShellToolName(name) && name !== "Agent" && name !== "Monitor") return false;
+  // A task can own a real launch subject even when the tool input is missing.
+  // Synthetic links use the task ID or tool title as a placeholder.
+  const taskId = activeTaskIdForToolUse(session, base.tool_call_id);
+  const subject = taskId ? session.tasksById.get(taskId)?.subject.trim() : undefined;
+  if (subject && subject !== taskId && subject !== base.title) return false;
+  const input = asRecordOrNull(fields?.raw_input ?? base.raw_input);
+  const meta = asRecordOrNull(asRecordOrNull(fields?.meta ?? base.meta)?.claudeCode);
+  return ![
+    input?.description,
+    meta?.taskDescription,
+    fields?.task_metadata?.task_description ?? base.task_metadata?.task_description,
+  ].some((value) => typeof value === "string" && value.trim());
+}
+
 export function normalizeToolCallUpdateFields(
   base: ToolCall | undefined,
   fields: ToolCallUpdateFields,
   updateKind: ToolUpdateKind,
 ): boolean {
-  const baseTerminal =
-    base?.status === "completed" || base?.status === "failed" || base?.status === "killed";
+  const baseTerminal = isTerminalToolStatus(base?.status);
   if (
     baseTerminal &&
     (fields.status === "pending" ||
@@ -384,7 +410,7 @@ export function normalizeToolCallUpdateFields(
     fields.status = "detached";
   }
   const nextStatus = fields.status ?? base?.status;
-  const terminal = nextStatus === "completed" || nextStatus === "failed" || nextStatus === "killed";
+  const terminal = isTerminalToolStatus(nextStatus);
   const hasActiveRetry =
     base?.task_metadata?.subagent_retry?.state === "waiting" ||
     fields.task_metadata?.subagent_retry?.state === "waiting";
@@ -406,6 +432,13 @@ export function emitToolCallUpdate(
 ): void {
   const base = session.toolCalls.get(toolUseId);
   if (!normalizeToolCallUpdateFields(base, fields, updateKind)) return;
+  if (
+    base?.task_metadata?.progress_description &&
+    (isTerminalToolStatus(fields.status) || !acceptsProgressDescription(session, base, fields))
+  ) {
+    fields.task_metadata = { ...fields.task_metadata, progress_description: undefined };
+  }
+  if (updateKind === "task_started" && !Object.keys(fields).length) return;
   logToolCallUpdateEmitted(session.sessionId, toolUseId, fields, base, updateKind);
   if (base) {
     if (sourceMessageUuid) {
@@ -565,10 +598,7 @@ export function emitToolResultUpdate(
       rawContent,
       rawResult,
     );
-  if (
-    isAgentLikeToolName(baseToolName) &&
-    (base?.status === "completed" || base?.status === "failed" || base?.status === "killed")
-  ) {
+  if (isAgentLikeToolName(baseToolName) && isTerminalToolStatus(base?.status)) {
     const taskId = activeTaskIdForToolUse(session, toolUseId);
     if (taskId) {
       unlinkTaskToolUse(session, taskId);
@@ -622,22 +652,30 @@ export function emitToolProgressUpdate(
     subagentRetry?: import("../types.js").SubagentRetryUpdate;
     subagentType?: string;
     elapsedSeconds?: number;
+    description?: string;
   } = {},
 ): void {
   const existing = session.toolCalls.get(toolUseId);
   if (!existing) {
     return;
   }
-  if (
-    existing.status === "completed" ||
-    existing.status === "failed" ||
-    existing.status === "killed"
-  ) {
+  if (isTerminalToolStatus(existing.status)) {
     return;
   }
 
   const taskMetadata: import("../types.js").TaskMetadata = {};
-  if (progress.subagentRetry?.state === "waiting") {
+  const description = progress.description?.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  if (
+    description &&
+    description !== existing.task_metadata?.progress_description &&
+    acceptsProgressDescription(session, existing)
+  ) {
+    taskMetadata.progress_description = description;
+  }
+  if (
+    progress.subagentRetry?.state === "waiting" &&
+    !isDeepStrictEqual(progress.subagentRetry, existing.task_metadata?.subagent_retry)
+  ) {
     taskMetadata.subagent_retry = progress.subagentRetry;
   } else if (
     progress.subagentRetry?.state === "clear" &&
@@ -650,14 +688,17 @@ export function emitToolProgressUpdate(
   }
 
   const fields: ToolCallUpdateFields = {};
+  const duration =
+    progress.elapsedSeconds === undefined ? undefined : Math.round(progress.elapsedSeconds * 1000);
   if (
-    progress.elapsedSeconds !== undefined &&
+    duration !== undefined &&
+    Number.isSafeInteger(duration) &&
     existing.output_metadata?.timing?.source !== "task" &&
-    Number.isSafeInteger(Math.round(progress.elapsedSeconds * 1000))
+    existing.output_metadata?.timing?.duration_ms !== duration
   ) {
     fields.output_metadata = {
       ...existing.output_metadata,
-      timing: { duration_ms: Math.round(progress.elapsedSeconds * 1000), source: "progress" },
+      timing: { duration_ms: duration, source: "progress" },
     };
   }
   if (existing.status !== "in_progress" && existing.status !== "detached") {

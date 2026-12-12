@@ -9053,6 +9053,116 @@ test("generic SDK status preserves observed fast knowledge while an explicit fas
   }
 });
 
+test("heartbeat descriptions stay on active owners until launch details or results supersede them", async () => {
+  const session = makeSessionState();
+  const { restoreResumedToolState } = await import("./bridge/history.js");
+  const beat = (id: string, description: string, parent?: string) =>
+    captureBridgeEvents(() =>
+      handleSdkMessage(session, {
+        type: "tool_progress",
+        tool_use_id: id,
+        tool_name: id.startsWith("live-") ? id.slice(5) : "Bash",
+        description,
+        elapsed_time_seconds: 3,
+        parent_tool_use_id: parent ?? null,
+        heartbeat: true,
+        uuid: crypto.randomUUID(),
+        session_id: session.sessionId,
+      } as import("@anthropic-ai/claude-agent-sdk").SDKMessage),
+    );
+  restoreResumedToolState(
+    session,
+    mapSessionMessagesToUpdates([
+      {
+        session_id: "fixture",
+        parent_tool_use_id: null,
+        parent_agent_id: null,
+        type: "assistant",
+        uuid: "launch-record",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "restored", name: "Bash", input: { command: "npm test" } },
+          ],
+        },
+      },
+    ]),
+  );
+  const restored = session.toolCalls.get("restored")!;
+  assert.equal(restored.task_metadata?.progress_description, undefined);
+  beat("restored", "Running suite");
+  assert.equal(restored.task_metadata?.progress_description, "Running suite");
+  for (const name of ["Bash", "PowerShell", "Monitor", "Agent", "Read"]) {
+    const id = `live-${name}`;
+    captureBridgeEvents(() =>
+      emitToolCall(session, id, name, { command: "echo original", description: "  " }),
+    );
+    const original = structuredClone(session.toolCalls.get(id)!);
+    const first = beat(id, "  Checking\n  \u754c  ");
+    const tool = session.toolCalls.get(id)!;
+    assert.equal(
+      tool.task_metadata?.progress_description,
+      name === "Read" ? undefined : "Checking \u754c",
+    );
+    assert.equal(tool.title, original.title);
+    assert.deepEqual(tool.raw_input, original.raw_input);
+    assert.deepEqual(tool.content, original.content);
+    assert.equal(tool.raw_output, original.raw_output);
+    assert.equal(publishedToolFrames(first, session.sessionId, id).length, 1);
+    assert.deepEqual(beat(id, "Checking \u754c"), []);
+    assert.deepEqual(beat(id, "   "), []);
+    assert.deepEqual(beat("missing-child", "child only", id), []);
+    assert.deepEqual(beat("missing", "orphan"), []);
+    assert.equal(session.toolCalls.has("missing-child"), false);
+    if (name === "Read") continue;
+    beat(id, "Second stage");
+    assert.equal(tool.task_metadata?.progress_description, "Second stage");
+    const refresh = captureBridgeEvents(() =>
+      emitToolCall(session, id, name, { description: "Launch wins" }),
+    );
+    assert.deepEqual(publishedToolFrames(refresh, session.sessionId, id)[0]?.task_metadata, {});
+    assert.deepEqual(beat(id, "Ignored"), []);
+    assert.equal(tool.task_metadata?.progress_description, undefined);
+  }
+  captureBridgeEvents(() => {
+    emitToolCall(session, "launch", "Agent", { prompt: "inspect" });
+  });
+  beat("launch", "Starting");
+  captureBridgeEvents(() =>
+    handleTaskSystemMessage(session, "task_started", {
+      task_id: "agent-task",
+      tool_use_id: "launch",
+      description: "Inspect parser",
+    }),
+  );
+  assert.equal(session.toolCalls.get("launch")?.task_metadata?.progress_description, undefined);
+  assert.deepEqual(beat("launch", "Ignored"), []);
+  session.hiddenToolUseIds.add("hidden-progress");
+  assert.deepEqual(beat("hidden-progress", "Hidden", "launch"), []);
+  captureBridgeEvents(() => {
+    emitToolCall(session, "watch", "Monitor", { command: "watch" });
+    emitToolResultUpdate(session, "watch", false, {
+      taskId: "independent",
+      timeoutMs: 30000,
+      persistent: false,
+    });
+  });
+  beat("watch", "Listening");
+  const watch = session.toolCalls.get("watch")!;
+  assert.equal(watch.status, "detached");
+  assert.equal(watch.task_metadata?.progress_description, "Listening");
+  captureBridgeEvents(() =>
+    handleTaskSystemMessage(session, "task_notification", {
+      task_id: "independent",
+      tool_use_id: "watch",
+      status: "completed",
+      summary: "Finished",
+    }),
+  );
+  assert.equal(watch.task_metadata?.progress_description, undefined);
+  assert.deepEqual(beat("watch", "Too late"), []);
+});
+
 test("advisory progress updates only admitted direct or parent tools and preserves detached and every terminal outcome", () => {
   const session = makeSessionState();
   session.sessionId = "advisory-progress-owner";
@@ -9154,6 +9264,7 @@ test("advisory progress updates only admitted direct or parent tools and preserv
       emitToolCall(session, id, "Bash", { command: "printf terminal" });
       emitToolProgressUpdate(session, id, {
         elapsedSeconds: 0.777,
+        description: "Temporary progress",
         subagentType: "terminal-subtype",
         subagentRetry: { state: "waiting", attempt: 1, max_retries: 2, retry_delay_ms: 300 },
       });
@@ -9183,6 +9294,7 @@ test("advisory progress updates only admitted direct or parent tools and preserv
       "terminal-subtype",
     );
     assert.equal((before.task_metadata as Record<string, unknown>).subagent_retry, undefined);
+    assert.equal((before.task_metadata as Record<string, unknown>).progress_description, undefined);
     const late = captureBridgeEvents(() => {
       emitToolProgressUpdate(session, id, {
         elapsedSeconds: 99,
@@ -9248,6 +9360,7 @@ test("task-addressed native progress routes to each independently linked executi
       handleSdkMessage(session, {
         type: "tool_progress",
         tool_use_id: row.heartbeat,
+        description: `Checking ${row.id}`,
         tool_name: "Agent",
         task_id: row.task,
         elapsed_time_seconds: row.seconds,
@@ -9276,6 +9389,7 @@ test("task-addressed native progress routes to each independently linked executi
     assert.deepEqual(frames[0]?.task_metadata, {
       blocked: false,
       parent_agent_id: "retained-parent-agent",
+      progress_description: `Checking ${row.id}`,
       subagent_type: row.type,
       subagent_retry: {
         state: "waiting",
@@ -9361,7 +9475,7 @@ test("retry progress preserves complete target metadata, rejects independently m
   assert.deepEqual(waitingFrames[0]?.output_metadata, {
     timing: { duration_ms: 5000, source: "progress" },
   });
-  for (const invalid of [
+  for (const [index, invalid] of [
     { ...native, attempt: -1 },
     { ...native, attempt: 1.5 },
     { ...native, attempt: undefined },
@@ -9371,12 +9485,12 @@ test("retry progress preserves complete target metadata, rejects independently m
     { ...native, retry_delay_ms: -1 },
     { ...native, retry_delay_ms: 1.5 },
     { ...native, retry_delay_ms: undefined },
-  ]) {
-    const events = send(invalid, true, 6);
+  ].entries()) {
+    const events = send(invalid, true, 6 + index / 1000);
     const frames = publishedToolFrames(events, session.sessionId, "retry-target");
     assert.equal(frames.length, 1);
     assert.deepEqual(frames[0]?.output_metadata, {
-      timing: { duration_ms: 6000, source: "progress" },
+      timing: { duration_ms: 6000 + index, source: "progress" },
     });
     if (frames[0]?.task_metadata)
       assert.deepEqual(frames[0].task_metadata, {

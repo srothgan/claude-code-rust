@@ -73,6 +73,10 @@ pub(super) fn render_tool_call_title(
         if literal { vec![Span::raw(source.to_owned())] } else { markdown_inline_spans(source) }
     }));
     title_spans.extend(tool_output_badge_spans(tc));
+    if let Some(description) = tc.progress_description() {
+        title_spans
+            .push(Span::styled(format!("  \u{b7} {description}"), Style::default().fg(theme::DIM)));
+    }
 
     Line::from(truncate_spans_to_width(title_spans, usize::from(width)))
 }

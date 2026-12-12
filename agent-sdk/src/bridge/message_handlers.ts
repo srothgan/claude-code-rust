@@ -44,6 +44,8 @@ import {
   emitToolResultUpdate,
   finalizeOpenToolCalls,
   emitToolProgressUpdate,
+  toolNameFromMeta,
+  isTerminalToolStatus,
   ensureToolCallVisible,
   resolveTaskToolUseId,
   defersTaskNotificationCompletion,
@@ -778,10 +780,6 @@ export function flushPendingWorkerShutdown(session: SessionState): void {
   emitSystemNoticeUpdate(session, "warning", workerShutdownMessage(pending.reason));
 }
 
-function isTerminalToolStatus(status: ToolCallUpdateFields["status"]): boolean {
-  return status === "completed" || status === "failed" || status === "killed";
-}
-
 /** Fast check that a string looks like valid base64 (non-empty, correct charset & padding). */
 function isValidBase64(data: string): boolean {
   if (!data) return false;
@@ -1050,7 +1048,10 @@ export function handleTaskSystemMessage(
     }
     return true;
   }
-  const fields = taskSystemToolFields(toolCall, subtype, msg);
+  // A launch subject can retire a live heartbeat even if status is unchanged.
+  const fields =
+    taskSystemToolFields(toolCall, subtype, msg) ??
+    (subtype === "task_started" && toolCall.task_metadata?.progress_description ? {} : undefined);
   // The task row is separate state with its own transition rule, so a tool
   // call that already finished does not decide whether its task settles.
   if (
@@ -2386,8 +2387,20 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
         typeof msg.subagent_type === "string" && msg.subagent_type.trim()
           ? msg.subagent_type.trim()
           : undefined;
+      // Native tasks can issue a fresh heartbeat ID. Never borrow another
+      // invocation's description just because its timing routes to this task.
+      const ownsDescription =
+        resolvedToolUseId === toolUseId ||
+        (progressTarget?.source === "task" &&
+          resolvedToolUseId !== parentToolUseId &&
+          !session.toolCalls.has(toolUseId) &&
+          toolNameFromMeta(session.toolCalls.get(resolvedToolUseId)?.meta) === toolName);
       emitToolProgressUpdate(session, resolvedToolUseId, {
         elapsedSeconds: elapsedNumber(msg.elapsed_time_seconds),
+        description:
+          ownsDescription && typeof msg.description === "string"
+            ? msg.description.trim()
+            : undefined,
         ...(subagentRetry
           ? { subagentRetry }
           : hasSubagentRetry

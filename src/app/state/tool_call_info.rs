@@ -208,6 +208,14 @@ impl ToolCallInfo {
     }
 
     #[must_use]
+    pub fn progress_description(&self) -> Option<&str> {
+        if self.status.is_terminal() {
+            return None;
+        }
+        self.task_metadata.as_ref()?.progress_description.as_deref()
+    }
+
+    #[must_use]
     pub fn task_spawn_depth(&self) -> Option<u64> {
         self.task_metadata.as_ref().and_then(|metadata| metadata.spawn_depth)
     }
