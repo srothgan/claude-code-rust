@@ -95,6 +95,10 @@ bridgeSdkLoader.deregister();
 const bridgeFixtureTimers = { setTimeout, clearTimeout };
 
 const STARTUP_REASONS = {
+  resume_target_not_found: true,
+  consumer_terms_review_in_terminal: true,
+  consumer_terms_accept_on_web: true,
+  org_signin_ended: true,
   initialize_fields_not_delivered: true,
   sideload_flags_disabled: true,
   managed_settings_not_delivered: true,
@@ -14855,6 +14859,11 @@ test("native terminal result ingress publishes one scoped outcome with literal s
       name: "budget",
       message: { subtype: "success", terminal_reason: "budget_exhausted" },
       expected: { event: "turn_complete", terminal_reason: "budget_exhausted" },
+    },
+    {
+      name: "five-hour-line",
+      message: { subtype: "success", terminal_reason: "five_hour_line_reached" },
+      expected: { event: "turn_complete", terminal_reason: "five_hour_line_reached" },
     },
     {
       name: "structured",

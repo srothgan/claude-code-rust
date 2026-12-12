@@ -1793,31 +1793,34 @@ export function handleResultMessage(session: SessionState, message: Record<strin
   session.lastAssistantError = undefined;
 }
 
+// Require an explicit wire decision for every new SDK reason, but tolerate newer runtimes.
+const TERMINAL_REASONS = {
+  blocking_limit: true,
+  rapid_refill_breaker: true,
+  prompt_too_long: true,
+  image_error: true,
+  model_error: true,
+  api_error: true,
+  malformed_tool_use_exhausted: true,
+  aborted_streaming: true,
+  aborted_tools: true,
+  stop_hook_prevented: true,
+  hook_stopped: true,
+  tool_deferred: true,
+  max_turns: true,
+  background_requested: true,
+  budget_exhausted: true,
+  five_hour_line_reached: true,
+  structured_output_retry_exhausted: true,
+  tool_deferred_unavailable: true,
+  turn_setup_failed: true,
+  completed: true,
+} satisfies Record<TerminalReason, true>;
+
 function terminalReasonFromValue(value: unknown): TerminalReason | undefined {
-  switch (value) {
-    case "blocking_limit":
-    case "rapid_refill_breaker":
-    case "prompt_too_long":
-    case "image_error":
-    case "model_error":
-    case "aborted_streaming":
-    case "aborted_tools":
-    case "stop_hook_prevented":
-    case "hook_stopped":
-    case "tool_deferred":
-    case "max_turns":
-    case "background_requested":
-    case "api_error":
-    case "malformed_tool_use_exhausted":
-    case "budget_exhausted":
-    case "structured_output_retry_exhausted":
-    case "tool_deferred_unavailable":
-    case "turn_setup_failed":
-    case "completed":
-      return value;
-    default:
-      return undefined;
-  }
+  return typeof value === "string" && Object.hasOwn(TERMINAL_REASONS, value)
+    ? (value as TerminalReason)
+    : undefined;
 }
 
 export function handleSdkMessage(session: SessionState, message: SDKMessage): void {

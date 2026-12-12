@@ -91,26 +91,7 @@ export interface FastModeSnapshot {
   disabled_reason?: string;
 }
 export type RateLimitStatus = "allowed" | "allowed_warning" | "rejected";
-export type TerminalReason =
-  | "blocking_limit"
-  | "rapid_refill_breaker"
-  | "prompt_too_long"
-  | "image_error"
-  | "model_error"
-  | "api_error"
-  | "malformed_tool_use_exhausted"
-  | "aborted_streaming"
-  | "aborted_tools"
-  | "stop_hook_prevented"
-  | "hook_stopped"
-  | "tool_deferred"
-  | "max_turns"
-  | "background_requested"
-  | "budget_exhausted"
-  | "structured_output_retry_exhausted"
-  | "tool_deferred_unavailable"
-  | "turn_setup_failed"
-  | "completed";
+export type TerminalReason = import("@anthropic-ai/claude-agent-sdk").TerminalReason;
 
 export interface RateLimitUpdate {
   status: RateLimitStatus;

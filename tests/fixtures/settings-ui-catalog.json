@@ -786,6 +786,7 @@
           "SessionEnd",
           "Stop",
           "StopFailure",
+          "Interrupt",
           "SubagentStart",
           "SubagentStop",
           "PreCompact",

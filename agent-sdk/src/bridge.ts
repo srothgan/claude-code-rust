@@ -253,7 +253,7 @@ export function buildPromptUserMessage(
   };
 }
 
-const EXPECTED_AGENT_SDK_VERSION = "0.3.332";
+const EXPECTED_AGENT_SDK_VERSION = "0.3.346";
 const require = createRequire(import.meta.url);
 
 export function resolveInstalledAgentSdkVersion(): string | undefined {

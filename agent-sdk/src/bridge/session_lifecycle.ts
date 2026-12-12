@@ -1049,6 +1049,8 @@ function startupPermissionModeOptions(launchSettings: SessionLaunchSettings): {
 }
 
 export function buildQueryOptions(params: QueryOptionsBuilderParams) {
+  // External runtimes can predate initialization over stdin.
+  const delivery = params.claudeCodeExecutable ? ("argv" as const) : ("initialize" as const);
   const systemPrompt = buildSystemPrompt(params.launchSettings, BRIDGE_RUNTIME_GUARD_PROMPT);
   const permissionModeOptions = startupPermissionModeOptions(params.launchSettings);
   // Host capability restrictions, laid over any --settings layer rather than copied
@@ -1082,8 +1084,8 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
     ...(params.launchSettings.effort !== undefined ? { effort: params.launchSettings.effort } : {}),
     ...(params.launchSettings.agent !== undefined ? { agent: params.launchSettings.agent } : {}),
     ...buildLaunchQueryOptions(params.launchSettings, params),
-    // External runtimes can predate initialize delivery; the bundled runtime is pinned with the SDK.
-    mcpServersDelivery: params.claudeCodeExecutable ? ("argv" as const) : ("initialize" as const),
+    mcpServersDelivery: delivery,
+    settingsDelivery: delivery,
     toolConfig: { askUserQuestion: { previewFormat: "markdown" as const } },
     systemPrompt,
     ...(params.claudeCodeExecutable

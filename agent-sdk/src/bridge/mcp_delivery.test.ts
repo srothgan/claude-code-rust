@@ -8,7 +8,7 @@ import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { buildQueryOptions } from "./session_lifecycle.js";
 import { AsyncQueue } from "./shared.js";
 
-test("bundled MCP configuration uses initialize while an external runtime keeps argv delivery", async () => {
+test("bundled settings and MCP require initialization while external runtimes keep argv delivery", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "claude-rs-mcp-delivery-"));
   const peer = path.join(directory, "peer.cjs");
   await fs.writeFile(
@@ -19,13 +19,15 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   const message = JSON.parse(line);
   if (message.type !== "control_request" || message.request.subtype !== "initialize") return;
   fs.writeFileSync(process.env.DELIVERY_CAPTURE, JSON.stringify({ args: process.argv.slice(2), initialize: message.request }));
-  process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [], agents: [], models: [], mcp_servers_applied: true } } }) + "\\n");
+  const settings_applied = process.env.CONFIRM_SETTINGS === "yes" ? true : undefined;
+  process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [], agents: [], models: [], mcp_servers_applied: true, settings_applied } } }) + "\\n");
 });
 `,
   );
   try {
-    for (const external of [false, true]) {
-      const capture = path.join(directory, `${external}.json`);
+    for (const mode of ["bundled", "external", "missing-confirmation"]) {
+      const external = mode === "external";
+      const capture = path.join(directory, `${mode}.json`);
       const input = new AsyncQueue<SDKUserMessage>();
       const options = buildQueryOptions({
         cwd: directory,
@@ -51,16 +53,26 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
           spawnClaudeCodeProcess: (spawnOptions) =>
             spawn(process.execPath, [peer, ...spawnOptions.args], {
               stdio: ["pipe", "pipe", "pipe"],
-              env: { ...process.env, DELIVERY_CAPTURE: capture },
+              env: {
+                ...process.env,
+                DELIVERY_CAPTURE: capture,
+                CONFIRM_SETTINGS: mode === "bundled" ? "yes" : "no",
+              },
               windowsHide: true,
             }),
         },
       });
       try {
-        await active.initializationResult();
+        if (mode === "missing-confirmation") {
+          await assert.rejects(active.initializationResult(), /did not confirm the settings/);
+        } else {
+          await active.initializationResult();
+        }
         const result = JSON.parse(await fs.readFile(capture, "utf8"));
         assert.equal(JSON.stringify(result.args).includes("transport-secret-sentinel"), external);
         assert.deepEqual(result.initialize.mcpServers, external ? undefined : options.mcpServers);
+        assert.deepEqual(result.initialize.settings, external ? undefined : options.settings);
+        assert.equal(result.args.includes("--settings"), external);
       } finally {
         input.close();
         active.close();
