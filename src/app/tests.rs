@@ -25,7 +25,7 @@ fn queued_key_bursts_use_capture_time_instead_of_render_delayed_dispatch_time() 
     drain_typing(&mut app, clock.at(30));
     let expected = format!("{first}SECOND");
     assert_eq!(app.input.text(), expected);
-    assert_eq!(app.input.inline_pastes(), std::slice::from_ref(&expected));
+    assert_eq!(app.input.snapshot().inline_pastes(), std::slice::from_ref(&expected));
     clock.at(31);
     // This Enter was queued after a real pause but dispatched after the flush.
     // Arrival time must not be compared with a processing-time suppression deadline.
@@ -61,7 +61,7 @@ fn detected_key_bursts_continue_pastes_but_routed_navigation_ends_continuation()
         let expected = format!("{first}SECOND");
         assert_eq!(app.input.text(), expected);
         assert_eq!(
-            app.input.inline_pastes(),
+            app.input.snapshot().inline_pastes(),
             if navigate { vec![first] } else { vec![expected.clone()] }
         );
         clock.at(2);
@@ -205,6 +205,8 @@ fn enter_preserves_the_draft_until_one_exact_correlated_submission() {
         assert!(app.input.is_empty());
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
         let message_uuid = assert_complete_prompt(&mut rx, source);
+        assert!(app.active_turn_assistant_idx().is_none());
+        test_support::start_prompt(&mut app, &message_uuid);
         assert!(app.transcript.messages().iter().any(|m| m.role == MessageRole::User
             && matches!(m.blocks.as_slice(), [MessageBlock::Text(t)] if t.text == source && t.source_message_uuids == [message_uuid.clone()])));
         finalize_deferred_submit(&mut app);
@@ -505,7 +507,10 @@ fn paste_chunks_cross_the_character_threshold_without_losing_source_or_surroundi
         finalize_pending_paste_event(&mut app);
         let expected = format!("\u{e9} {source}|\u{5c3e}");
         assert_eq!(app.input.text(), expected);
-        assert_eq!(app.input.inline_pastes(), if collapsed { vec![source] } else { vec![] });
+        assert_eq!(
+            app.input.snapshot().inline_pastes(),
+            if collapsed { vec![source] } else { vec![] }
+        );
         assert!(app.surface_dirty.chat.repaint);
         if collapsed {
             assert!(app.input.lines()[0].starts_with("\u{e9} [Pasted Text "));
@@ -538,7 +543,7 @@ fn timing_detected_unicode_pastes_cross_the_placeholder_boundary_without_losing_
         drain_typing(&mut app, clock.at_millis(1000));
 
         if collapsed {
-            let pastes = app.input.inline_pastes();
+            let pastes = app.input.snapshot().inline_pastes();
             assert_eq!(pastes.len(), 1);
             assert_eq!(pastes[0], source);
             assert!(
@@ -547,7 +552,7 @@ fn timing_detected_unicode_pastes_cross_the_placeholder_boundary_without_losing_
                 app.input.lines()
             );
         } else {
-            assert!(app.input.inline_pastes().is_empty());
+            assert!(app.input.snapshot().inline_pastes().is_empty());
             assert_eq!(app.input.text(), source);
         }
         assert!(commands.try_recv().is_err());
@@ -577,16 +582,16 @@ fn paste_continuation_and_deleted_atoms_cannot_capture_an_independent_paste() {
         events::handle_terminal_event(&mut app, Event::Paste(second.clone()));
         finalize_pending_paste_event(&mut app);
         let payload = if continuation {
-            assert_eq!(app.input.inline_pastes(), [format!("{first}{second}")]);
+            assert_eq!(app.input.snapshot().inline_pastes(), [format!("{first}{second}")]);
             format!("{first}{second}")
         } else {
-            assert_eq!(app.input.inline_pastes(), [first.clone(), second.clone()]);
+            assert_eq!(app.input.snapshot().inline_pastes(), [first.clone(), second.clone()]);
             press(&mut app, KeyCode::Left);
             press(&mut app, KeyCode::Delete);
             assert_eq!(app.input.text(), format!("\u{e9} {first}|\u{5c3e}"));
             events::handle_terminal_event(&mut app, Event::Paste(replacement.clone()));
             finalize_pending_paste_event(&mut app);
-            assert_eq!(app.input.inline_pastes(), [first.clone(), replacement.clone()]);
+            assert_eq!(app.input.snapshot().inline_pastes(), [first.clone(), replacement.clone()]);
             format!("{first}{replacement}")
         };
         let expected = format!("\u{e9} {payload}|\u{5c3e}");

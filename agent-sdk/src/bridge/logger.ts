@@ -172,6 +172,7 @@ function commandSessionId(command: BridgeCommand): string | undefined {
       return command.session_id;
     case "create_session":
       return command.resume;
+    case "list_sessions":
     case "initialize":
     case "new_session":
     case "shutdown":
@@ -184,6 +185,7 @@ function commandToolCallId(command: BridgeCommand): string | undefined {
     case "permission_response":
     case "question_response":
       return command.tool_call_id;
+    case "list_sessions":
     case "initialize":
     case "create_session":
     case "resume_session":
@@ -263,6 +265,8 @@ function eventToolCallId(event: BridgeEvent): string | undefined {
     case "skills_and_styles_reload_expired":
     case "session_replaced":
     case "initialized":
+    case "session_title_result":
+    case "sessions_list_failed":
     case "sessions_listed":
     case "status_snapshot":
     case "settings_result":
@@ -282,6 +286,7 @@ function eventToolCallId(event: BridgeEvent): string | undefined {
 
 function protocolCommandLevel(command: BridgeCommand): LogLevel {
   switch (command.command) {
+    case "list_sessions":
     case "initialize":
     case "create_session":
     case "resume_session":
@@ -329,6 +334,9 @@ function protocolEventLevel(event: BridgeEvent): LogLevel {
     case "user_message_started":
     case "turn_complete":
       return "trace";
+    case "session_title_result":
+      return event.error ? "warn" : "debug";
+    case "sessions_list_failed":
     case "sessions_listed":
     case "status_snapshot":
     case "settings_result":

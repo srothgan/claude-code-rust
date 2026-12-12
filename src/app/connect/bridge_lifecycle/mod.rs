@@ -146,14 +146,8 @@ async fn drive_bridge_connection(
         Err(InitializationFailure::Rejected(envelope)) => {
             // A terminal SDK rejection belongs to the existing event reporter. Do not
             // follow it with a second, generic initialization failure.
-            handle_bridge_event(
-                &params.event_tx,
-                &connection,
-                &mut connected_once,
-                params.launch.resume_requested(),
-                *envelope,
-            )
-            .await;
+            handle_bridge_event(&params.event_tx, &connection, &mut connected_once, *envelope)
+                .await;
             return;
         }
         Err(InitializationFailure::Transport(app_error)) => {
@@ -273,7 +267,7 @@ fn build_session_command(params: &StartConnectionParams) -> Option<CommandEnvelo
     }
     Some(if let Some(resume) = params.launch.resume_id() {
         CommandEnvelope {
-            request_id: None,
+            request_id: params.resume_operation_id.clone(),
             command: BridgeCommand::ResumeSession {
                 session_id: resume.to_owned(),
                 launch_settings: params.session_launch_settings.clone(),
@@ -356,14 +350,7 @@ async fn bridge_event_loop(
                     &envelope.event,
                     BridgeEvent::ConnectionFailed { startup_failure: Some(_), .. }
                 );
-                handle_bridge_event(
-                    &params.event_tx,
-                    connection,
-                    connected_once,
-                    params.launch.resume_requested(),
-                    envelope,
-                )
-                .await;
+                handle_bridge_event(&params.event_tx, connection, connected_once, envelope).await;
                 if startup_failed {
                     break;
                 }
@@ -471,14 +458,7 @@ async fn wait_for_bridge_initialized_with_timeout(
                     if matches!(envelope.event, BridgeEvent::ConnectionFailed { .. }) {
                         return Err(InitializationFailure::Rejected(Box::new(envelope)));
                     }
-                    handle_bridge_event(
-                        event_tx,
-                        connection,
-                        connected_once,
-                        resume_requested,
-                        envelope,
-                    )
-                    .await;
+                    handle_bridge_event(event_tx, connection, connected_once, envelope).await;
                 }
                 Ok(None) => {
                     return Err(InitializationFailure::Transport(AppError::BridgeStdoutClosed));
@@ -526,6 +506,7 @@ mod tests {
         let mut bridge = BridgeClient::spawn(&fixture.launcher()).expect("spawn bridge");
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<ClientEvent>(8);
         let params = StartConnectionParams {
+            resume_operation_id: None,
             event_tx,
             cwd_raw: fixture.script_path.parent().expect("fixture directory").display().to_string(),
             bridge_script: None,
@@ -715,6 +696,10 @@ mod launch_command_tests {
             .with_session_config(cli.resolve_session_config().expect("session config"));
         let (event_tx, _event_rx) = tokio::sync::mpsc::channel(1);
         let params = StartConnectionParams {
+            resume_operation_id: cli
+                .startup_launch()
+                .resume_id()
+                .map(|_| "launch-resume".to_owned()),
             event_tx,
             cwd_raw: "/work/project".to_owned(),
             bridge_script: None,
@@ -748,6 +733,7 @@ mod launch_command_tests {
         let resumed = startup_command(&["claude-rs", "resume", "session-1", "-n", "Renamed"]);
         assert_eq!(resumed["command"], "resume_session");
         assert_eq!(resumed["session_id"], "session-1");
+        assert_eq!(resumed["request_id"], "launch-resume");
         assert_eq!(resumed["launch_settings"], json!({ "name": "Renamed" }));
     }
 

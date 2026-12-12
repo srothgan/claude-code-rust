@@ -77,12 +77,19 @@ try {
   });
   globalThis.rewindList = async (options) => {
     journal.push({ request: activeRequest, method: "listSessions", options });
-    return ["saved", "empty", "failure"].map((name) => ({
+    const recent = Array.from({ length: 55 }, (_, i) => ({
+      sessionId: `recent-${i}`,
+      cwd: dirs.listing,
+      summary: "recent",
+      lastModified: 1780662897000 + i,
+    }));
+    const saved = ["saved", "empty", "failure"].map((name) => ({
       sessionId: ids[name],
       cwd: dirs[name],
       summary: `${name} history`,
       lastModified: 1780662896000,
     }));
+    return [...recent, ...saved].slice(0, options.limit);
   };
   globalThis.rewindMessages = async (id, options) => {
     journal.push({ request: activeRequest, method: "getSessionMessages", id, options });
@@ -150,6 +157,7 @@ try {
     lifecycle.commitDeferredSession(session);
     await protocol.emitSessionsList();
   }
+  protocol.setSessionListingDir(dirs.listing);
   const deps = {
     rewindTargetsFromSessionMessages,
     generatePersistedSessionTitle: async () => assert.fail("unexpected title"),

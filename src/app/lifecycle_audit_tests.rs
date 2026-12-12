@@ -126,7 +126,7 @@ fn lifecycle_shutdown_discards_unsubmitted_work_and_rejects_interactions() {
         );
         assert_eq!(question.try_recv().unwrap().outcome, model::RequestQuestionOutcome::Cancelled);
         assert!(matches!(commands.try_recv().expect("cancel active session").command,
-            BridgeCommand::CancelTurn { session_id } if session_id == "session-1"));
+            BridgeCommand::CancelTurn { session_id, .. } if session_id == "session-1"));
         assert!(commands.try_recv().is_err());
         for event in [
             Event::Paste("AFTER_SHUTDOWN".into()),
@@ -135,7 +135,7 @@ fn lifecycle_shutdown_discards_unsubmitted_work_and_rejects_interactions() {
             handle_terminal_event(&mut app, event);
         }
         assert!(app.input.is_empty());
-        assert!(app.input.image_payloads.is_empty());
+        assert!(app.input.snapshot().images().is_empty());
         assert!(app.pending_submit.is_none());
         assert!(!app.paste.has_pending_text());
         assert!(commands.try_recv().is_err(), "shutdown input must not dispatch a Prompt");

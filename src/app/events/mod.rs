@@ -34,21 +34,6 @@ use std::fmt::Write as _;
 pub use client::handle_client_event;
 pub(crate) use session::{maybe_emit_fast_mode_disabled_notice, maybe_open_startup_session_picker};
 
-/// Apply the optimistic UI transition after a cancel command has entered the
-/// bridge command queue. This is local input state, not a bridge event.
-pub(crate) fn handle_local_cancel_enqueued(app: &mut App) {
-    app.request_active_surface_repaint();
-    turn::handle_turn_cancelled_event(app);
-}
-
-/// Roll back a prompt turn that could not enter the bridge command queue.
-/// Queue admission failures originate in the app and must not masquerade as
-/// backend events.
-pub(crate) fn handle_local_prompt_dispatch_error(app: &mut App, message: &str) {
-    app.request_active_surface_repaint();
-    turn::handle_turn_error_event(app, message, None, None, None, None);
-}
-
 /// Surface a synchronous slash-command dispatch failure without injecting a
 /// synthetic event into the backend event protocol.
 pub(crate) fn handle_local_slash_command_error(app: &mut App, message: &str) {
@@ -328,6 +313,14 @@ fn dispatch_paste_by_view(app: &mut App, text: &str) -> bool {
 }
 
 fn handle_session_update_event(app: &mut App, update: model::SessionUpdate) {
+    if matches!(
+        &update,
+        model::SessionUpdate::AgentResponseStarted
+            | model::SessionUpdate::AgentMessageChunk(_)
+            | model::SessionUpdate::ToolCall(_)
+    ) {
+        turn::start_pending_on_output(app);
+    }
     // Replay uses handle_session_update directly and must never start live activity.
     if matches!(&update, model::SessionUpdate::AgentResponseStarted) {
         streaming::begin_live_assistant_response(app);
@@ -619,18 +612,11 @@ fn handle_runtime_session_state_update(app: &mut App, state: model::RuntimeSessi
             }
             if matches!(app.status, AppStatus::Running | AppStatus::Thinking) {
                 app.begin_turn_activity(crate::app::session::activity::now());
-                app.session_runtime.runtime_session_state = Some(state);
             }
         }
         model::RuntimeSessionState::RequiresAction => {}
         model::RuntimeSessionState::Idle => {
-            if matches!(app.status, AppStatus::Thinking | AppStatus::Running)
-                && !app.turn.compaction.is_active()
-                && !app.turn.cancel_requested
-            {
-                app.status = AppStatus::Ready;
-                app.turn.activity = None;
-            }
+            app.settle_sdk_only_activity();
         }
     }
 }

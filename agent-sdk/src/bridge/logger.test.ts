@@ -243,7 +243,7 @@ test("native SDK stderr through query options remains useful and private in enab
         const options = buildQueryOptions({ resolvedSettings: {}, cwd: process.cwd(),
           launchSettings: {}, provisionalSessionId: "a162-unused-session", input: new AsyncQueue(),
           canUseTool: async () => ({ behavior: "deny", message: "not invoked" }),
-          enableSdkDebug: false, enableSpawnDebug: false, sessionIdForLogs: () => "a162-unused-session" });
+          enableSdkDebug: false, enableSpawnDebug: false, querySession: () => undefined });
         if (typeof options.stderr !== "function") throw new Error("query options lack stderr callback");
         for (const line of ["", " ", "\\t\\r\\n"]) options.stderr(line);
         for (const { line } of ${JSON.stringify(lines)}) options.stderr(line + " path=" + homedir() + "/T173-private-native-file");

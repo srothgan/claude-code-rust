@@ -145,9 +145,10 @@ async fn begin_pending(app: &mut App, commands: &mut CommandReceiver, kind: &str
         "resume" => {
             handle_client_event(
                 app,
-                ClientEvent::SessionsListed {
-                    sessions: vec![listed_session("resume-target", "Target title")],
-                },
+                ClientEvent::SessionListing(Ok(vec![listed_session(
+                    "resume-target",
+                    "Target title",
+                )])),
             );
             submit(app, "/resume");
             handle_terminal_event(
@@ -180,10 +181,16 @@ async fn idle_and_pending_slash_errors_show_the_cause_and_release_only_the_faile
                     no_command(&mut commands);
                 }
                 let cause = format!("fixture {kind} request rejected");
-                handle_client_event(
-                    &mut app,
-                    ClientEvent::SlashCommandError { session_id: None, message: cause.clone() },
-                );
+                let event = if kind == "resume" {
+                    ClientEvent::SessionResumeFailed {
+                        session_id: "resume-target".into(),
+                        operation_id: app.pending_resume_operation_id().unwrap().into(),
+                        message: cause.clone(),
+                    }
+                } else {
+                    ClientEvent::SlashCommandError { session_id: None, message: cause.clone() }
+                };
+                handle_client_event(&mut app, event);
                 assert_eq!(app.status, AppStatus::Ready);
                 assert!(app.pending_session_resume.is_none());
                 assert_eq!(app.input.text(), "recoverable draft");
@@ -203,6 +210,8 @@ fn active_slash_errors_stay_on_the_current_running_or_thinking_response_and_do_n
         )]));
         let previous = app.transcript.messages()[0].id;
         prompt(&mut app, &mut commands, "original request");
+        let id = app.pending_user_messages.iter().next().unwrap().uuid.clone();
+        crate::app::test_support::start_prompt(&mut app, &id);
         if thinking {
             handle_client_event(
                 &mut app,

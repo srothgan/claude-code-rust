@@ -419,6 +419,7 @@ async fn authentication_loads_profiled_settings_beside_the_usable_local_footer()
             crate::app::handle_client_event(
                 &mut h.app,
                 ClientEvent::Connected {
+                    resume: None,
                     session_id: "settings-session".into(),
                     cwd: h.scratch.path().to_string_lossy().into_owned(),
                     current_model: crate::agent::model::CurrentModel::new("opus", "Opus", "Opus"),

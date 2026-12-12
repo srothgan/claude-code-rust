@@ -242,12 +242,10 @@ fn spawn_worker(
 ) -> Result<(), String> {
     let args = worker_args(latest_version, method)
         .ok_or_else(|| "no update install method was selected".to_owned())?;
-    // The worker changes cwd. Carry the parent's selected profile across that boundary
-    // rather than resolving a relative inherited override against the temporary directory.
-    let settings = std::path::absolute(
-        selected_settings.ok_or_else(|| "no app settings path was selected".to_owned())?,
-    )
-    .map_err(|error| format!("failed to resolve selected app settings: {error}"))?;
+    // The worker runs in a temporary directory. Inherit the absolute launch profile.
+    let settings = selected_settings
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| "no absolute app settings path was selected".to_owned())?;
     let profile =
         settings.parent().ok_or_else(|| "app settings path has no directory".to_owned())?;
     let exe = std::env::current_exe()

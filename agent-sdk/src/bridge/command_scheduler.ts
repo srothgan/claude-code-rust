@@ -79,6 +79,16 @@ function withQueueDeadline(task: CommandTask, deadline: QueueDeadline): CommandT
 }
 
 export class BridgeCommandScheduler {
+  private readonly scheduledPrompts = new Set<Extract<BridgeCommand, { command: "prompt" }>>();
+
+  withdrawPrompt(session: string, id: string): boolean {
+    for (const prompt of this.scheduledPrompts) {
+      if (prompt.session_id === session && prompt.message_uuid === id)
+        return this.scheduledPrompts.delete(prompt);
+    }
+    return false;
+  }
+
   private lifecycleTail: Promise<void> | undefined;
   private readonly sessionTails = new Map<string, Promise<void>>();
   private readonly activeTasks = new Set<Promise<void>>();
@@ -96,6 +106,12 @@ export class BridgeCommandScheduler {
 
     const boundedTask = queueDeadline ? withQueueDeadline(task, queueDeadline) : task;
     let scheduledTask = boundedTask;
+    if (command.command === "prompt") {
+      this.scheduledPrompts.add(command);
+      scheduledTask = async () => {
+        if (this.scheduledPrompts.delete(command)) await boundedTask();
+      };
+    }
     if (command.command === "shutdown") {
       this.shutdownState = "queued";
       scheduledTask = async () => {

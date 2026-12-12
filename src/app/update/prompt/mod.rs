@@ -103,8 +103,7 @@ fn install(app: &mut App, method_override: Option<InstallMethod>) {
 
 fn skip_now(app: &mut App) {
     let now = crate::app::update::check::unix_now_secs().unwrap_or(0);
-    settings::record_skip_now(&mut app.global_settings, now);
-    persist_settings(app);
+    persist_settings(app, |settings| settings::record_skip_now(settings, now));
     continue_startup(app);
 }
 
@@ -115,8 +114,7 @@ fn skip_version(app: &mut App) {
         continue_startup(app);
         return;
     };
-    settings::record_skip_version(&mut app.global_settings, &latest_version);
-    persist_settings(app);
+    persist_settings(app, |settings| settings::record_skip_version(settings, &latest_version));
     continue_startup(app);
 }
 
@@ -139,17 +137,14 @@ fn open_release_notes(app: &mut App, opener: impl FnOnce(&str) -> Result<(), Str
     }
 }
 
-fn persist_settings(app: &mut App) {
-    let Some(path) = app.global_settings_path.as_ref() else {
-        return;
-    };
-    if let Err(err) = settings::save_global_settings(path, &app.global_settings) {
+fn persist_settings(app: &mut App, change: impl Fn(&mut settings::AppSettings)) {
+    if let Err(err) = settings::apply_update(app, change) {
         tracing::warn!(
             target: crate::logging::targets::APP_UPDATE,
             event_name = "update_prompt_settings_save_failed",
             message = "failed to persist update prompt choice",
             outcome = "failure",
-            settings_path = %path.display(),
+            settings_path = ?app.global_settings_path,
             error_message = %err,
         );
     }

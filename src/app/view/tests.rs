@@ -63,7 +63,7 @@ fn view_transition_preserves_a_real_completion_draft_and_its_attachment() {
     let (_directory, mut app, mut commands) = connected_view_app();
     let image = crate::app::test_support::session_image();
     app.input.set_text("/he [Image #1] keep 界");
-    app.input.image_payloads.push(image.clone());
+    crate::app::test_support::insert_fixture_images(&mut app.input, std::slice::from_ref(&image));
     app.input.set_cursor(0, 3);
     crate::app::slash::sync_with_cursor(&mut app);
     assert!(app.slash.visible().is_some_and(|state| !state.candidates.is_empty()));
@@ -101,7 +101,7 @@ fn view_transition_keeps_accepted_paste_before_and_after_its_normal_drain() {
         routed_key(&mut app, KeyCode::Esc);
         crate::app::finalize_pending_paste_event(&mut app);
         assert_eq!(app.input.text(), format!("before {source}"));
-        assert_eq!(app.input.inline_pastes().as_slice(), std::slice::from_ref(&source));
+        assert_eq!(app.input.snapshot().inline_pastes().as_slice(), std::slice::from_ref(&source));
         assert!(commands.try_recv().is_err());
         routed_key(&mut app, KeyCode::Enter);
         crate::app::test_support::expect_session_prompt(

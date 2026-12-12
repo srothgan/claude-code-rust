@@ -151,15 +151,11 @@ fn revision(value: Option<&Value>) -> String {
 }
 
 fn read_document(path: &Path) -> Result<(Value, Option<Vec<u8>>), String> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-            return Err("App settings path must be a regular file.".into());
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((json!({}), None)),
-        Err(error) => return Err(format!("Cannot read app settings: {error}")),
-        _ => {}
-    }
-    let raw = std::fs::read(path).map_err(|error| format!("Cannot read app settings: {error}"))?;
+    let Some(raw) = crate::support::json_file::read_regular(path)
+        .map_err(|error| format!("Cannot read app settings: {error}"))?
+    else {
+        return Ok((json!({}), None));
+    };
     let document: Value =
         serde_json::from_slice(&raw).map_err(|error| format!("Invalid app settings: {error}"))?;
     if !document.is_object() {

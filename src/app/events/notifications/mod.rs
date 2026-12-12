@@ -66,10 +66,66 @@ mod tests {
         set(&mut app, "preferredNotifChannel", json!("terminal_bell"));
         app
     }
+
+    fn notification_catalog() -> Vec<crate::agent::settings::SettingDescriptor> {
+        use crate::agent::settings::{
+            SettingDescriptor, SettingKind, SettingsApplication, SettingsScope,
+        };
+        ["actionsRequired", "turnComplete", "modelDirected"]
+            .map(|name| SettingDescriptor {
+                id: format!("notifications.{name}"),
+                label: name.into(),
+                description: String::new(),
+                category: "general".into(),
+                editor: None,
+                key_path: vec!["notifications".into(), name.into()],
+                kind: SettingKind::Boolean,
+                options: vec![json!(true), json!(false)],
+                writable_scopes: vec![SettingsScope::User],
+                allows_custom: false,
+                reset: String::new(),
+                application: SettingsApplication::Host,
+                unavailable: None,
+            })
+            .into()
+    }
+
     fn set(app: &mut App, id: &str, value: Value) {
-        let snapshot = app.config.snapshot.get_or_insert_with(SettingsSnapshot::default);
+        let mut snapshot = app.config.snapshot.clone().unwrap_or_default();
+        snapshot.cwd.clone_from(&app.cwd_raw);
+        snapshot.catalog = notification_catalog();
         snapshot.values.retain(|entry| entry.id != id);
         snapshot.values.extend(SettingsSnapshot::test_value(id, value).values);
+        let request_id = "fixture-inspection";
+        app.config.pending_settings_request =
+            Some(crate::app::config::PendingSettingsRequest::Inspection(request_id.into()));
+        inspection_result(app, request_id, Some(snapshot), None);
+    }
+
+    fn inspection_result(
+        app: &mut App,
+        request_id: &str,
+        snapshot: Option<SettingsSnapshot>,
+        error: Option<String>,
+    ) {
+        use crate::agent::settings::{SettingsApplication, SettingsPersistence, SettingsResult};
+        crate::app::handle_client_event(
+            app,
+            ClientEvent::SettingsResultReceived {
+                session_id: app.session_runtime.session_id.as_ref().unwrap().to_string(),
+                request_id: Some(request_id.into()),
+                result: SettingsResult {
+                    persistence: if error.is_some() {
+                        SettingsPersistence::Failure
+                    } else {
+                        SettingsPersistence::NotRequested
+                    },
+                    application: SettingsApplication::Blocked,
+                    snapshot,
+                    error,
+                },
+            },
+        );
     }
     fn update(app: &mut App, update: model::SessionUpdate) {
         crate::app::events::handle_client_event(
@@ -107,6 +163,48 @@ mod tests {
     }
     fn notice(uuid: &str) -> Value {
         json!({ "origin": "sdk_notice", "session_id": "session-1", "uuid": uuid, "key": "replaceable", "text": "Native notice", "priority": "immediate", "color": "yellow", "timeout_ms": 5000 })
+    }
+
+    #[test]
+    fn footer_alone_cannot_enable_alerts_and_suppressed_ids_stay_consumed() {
+        let mut app = app();
+        app.notifications.on_focus_lost();
+        app.config = crate::app::config::ConfigState::default();
+        sdk(&mut app, &proactive("unloaded"), false);
+        assert!(deliveries().is_empty());
+        app.config.load_footer(None);
+        assert!(
+            app.config
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .catalog
+                .iter()
+                .any(|entry| entry.id == crate::app::footer::SETTING_ID)
+        );
+        sdk(&mut app, &proactive("footer"), false);
+        assert!(deliveries().is_empty());
+        let mut unreadable = SettingsSnapshot {
+            cwd: app.cwd_raw.clone(),
+            catalog: notification_catalog(),
+            ..Default::default()
+        };
+        for setting in &mut unreadable.catalog {
+            setting.unavailable = Some("Cannot read app settings.".into());
+            setting.writable_scopes.clear();
+        }
+        app.config.pending_settings_request =
+            Some(crate::app::config::PendingSettingsRequest::Inspection("unreadable".into()));
+        inspection_result(&mut app, "unreadable", Some(unreadable), None);
+        sdk(&mut app, &proactive("unreadable"), false);
+        assert!(deliveries().is_empty());
+        set(&mut app, "preferredNotifChannel", json!("terminal_bell"));
+        for id in ["unloaded", "footer", "unreadable"] {
+            sdk(&mut app, &proactive(id), false);
+        }
+        assert!(deliveries().is_empty());
+        sdk(&mut app, &proactive("later"), false);
+        assert_eq!(deliveries().len(), 1);
     }
 
     #[test]

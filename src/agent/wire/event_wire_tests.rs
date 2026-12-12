@@ -285,7 +285,9 @@ fn message_receipts_and_activity_preserve_distinct_envelope_payloads() {
             json!({"event":"turn_interrupt_receipt","session_id":"interrupt-session","still_queued":["later-user","last-user"]}),
             BridgeEvent::TurnInterruptReceipt {
                 session_id: "interrupt-session".into(),
-                still_queued: vec!["later-user".into(), "last-user".into()],
+                still_queued: Some(vec!["later-user".into(), "last-user".into()]),
+                error: None,
+                withdrawn: None,
             },
         ),
         (

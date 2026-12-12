@@ -122,7 +122,8 @@ pub(crate) fn apply_settings_result(
     request_id: Option<&str>,
     result: SettingsResult,
 ) {
-    if request_id.is_none()
+    if result.snapshot.as_ref().is_some_and(|snapshot| snapshot.cwd != app.cwd_raw)
+        || request_id.is_none()
         || request_id
             != app
                 .config
@@ -141,10 +142,11 @@ pub(crate) fn apply_settings_result(
     let previous_gitignore = app.config.respect_gitignore_effective();
     let previous_scroll = app.config.auto_scroll_effective();
     let previous_clock = clock_preferences(app);
-    if let Some(mut snapshot) = result.snapshot {
-        if snapshot.cwd != app.cwd_raw {
-            return;
-        }
+    let failed_inspection = matches!(pending, super::PendingSettingsRequest::Inspection(_))
+        && (result.persistence == SettingsPersistence::Failure || result.error.is_some());
+    if let Some(mut snapshot) = result.snapshot
+        && !failed_inspection
+    {
         app.config.footer.project(&mut snapshot, app.global_settings_path.as_deref());
         let previous_index = app
             .config

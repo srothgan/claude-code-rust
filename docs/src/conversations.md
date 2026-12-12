@@ -8,7 +8,15 @@ While Claude is working, type a follow-up and press `Enter`. Repeat for each mes
 
 To switch to the follow-ups immediately, press `Alt+S` when **interrupt & send all now** appears. This stops the current turn and sends the entire queue in order, including messages hidden from the preview. Anything you are still drafting stays in the composer, including pasted text and images.
 
-The shortcut appears once the session confirms that all queued messages are waiting and supports sending them immediately. If you only need to interrupt the current turn, press `Esc`. This also clears unsent image attachments and leaves queued messages available to run.
+The shortcut appears once the session confirms that all queued messages are waiting and supports sending them immediately. Press `Esc` to interrupt the current turn. If the bridge still holds the prompt, it withdraws it before Claude receives it. Other queued messages remain available to run. Escape also removes unsent images from the composer. You can undo that edit.
+
+If an interrupt fails, press `Esc` again to retry. A reply can still finish normally while an interrupt is in progress.
+
+## Recover a draft
+
+If a prompt is rejected or withdrawn, it returns to an empty composer with its attachments and cursor position intact. If you already started another draft, finish it or clear the composer, then press `Up` to recover the saved prompt. Recover additional drafts the same way, one at a time.
+
+If the connection drops before a prompt starts, delivery may be uncertain. Check the conversation after reconnecting before you press `Enter` to retry. The app does not resend these drafts automatically.
 
 ## Continue from the shell
 
@@ -19,9 +27,11 @@ Run `claude-rs --continue` in the project directory to continue its most recent 
 1. Enter `/resume` in the composer, or run `claude-rs resume` from your shell.
 2. Type part of a session name, ID or branch to filter the list. Search ignores case; pasted text also searches, and Backspace edits the query.
 3. Use Up/Down to select a session. Check its title, last activity, branch and ID before opening it; the current session has a marker.
-4. Press Enter to resume, or Escape to return without switching. The resumed conversation displays its saved history.
+4. Press Enter to resume. The resumed conversation displays its saved history. Escape returns to the current chat, or starts a new session if you opened the picker at startup.
 
-All available sessions for the project directory are searchable. If no sessions match, edit the query or close the picker. A metadata refresh keeps the selected session by ID when possible; if it disappears, selection moves to the next result or the previous result at the end.
+Search covers up to 50 recent sessions in the project and its Git worktrees. Press Ctrl+R to refresh the list. A refresh keeps your selection by ID when possible. If the session disappears, selection moves to the next result or the previous result at the end.
+
+If a refresh fails, the last successful list stays available. Press Ctrl+R to retry or choose a session from that list. If switching fails while you have a chat open, you can continue in that chat with your draft intact.
 
 `/resume` takes no chat arguments or inline session suggestions. Command-name completion still accepts `/resu`. For a known ID, use the [shell resume syntax](cli.md#resume-or-continue).
 

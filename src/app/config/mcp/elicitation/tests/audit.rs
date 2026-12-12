@@ -184,6 +184,7 @@ async fn session_replacement_discards_old_forms_and_filters_late_events() {
             event(
                 &mut app,
                 ClientEvent::SessionReplaced {
+                    resume: None,
                     session_id: model::SessionId::new("replacement-session"),
                     cwd: scratch.path().to_string_lossy().into_owned(),
                     current_model: model::CurrentModel::new("model", "model", "model"),

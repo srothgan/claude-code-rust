@@ -267,6 +267,7 @@ pub(super) fn replace_session(app: &mut App, cwd: &std::path::Path) {
     crate::app::handle_client_event(
         app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: "replacement-session".into(),
             cwd: cwd.to_string_lossy().into_owned(),
             current_model: crate::agent::model::CurrentModel::new("model", "Model", "Model"),

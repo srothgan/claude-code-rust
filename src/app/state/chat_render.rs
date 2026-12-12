@@ -2,6 +2,7 @@
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ChatRenderState {
+    pub(crate) presentation: Option<Box<crate::app::inline_interactions::Presentation>>,
     pub(crate) viewport: crate::app::terminal_runtime::viewport::ChatViewport,
     pub terminal_width: u16,
     pub terminal_height: u16,
@@ -125,6 +126,9 @@ impl ChatRenderState {
     pub fn observe_terminal_size(&mut self, width: u16, height: u16) -> TerminalSizeChange {
         let previous = self.terminal_size();
         let current = TerminalSize::new(width, height);
+        if previous != current {
+            self.presentation = None;
+        }
         self.terminal_width = width;
         self.terminal_height = height;
 

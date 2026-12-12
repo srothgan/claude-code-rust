@@ -66,6 +66,21 @@ impl ActiveCompaction {
     }
 }
 
+pub(crate) enum Interrupt {
+    Requested { request_id: String, target: Option<String> },
+    Acknowledged { target: Option<String> },
+}
+
+impl Interrupt {
+    pub(crate) fn targets(&self, id: &str) -> bool {
+        match self {
+            Self::Requested { target, .. } | Self::Acknowledged { target } => {
+                target.as_deref() == Some(id)
+            }
+        }
+    }
+}
+
 /// State scoped to the currently active turn: in-flight command tracking,
 /// cancellation bookkeeping, inline interactions, and turn-local notices.
 ///
@@ -83,8 +98,10 @@ pub struct TurnState {
     pub pending_command_ack: Option<PendingCommandAck>,
     /// The single live lifecycle state for manual and automatic context compaction.
     pub compaction: CompactionState,
-    /// Whether an explicit cancellation request is awaiting turn exit.
-    pub cancel_requested: bool,
+    /// Acknowledgement only settles the request. The execution still owns its output.
+    pub(crate) interrupt: Option<Interrupt>,
+    /// Representative of the started prefix, retained until terminal evidence or teardown.
+    pub(crate) execution_uuid: Option<String>,
     /// Message index that owns the current main-assistant turn output.
     pub assistant_message_idx: Option<usize>,
     /// Turn-local inline/system notices that may update in place during the active turn.
@@ -94,7 +111,7 @@ pub struct TurnState {
 impl TurnState {
     /// Clear cancellation bookkeeping after a cancel resolves or on session reset.
     pub fn clear_cancel_state(&mut self) {
-        self.cancel_requested = false;
+        self.interrupt = None;
     }
 
     /// Clear turn-local tracking that must not survive a completed or failed
@@ -105,7 +122,8 @@ impl TurnState {
         self.pending_command_label = None;
         self.pending_command_ack = None;
         self.compaction.reset();
-        self.cancel_requested = false;
+        self.interrupt = None;
+        self.execution_uuid = None;
         self.assistant_message_idx = None;
         self.notice_refs.clear();
     }
@@ -116,7 +134,88 @@ impl TurnState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PromptAdmission {
+    Immediate,
+    Queued,
+    Blocked,
+}
+
 impl App {
+    /// An idle observation can end SDK-only activity. It cannot settle submitted work.
+    pub(crate) fn settle_sdk_only_activity(&mut self) {
+        if self.can_cancel_turn()
+            && !self.has_execution()
+            && self.pending_user_messages.is_empty()
+            && !self.turn.compaction.is_active()
+            && self.turn.interrupt.is_none()
+        {
+            self.status = AppStatus::Ready;
+            self.turn.activity = None;
+        }
+    }
+
+    pub(crate) fn submission_blocked_by_turn(
+        &self,
+        submission: &crate::app::slash::ResolvedSubmission,
+    ) -> bool {
+        if submission.is_prompt() {
+            self.turn.compaction.is_active() && !self.can_cancel_turn()
+        } else {
+            submission.class().requires_idle_turn() && !self.idle_command_allowed()
+        }
+    }
+
+    pub(crate) fn idle_command_allowed(&self) -> bool {
+        !self.is_agent_turn_active()
+            && self.pending_user_messages.is_empty()
+            && self.turn.pending_command_ack.is_none()
+    }
+
+    pub(crate) fn prompt_admission(&self) -> PromptAdmission {
+        if !self.composer_access().can_submit()
+            || self.pending_user_messages.len() >= super::PendingUserMessages::CAPACITY
+            || self.turn.pending_command_ack.is_some()
+        {
+            PromptAdmission::Blocked
+        } else if self.idle_command_allowed() {
+            PromptAdmission::Immediate
+        } else {
+            PromptAdmission::Queued
+        }
+    }
+
+    pub(crate) fn recover_draft(&mut self, draft: crate::app::input::InputSnapshot) {
+        if self.input.is_empty()
+            && self.pending_submit.is_none()
+            && !self.paste.has_pending_text()
+            && !self.paste.burst.has_held_input()
+        {
+            self.input.restore_snapshot(draft);
+        } else {
+            self.pending_user_messages.recovered.push_back(draft);
+        }
+        self.request_active_surface_repaint();
+    }
+
+    pub(crate) fn has_execution(&self) -> bool {
+        self.turn.execution_uuid.is_some() || self.active_turn_assistant_idx().is_some()
+    }
+
+    pub(crate) fn interrupt_target(&self) -> Option<String> {
+        self.turn.execution_uuid.clone().or_else(|| {
+            if self.has_execution() {
+                None
+            } else {
+                self.pending_user_messages.iter().next().map(|m| m.uuid.clone())
+            }
+        })
+    }
+
+    pub(crate) fn can_cancel_turn(&self) -> bool {
+        matches!(self.status, AppStatus::Thinking | AppStatus::Running) || self.has_execution()
+    }
+
     /// Reserve one output owner. Queue acknowledgements can continue an existing SDK phase.
     pub(crate) fn start_assistant_response(&mut self) {
         self.reserve_assistant_output_owner();
@@ -129,8 +228,6 @@ impl App {
 
     #[must_use]
     pub(crate) fn is_agent_turn_active(&self) -> bool {
-        matches!(self.status, AppStatus::Thinking | AppStatus::Running)
-            || self.turn.compaction.is_active()
-            || self.turn.cancel_requested
+        self.can_cancel_turn() || self.turn.compaction.is_active() || self.turn.interrupt.is_some()
     }
 }

@@ -56,7 +56,7 @@ fn session_requests_keep_operation_ids_at_the_envelope_boundary() {
     for (request, command, expected) in [
         (
             Some("cancel-operation"),
-            BridgeCommand::CancelTurn { session_id: "cancel-session".into() },
+            BridgeCommand::CancelTurn { session_id: "cancel-session".into(), message_uuid: None },
             json!({"request_id":"cancel-operation","command":"cancel_turn","session_id":"cancel-session"}),
         ),
         (

@@ -275,7 +275,6 @@ async fn live_and_history_dispatch_drop_unusable_images_without_losing_neighbors
                 &tx,
                 &connection,
                 &mut connected,
-                false,
                 serde_json::from_value(
                     json!({"event":"session_update","session_id":"images","update":update}),
                 )
@@ -294,7 +293,7 @@ async fn live_and_history_dispatch_drop_unusable_images_without_losing_neighbors
         assert_image_sequence(&live, role);
         for already_connected in [false, true] {
             let mut state = already_connected;
-            event_dispatch::handle_bridge_event(&tx,&connection,&mut state,false,serde_json::from_value(json!({"event":"connected","session_id":"images","cwd":"/image-project","current_model":{"resolved_id":"sonnet","display_name_short":"Sonnet","display_name_long":"Sonnet","supports_effort":false,"is_authoritative":true},"available_models":[],"fast_mode_state":"off","history_updates":updates})).unwrap()).await;
+            event_dispatch::handle_bridge_event(&tx,&connection,&mut state,serde_json::from_value(json!({"event":"connected","session_id":"images","cwd":"/image-project","current_model":{"resolved_id":"sonnet","display_name_short":"Sonnet","display_name_long":"Sonnet","supports_effort":false,"is_authoritative":true},"available_models":[],"fast_mode_state":"off","history_updates":updates})).unwrap()).await;
             let history = match rx.try_recv().unwrap() {
                 ClientEvent::Connected { history_updates, .. } if !already_connected => {
                     history_updates

@@ -13,22 +13,32 @@ pub struct TrustLookup {
 
 /// Trust persistence is independent of the Claude settings cascade.
 pub(super) fn read_document(path: &Path) -> Result<Value, String> {
-    match std::fs::read_to_string(path) {
-        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
-            Ok(document @ Value::Object(_)) => Ok(document),
-            _ => Err(format!("Invalid trust preferences: {}", path.display())),
+    read_revision(path).map(|(document, _)| document)
+}
+
+fn read_revision(path: &Path) -> Result<(Value, Option<Vec<u8>>), String> {
+    let raw = crate::support::json_file::read_regular(path)
+        .map_err(|error| format!("Cannot read trust preferences: {error}"))?;
+    let document = match raw.as_deref() {
+        None => serde_json::json!({}),
+        Some(bytes) => match serde_json::from_slice(bytes) {
+            Ok(document @ Value::Object(_)) => document,
+            _ => return Err(format!("Invalid trust preferences: {}", path.display())),
         },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
-        Err(error) => Err(format!("Cannot read trust preferences: {error}")),
-    }
+    };
+    Ok((document, raw))
 }
 
 pub(super) fn accept_at(path: &Path, project_root: &Path) -> Result<String, String> {
-    // Reread at the operation boundary: a UI snapshot must never overwrite another owner's data.
-    let mut document = read_document(path)?;
+    let _lock = crate::support::json_file::lock(path)
+        .map_err(|error| format!("Cannot lock trust preferences: {error}"))?;
+    let (mut document, raw) = read_revision(path)?;
     let project_key = set_trusted(&mut document, project_root)?;
-    crate::support::json_file::replace(path, &document)
-        .map_err(|error| format!("Cannot save trust preferences: {error}"))?;
+    if !crate::support::json_file::replace_if_unchanged(path, &document, raw.as_deref())
+        .map_err(|error| format!("Cannot save trust preferences: {error}"))?
+    {
+        return Err("Trust preferences changed during saving. Review the project and retry.".into());
+    }
     Ok(project_key)
 }
 

@@ -67,9 +67,7 @@ pub use state::{
     UsageWindow, UserDialogBlock, WelcomeBlock, hash_text_block_content,
     hash_welcome_block_content,
 };
-pub(crate) use state::{
-    BtwRequestState, BtwRequests, PendingUserMessage, PendingUserMessageInsertError,
-};
+pub(crate) use state::{BtwRequestState, BtwRequests, PendingUserMessage};
 pub(crate) use state::{ComposerBlockReason, tool_call_info::ToolCallHistory};
 pub use update::check::{automatic_update_action, start_update_check};
 pub use update::install::{run_update_install, run_update_worker, start_background_update_install};
@@ -413,6 +411,7 @@ fn suspend_tui_process(
     terminal_runtime: &mut terminal_runtime::TerminalRuntime,
 ) -> anyhow::Result<()> {
     platform::tab_title::restore_tab_title(&app.cwd_raw);
+    app.chat_render.presentation = None;
     terminal_runtime.restore(app);
 
     #[cfg(unix)]
@@ -486,6 +485,7 @@ fn handle_runtime_client_event(
         crate::perf_trace::mark(name);
     }
     if invalidates_cached_chat_seed {
+        app.chat_render.presentation = None;
         terminal_runtime.invalidate_cached_chat_seed("external_terminal_owner");
     }
     if start_service_status_check {
@@ -532,13 +532,7 @@ fn prepare_app_shutdown(app: &mut App) {
         }
     }
 
-    // Cancel any active turn and give the adapter a moment to clean up
-    if matches!(app.status, AppStatus::Thinking | AppStatus::Running)
-        && let Some(ref conn) = app.session_runtime.conn
-        && let Some(sid) = app.session_runtime.session_id.clone()
-    {
-        let _ = conn.cancel(sid.to_string());
-    }
+    let _ = input::submit::request_cancel(app);
 }
 
 fn restore_terminal_after_shutdown(
@@ -746,9 +740,7 @@ fn apply_pending_paste_event(app: &mut App) {
     let appended = session
         .placeholder_index
         .and_then(|session_idx| {
-            let current_line = app.input.lines().get(app.input.cursor_row())?;
-            let current_idx =
-                input::parse_paste_placeholder_before_cursor(current_line, app.input.cursor_col())?;
+            let current_idx = app.input.paste_before_cursor()?;
             (current_idx == session_idx).then_some(())
         })
         .is_some()
@@ -770,9 +762,7 @@ fn apply_pending_paste_event(app: &mut App) {
     let char_count = input::count_text_chars(&pasted);
     if char_count > input::PASTE_PLACEHOLDER_CHAR_THRESHOLD {
         app.input.insert_paste_block(&pasted);
-        let idx = app.input.lines().get(app.input.cursor_row()).and_then(|line| {
-            input::parse_paste_placeholder_before_cursor(line, app.input.cursor_col())
-        });
+        let idx = app.input.paste_before_cursor();
         app.paste
             .set_active_session(state::PasteSessionState { placeholder_index: idx, ..session });
         tracing::debug!(
@@ -802,80 +792,8 @@ fn apply_pending_paste_event(app: &mut App) {
     app.request_chat_repaint();
 }
 
-fn cursor_gt(a: SelectionPoint, b: SelectionPoint) -> bool {
-    a.row > b.row || (a.row == b.row && a.col > b.col)
-}
-
-fn cursor_to_byte_offset(lines: &[String], cursor: SelectionPoint) -> Option<usize> {
-    let line = lines.get(cursor.row)?;
-    let mut offset = 0usize;
-    for prior in &lines[..cursor.row] {
-        offset = offset.saturating_add(prior.len().saturating_add(1));
-    }
-    Some(offset.saturating_add(char_to_byte_index(line, cursor.col)))
-}
-
-fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
-    text.char_indices().nth(char_idx).map_or(text.len(), |(i, _)| i)
-}
-
-fn byte_offset_to_cursor(text: &str, byte_offset: usize) -> SelectionPoint {
-    let mut row = 0usize;
-    let mut col = 0usize;
-    let mut seen = 0usize;
-    for ch in text.chars() {
-        let ch_len = ch.len_utf8();
-        if seen + ch_len > byte_offset {
-            break;
-        }
-        seen += ch_len;
-        if ch == '\n' {
-            row += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    SelectionPoint { row, col }
-}
-
-fn apply_merged_input_snapshot(app: &mut App, merged: &str, cursor_offset: usize) {
-    let mut lines: Vec<String> = merged.split('\n').map(ToOwned::to_owned).collect();
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    let mut cursor = byte_offset_to_cursor(merged, cursor_offset.min(merged.len()));
-    if cursor.row >= lines.len() {
-        cursor.row = lines.len().saturating_sub(1);
-        cursor.col = lines[cursor.row].chars().count();
-    } else {
-        cursor.col = cursor.col.min(lines[cursor.row].chars().count());
-    }
-
-    app.input.replace_lines_and_cursor(lines, cursor.row, cursor.col);
-}
-
 fn strip_input_range(app: &mut App, start: SelectionPoint, end: SelectionPoint) {
-    if cursor_gt(start, end) || start == end {
-        return;
-    }
-    let Some(start_offset) = cursor_to_byte_offset(app.input.lines(), start) else {
-        return;
-    };
-    let Some(end_offset) = cursor_to_byte_offset(app.input.lines(), end) else {
-        return;
-    };
-    if start_offset >= end_offset {
-        return;
-    }
-    let raw = app.input.lines().join("\n");
-    if end_offset > raw.len() {
-        return;
-    }
-    let mut merged = String::with_capacity(raw.len().saturating_sub(end_offset - start_offset));
-    merged.push_str(&raw[..start_offset]);
-    merged.push_str(&raw[end_offset..]);
-    apply_merged_input_snapshot(app, &merged, start_offset);
+    app.input.replace_text((start.row, start.col), (end.row, end.col), "");
 }
 
 /// Finalize a deferred Enter by restoring the exact pre-submit input snapshot

@@ -229,7 +229,7 @@ pub fn confirm_selection(app: &mut App) {
         return;
     };
 
-    let mut lines = app.input.lines().to_vec();
+    let lines = app.input.lines();
     let Some(line) = lines.get(slash.trigger_row) else {
         tracing::debug!(
             trigger_row = slash.trigger_row,
@@ -252,28 +252,20 @@ pub fn confirm_selection(app: &mut App) {
         return;
     };
 
-    let before: String = chars[..replace_start].iter().collect();
     let after: String = chars[replace_end..].iter().collect();
     let replacement = if after.is_empty() {
         format!("{} ", candidate.insert_value)
     } else {
         candidate.insert_value.clone()
     };
-    let new_line = format!("{before}{replacement}{after}");
-    // Reuse an existing separator and continue in argument context, rather
-    // than reopening command-name completion at the end of the replaced token.
-    let separator = usize::from(after.chars().next().is_some_and(char::is_whitespace));
-    let new_cursor_col = replace_start + replacement.chars().count() + separator;
-    let new_line_len = new_line.chars().count();
-    if new_cursor_col > new_line_len {
-        tracing::warn!(
-            cursor_col = new_cursor_col,
-            line_len = new_line_len,
-            "Slash confirm produced cursor beyond line length; clamping"
-        );
+    app.input.replace_text(
+        (slash.trigger_row, replace_start),
+        (slash.trigger_row, replace_end),
+        &replacement,
+    );
+    if after.starts_with(char::is_whitespace) {
+        app.input.textarea_move_right();
     }
-    lines[slash.trigger_row] = new_line;
-    app.input.replace_lines_and_cursor(lines, slash.trigger_row, new_cursor_col.min(new_line_len));
 
     if closes_after_confirmation {
         dismiss(app);

@@ -548,7 +548,7 @@ pub fn confirm_selection(app: &mut App) {
     let trigger_row = mention.trigger_row;
     let trigger_col = mention.trigger_col;
 
-    let mut lines = app.input.lines().to_vec();
+    let lines = app.input.lines();
     let Some(line) = lines.get(trigger_row) else {
         return;
     };
@@ -562,16 +562,11 @@ pub fn confirm_selection(app: &mut App) {
         return;
     }
 
-    let before: String = chars[..trigger_col].iter().collect();
     let after: String = chars[mention_end..].iter().collect();
     let quoted_path = quote_mention_path(&rel_path);
     let replacement = if after.is_empty() { format!("{quoted_path} ") } else { quoted_path };
 
-    let new_line = format!("{before}{replacement}{after}");
-    let new_cursor_col = trigger_col + replacement.chars().count();
-
-    lines[trigger_row] = new_line;
-    app.input.replace_lines_and_cursor(lines, trigger_row, new_cursor_col);
+    app.input.replace_text((trigger_row, trigger_col), (trigger_row, mention_end), &replacement);
 }
 
 pub fn commit_literal_if_active(app: &mut App) -> bool {
@@ -592,7 +587,7 @@ pub fn commit_literal_if_active(app: &mut App) -> bool {
         return true;
     }
 
-    let mut lines = app.input.lines().to_vec();
+    let lines = app.input.lines();
     let Some(line) = lines.get(mention.trigger_row) else {
         app.input.highlight_version = u64::MAX;
         return true;
@@ -613,13 +608,14 @@ pub fn commit_literal_if_active(app: &mut App) -> bool {
 
     let literal_path = literal_path_from_mention_text(&chars[start_col..end_col]);
     let committed_text = quote_mention_path(&literal_path);
-    let before: String = chars[..start_col].iter().collect();
     let after: String = chars[end_col..].iter().collect();
     let replacement =
         if after.is_empty() { format!("{committed_text} ") } else { committed_text.clone() };
-    let new_cursor_col = start_col + replacement.chars().count();
-    lines[mention.trigger_row] = format!("{before}{replacement}{after}");
-    app.input.replace_lines_and_cursor(lines, mention.trigger_row, new_cursor_col);
+    app.input.replace_text(
+        (mention.trigger_row, start_col),
+        (mention.trigger_row, end_col),
+        &replacement,
+    );
 
     app.committed_mentions.push(CommittedMentionSpan {
         row: mention.trigger_row,

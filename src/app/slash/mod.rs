@@ -126,7 +126,7 @@ impl ResolvedSubmission {
         }
     }
 
-    pub(crate) fn into_text(self) -> String {
+    pub(crate) fn text(&self) -> &str {
         match self {
             Self::Prompt { text } | Self::Slash { text, .. } => text,
         }

@@ -27,7 +27,11 @@ fn profile_selection_respects_override_fallback_and_unavailable_locations() {
     ] {
         assert_eq!(
             settings_path_from(profile.map(std::ffi::OsStr::new), system.map(Path::new)),
-            expected.map(PathBuf::from)
+            expected.map(|path| if profile == Some("profile") {
+                std::env::current_dir().unwrap().join(path)
+            } else {
+                PathBuf::from(path)
+            })
         );
     }
 }
@@ -96,14 +100,13 @@ fn locked_updater_save_changes_no_bytes_and_explicit_retry_preserves_the_owner_e
     let original=b"{\"presentation\":{\"copyFullResponse\":false},\"updates\":{\"autoInstall\":true},\"sentinel\":17}\n";
     std::fs::write(&path, original).unwrap();
     let owner = crate::support::json_file::lock(&path).unwrap();
-    let mut settings = AppSettings::default();
-    record_skip_version(&mut settings, "2.0.0");
-    assert!(save_global_settings(&path, &settings).is_err());
+    let skip = |settings: &mut AppSettings| record_skip_version(settings, "2.0.0");
+    assert!(save_update(&path, skip).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), original);
     let external = json!({"presentation":{"copyFullResponse":true,"future":"owner edit"},"updates":{"autoInstall":true},"sentinel":17});
     std::fs::write(&path, external.to_string()).unwrap();
     drop(owner);
-    save_global_settings(&path, &settings).unwrap();
+    save_update(&path, skip).unwrap();
     let mut expected = external;
     expected["updates"]["skipped_version"] = json!("2.0.0");
     assert_eq!(read(&path), expected);
@@ -115,13 +118,12 @@ fn malformed_updater_documents_are_unchanged_until_an_explicit_repaired_retry() 
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("settings.json");
         std::fs::write(&path, bytes).unwrap();
-        let mut settings = AppSettings::default();
-        record_skip_version(&mut settings, "2.0.0");
-        assert!(save_global_settings(&path, &settings).is_err());
+        let skip = |settings: &mut AppSettings| record_skip_version(settings, "2.0.0");
+        assert!(save_update(&path, skip).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
         let repaired = json!({"updates":{"autoInstall":true,"future":"keep"},"presentation":{"copyFullResponse":true},"sentinel":17});
         std::fs::write(&path, repaired.to_string()).unwrap();
-        save_global_settings(&path, &settings).unwrap();
+        save_update(&path, skip).unwrap();
         let mut expected = repaired;
         expected["updates"]["skipped_version"] = json!("2.0.0");
         assert_eq!(read(&path), expected);
@@ -140,9 +142,10 @@ fn caught_up_checks_clear_obsolete_suppression_and_failure_before_a_later_releas
         let path = directory.path().join("settings.json");
         let original = json!({"updates":{"autoInstall":true,"skip_until_unix_secs":100_000,"skipped_version":"2.1.0","last_install_error":"old install failed","future":42},"presentation":{"copyFullResponse":true},"sentinel":[1,2]});
         std::fs::write(&path, original.to_string()).unwrap();
-        let mut settings = load_from_path(&path).unwrap();
-        record_update_check_result(&mut settings, "2.0.0", latest, "checked-release", 1_000);
-        save_global_settings(&path, &settings).unwrap();
+        save_update(&path, |s| {
+            record_update_check_result(s, "2.0.0", latest, "checked-release", 1_000);
+        })
+        .unwrap();
         let mut expected = original;
         expected["updates"]["last_result"] = json!({"checked_at_unix_secs":1_000,"current_version":"2.0.0","latest_version":latest,"release_url":"checked-release","source":"github_release"});
         if latest != "2.1.0" {
@@ -159,9 +162,8 @@ fn caught_up_checks_clear_obsolete_suppression_and_failure_before_a_later_releas
         // A deliberate config-owner consent change enables the manual prompt workflow.
         expected["updates"]["autoInstall"] = json!(false);
         std::fs::write(&path, expected.to_string()).unwrap();
-        let mut settings = load_from_path(&path).unwrap();
-        record_update_check_result(&mut settings, "2.0.0", "3.0.0", "release-3", 1_001);
-        save_global_settings(&path, &settings).unwrap();
+        save_update(&path, |s| record_update_check_result(s, "2.0.0", "3.0.0", "release-3", 1_001))
+            .unwrap();
         let reloaded = load_from_path(&path).unwrap();
         let prompt = update_prompt_candidate(&reloaded, "2.0.0", 1_002);
         assert_eq!(
@@ -178,4 +180,23 @@ fn caught_up_checks_clear_obsolete_suppression_and_failure_before_a_later_releas
             }
         );
     }
+}
+
+#[test]
+fn metadata_conflict_preserves_external_changes_and_releases_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let other = path.clone();
+    let external = br#"{"updates":{"autoInstall":true,"skipped_version":"3.0.0"}}"#;
+    let result = crate::support::json_file::with_before_replacement(
+        &path,
+        move || std::fs::write(other, external).unwrap(),
+        || record_install_outcome(&path, Some("failed".into())),
+    );
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), external);
+    record_install_outcome(&path, Some("failed".into())).unwrap();
+    let mut expected: Value = serde_json::from_slice(external).unwrap();
+    expected["updates"]["last_install_error"] = json!("failed");
+    assert_eq!(read(&path), expected);
 }

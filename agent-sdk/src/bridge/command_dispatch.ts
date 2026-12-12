@@ -1,63 +1,50 @@
 import type { SessionState } from "./session_lifecycle.js";
 import type { BridgeCommand } from "../types.js";
 import { writeEvent } from "./events.js";
-import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 
 type CancelTurnCommand = Extract<BridgeCommand, { command: "cancel_turn" }>;
 
-export type InterruptibleSession = {
-  query: {
-    interrupt: () => Promise<{ still_queued?: string[] } | undefined>;
-  };
-};
-
 type CancelTurnDispatchDeps = {
   requestId?: string;
-  sessionById: (sessionId: string) => InterruptibleSession | null | undefined;
-  slashError: (sessionId: string, message: string, requestId?: string) => void;
+  sessionById: (sessionId: string) => SessionState | null | undefined;
 };
 
 export async function dispatchCancelTurnCommand(
   command: CancelTurnCommand,
   deps: CancelTurnDispatchDeps,
 ): Promise<void> {
-  const session = deps.sessionById(command.session_id);
+  const { session_id, message_uuid } = command;
+  const event = { event: "turn_interrupt_receipt" as const, session_id };
+  const session = deps.sessionById(session_id);
   if (!session) {
-    deps.slashError(command.session_id, `unknown session: ${command.session_id}`, deps.requestId);
+    writeEvent({ ...event, error: `unknown session: ${session_id}` }, deps.requestId);
     return;
   }
-  let receipt: Awaited<ReturnType<InterruptibleSession["query"]["interrupt"]>>;
+  if (message_uuid) {
+    if (session.input.withdraw((message) => message.uuid === message_uuid)) {
+      writeEvent({ ...event, withdrawn: message_uuid }, deps.requestId);
+      return;
+    }
+    if (session.deliveredPrompts?.[0] !== message_uuid) {
+      writeEvent({ ...event, error: "The targeted prompt is no longer active." }, deps.requestId);
+      return;
+    }
+  }
   try {
-    receipt = await session.query.interrupt();
+    const receipt = await session.query.interrupt();
+    const queued = receipt?.still_queued;
+    writeEvent(
+      {
+        ...event,
+        ...(Array.isArray(queued)
+          ? { still_queued: queued.filter((entry): entry is string => typeof entry === "string") }
+          : {}),
+      },
+      deps.requestId,
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    deps.slashError(command.session_id, `failed to interrupt turn: ${message}`, deps.requestId);
-    return;
-  }
-  const stillQueued = Array.isArray(receipt?.still_queued)
-    ? receipt.still_queued.filter((entry): entry is string => typeof entry === "string")
-    : [];
-  writeEvent(
-    {
-      event: "turn_interrupt_receipt",
-      session_id: command.session_id,
-      still_queued: stillQueued,
-    },
-    deps.requestId,
-  );
-  if (stillQueued.length > 0) {
-    bridgeLogger.info({
-      target: LOG_TARGETS.APP_SESSION,
-      eventName: "interrupt_receipt_still_queued",
-      message: "interrupt receipt reported queued async messages",
-      outcome: "success",
-      sessionId: command.session_id,
-      ...(deps.requestId ? { requestId: deps.requestId } : {}),
-      fields: {
-        still_queued_count: stillQueued.length,
-        still_queued: stillQueued,
-      },
-    });
+    writeEvent({ ...event, error: `failed to interrupt turn: ${message}` }, deps.requestId);
   }
 }
 

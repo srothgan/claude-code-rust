@@ -1018,6 +1018,7 @@ test("saved background identities settle once from live outcomes without alterin
     }),
   });
   try {
+    bridge.writeCommand({ command: "initialize", request_id: "background-project", cwd });
     bridge.writeCommand({
       command: "resume_session",
       request_id: "resume-background",
@@ -1976,6 +1977,7 @@ test("resume command restores the screenshot conversation without internal task 
     STARTUP_SESSIONS_FIXTURE: JSON.stringify([{ sessionId, cwd, lastModified: 1 }]),
   });
   try {
+    bridge.writeCommand({ command: "initialize", request_id: "screenshot-project", cwd });
     bridge.writeCommand({
       command: "resume_session",
       session_id: sessionId,
@@ -1989,6 +1991,7 @@ test("resume command restores the screenshot conversation without internal task 
     assertProtocolEvent(connected, "connected");
     assert.equal(connected.session_id, sessionId);
     assert.equal(connected.request_id, "resume-screenshot");
+    assert.equal(connected.resume_source_id, sessionId);
     const updates = connected.history_updates as SessionUpdate[];
     const text = updates.filter(
       (update) => update.type === "user_message_chunk" || update.type === "agent_message_chunk",
@@ -2614,6 +2617,7 @@ test("launch titles belong to the fresh or forked identity while plain resume re
     });
     try {
       const request = `title-${mode}`;
+      bridge.writeCommand({ command: "initialize", request_id: `project-${mode}`, cwd });
       bridge.writeCommand({
         command: mode === "fresh" ? "create_session" : "resume_session",
         request_id: request,

@@ -133,11 +133,23 @@ async fn only_the_matching_export_error_releases_input_and_failed_exports_can_be
         submit(&mut app, "/export out.md");
         let id = request(&mut commands).await;
         app.config.pending_session_title_change = Some(crate::app::config::PendingSessionTitleChangeState {
-            session_id: "export-session".into(), kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
+            request_id: "title-request".into(),
+            session_id: "export-session".into(),
+            kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });
         crate::app::handle_client_event(&mut app, ClientEvent::SlashCommandError {
-            session_id: Some("export-session".into()), message: "title generation failed".into(),
+            session_id: Some("export-session".into()), message: "unrelated command failed".into(),
         });
+        assert!(app.config.title_generation_in_flight());
+        assert_eq!(app.status, AppStatus::CommandPending);
+        crate::app::handle_client_event(&mut app, ClientEvent::SessionTitleResult {
+            session_id: "export-session".into(),
+            request_id: "title-request".into(),
+            error: Some("title generation failed".into()),
+        });
+        assert_eq!(app.config.last_error.as_deref(), Some("title generation failed"));
+        assert!(!app.config.title_generation_in_flight());
+        assert_eq!(app.status, AppStatus::CommandPending);
         for event in [history("foreign-session", &id, None, Some("foreign session error")), history("export-session", "wrong-request", None, Some("foreign request error"))] {
             crate::app::handle_client_event(&mut app, event);
             assert!(app.history_export.is_some());

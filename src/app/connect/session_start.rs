@@ -103,11 +103,16 @@ pub(crate) fn start_new_session(
     app.show_session_overview = true;
     let launch_settings = session_launch_settings_for_reason(app, reason);
     log_session_request(app, reason, &launch_settings, None);
-    conn.new_session(app.cwd_raw.clone(), launch_settings)
+    let previous_session_id = if reason == SessionStartReason::NewSession {
+        app.session_runtime.session_id.as_ref().map(ToString::to_string)
+    } else {
+        None
+    };
+    conn.new_session(previous_session_id, app.cwd_raw.clone(), launch_settings)
 }
 
 /// Start the first session after the startup picker closed without resuming one: it was
-/// cancelled, it had no history, or the chosen session failed to resume before any connected.
+/// cancelled or it had no history.
 /// Launch overrides still apply, because the launch has not completed.
 pub(crate) fn start_session_after_startup_picker(
     app: &mut App,
@@ -119,42 +124,23 @@ pub(crate) fn start_session_after_startup_picker(
     conn.create_session(app.cwd_raw.clone(), launch_settings)
 }
 
-pub(crate) fn resume_session(
-    app: &App,
-    conn: &AgentConnection,
-    session_id: String,
-) -> anyhow::Result<()> {
-    let launch_settings = session_launch_settings_for_reason(app, SessionStartReason::Resume);
-    log_session_request(app, SessionStartReason::Resume, &launch_settings, Some(&session_id));
-    conn.resume_session(session_id, launch_settings)
-}
-
-/// Begin a session resume by marking the target session and sending the command.
-///
-/// Caller owns UI concerns such as entering `CommandPending` and surfacing
-/// synchronous errors.
 pub(crate) fn begin_resume_session(
     app: &mut App,
     conn: &AgentConnection,
     session_id: String,
-) -> anyhow::Result<()> {
-    app.set_pending_session_resume(session_id.clone(), None);
-    app.show_session_overview = false;
-    resume_session(app, conn, session_id)
-}
-
-pub(crate) fn begin_resume_session_at(
-    app: &mut App,
-    conn: &AgentConnection,
-    session_id: String,
-    target_user_message_id: String,
+    target_user_message_id: Option<String>,
 ) -> anyhow::Result<()> {
     let operation_id = uuid::Uuid::new_v4().to_string();
-    app.set_pending_session_resume(session_id.clone(), Some(operation_id.clone()));
-    app.show_session_overview = false;
     let launch_settings = session_launch_settings_for_reason(app, SessionStartReason::Resume);
     log_session_request(app, SessionStartReason::Resume, &launch_settings, Some(&session_id));
-    conn.resume_session_at(session_id, target_user_message_id, launch_settings, operation_id)
+    if let Some(target) = target_user_message_id {
+        conn.resume_session_at(session_id.clone(), target, launch_settings, operation_id.clone())?;
+    } else {
+        conn.resume_session(session_id.clone(), launch_settings, operation_id.clone())?;
+    }
+    app.set_pending_session_resume(session_id, operation_id);
+    app.show_session_overview = false;
+    Ok(())
 }
 
 pub(crate) fn begin_rewind(

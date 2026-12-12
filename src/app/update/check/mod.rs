@@ -111,16 +111,15 @@ pub(crate) fn apply_check_result(app: &mut App, result: &settings::UpdateCheckRe
         latest_version = %result.latest_version,
         outcome = "success",
     );
-    settings::record_update_check_result(
-        &mut app.global_settings,
-        &result.current_version,
-        &result.latest_version,
-        &result.release_url,
-        result.checked_at_unix_secs,
-    );
-    if let Some(path) = app.global_settings_path.as_ref()
-        && let Err(error) = settings::save_global_settings(path, &app.global_settings)
-    {
+    if let Err(error) = settings::apply_update(app, |settings| {
+        settings::record_update_check_result(
+            settings,
+            &result.current_version,
+            &result.latest_version,
+            &result.release_url,
+            result.checked_at_unix_secs,
+        );
+    }) {
         tracing::warn!(
             target: crate::logging::targets::APP_UPDATE,
             event_name = "update_settings_write_failed",

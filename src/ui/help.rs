@@ -97,11 +97,7 @@ fn should_show_help_binding(app: &App, context: KeyContext, binding: &ResolvedHe
 
 fn help_action_label(app: &App, action: KeyAction) -> &'static str {
     match action {
-        KeyAction::App(AppAction::CancelTurn)
-            if matches!(app.status, AppStatus::Thinking | AppStatus::Running) =>
-        {
-            "Cancel current turn"
-        }
+        KeyAction::App(AppAction::CancelTurn) if app.can_cancel_turn() => "Cancel current turn",
         KeyAction::App(AppAction::CancelTurn) => "Clear pending input state",
         KeyAction::App(AppAction::FocusPromptOrAcceptSuggestion)
             if !app.pending_interaction_ids.is_empty() =>

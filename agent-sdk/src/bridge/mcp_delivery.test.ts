@@ -43,7 +43,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
         ...(external ? { claudeCodeExecutable: peer } : {}),
         enableSdkDebug: false,
         enableSpawnDebug: false,
-        sessionIdForLogs: () => "",
+        querySession: () => undefined,
       });
       assert.ok(options.disallowedTools.includes("SetGoal"));
       const active = query({

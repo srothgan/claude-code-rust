@@ -432,8 +432,7 @@ fn bench_start_busy_turn(f: &mut SessionFixture) {
         let _ = f.app.pending_user_messages.try_push_sending(
             crate::app::PendingUserMessage::sending(
                 format!("bench-queued-{index}"),
-                format!("Queued follow up {index}: also check the release notes"),
-                Vec::new(),
+                crate::app::input::InputSnapshot::plain(&format!("Queued follow up {index}: also check the release notes")),
             ),
         );
         let _ = f.app.btw.try_push(

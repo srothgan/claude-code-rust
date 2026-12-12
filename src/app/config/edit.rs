@@ -497,8 +497,9 @@ pub(super) fn generate_session_title(app: &mut App) {
     };
 
     match conn.generate_session_title(session_id.clone(), description) {
-        Ok(()) => {
+        Ok(request_id) => {
             app.config.pending_session_title_change = Some(PendingSessionTitleChangeState {
+                request_id,
                 session_id,
                 kind: PendingSessionTitleChangeKind::Generate,
             });
@@ -570,8 +571,9 @@ fn confirm_session_rename_overlay(app: &mut App) {
     let trimmed = overlay.draft.trim().to_owned();
     let requested_title = (!trimmed.is_empty()).then_some(trimmed.clone());
     match conn.rename_session(session_id.clone(), trimmed) {
-        Ok(()) => {
+        Ok(request_id) => {
             app.config.pending_session_title_change = Some(PendingSessionTitleChangeState {
+                request_id,
                 session_id,
                 kind: PendingSessionTitleChangeKind::Rename {
                     requested_title: requested_title.clone(),

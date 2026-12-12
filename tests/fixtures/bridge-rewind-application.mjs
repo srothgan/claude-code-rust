@@ -154,7 +154,10 @@ try {
       },
       async *[Symbol.asyncIterator]() {
         for await (const message of stream) yield message;
-        if (control.failStream) throw new Error("OWNED-CANDIDATE-STREAM-CAUSE");
+        if (control.failStream) {
+          run.streamFailed.resolve();
+          throw new Error("OWNED-CANDIDATE-STREAM-CAUSE");
+        }
       },
     };
     control.query = query;
@@ -195,6 +198,7 @@ try {
       initRelease: gate(),
       guardEntered: gate(),
       guardRelease: gate(),
+      streamFailed: gate(),
       applyEntered: gate(),
       applyRelease: gate(),
     });
@@ -257,13 +261,11 @@ try {
       await run.applyEntered.promise;
       const candidate = run.controls[1];
       assert.ok(candidate);
-      const session = [...lifecycle.sessions.values()].find(
-        (session) => session.query === candidate.query,
-      );
-      assert.ok(session?.queryConsumerTask);
+      assert.deepEqual([...lifecycle.sessions.values()], [source]);
       candidate.failStream = true;
       candidate.stream.close();
-      await session.queryConsumerTask;
+      await run.streamFailed.promise;
+      await new Promise((resolve) => setImmediate(resolve));
       run.applyRelease.resolve();
     }
     await pending;

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::app::input::atoms::{self, InputAtomKind};
 use crate::app::input::mention;
 use crate::app::session::subagent;
 use crate::app::{App, FocusOwner};
@@ -65,6 +64,7 @@ pub(crate) fn configure_input_textarea(app: &mut App) {
         let committed_mentions = app.committed_mentions.clone();
         let active_mention = app.mention.as_ref();
         let file_index = &app.file_index;
+        let badges = app.input.highlights().collect::<Vec<_>>();
         let textarea = app.input.editor_mut();
         textarea.clear_custom_highlight();
         apply_textarea_highlights(
@@ -73,6 +73,7 @@ pub(crate) fn configure_input_textarea(app: &mut App) {
             file_index,
             active_mention,
             &committed_mentions,
+            &badges,
         );
         app.input.highlight_version = app.input.content_version;
     }
@@ -88,6 +89,7 @@ fn apply_textarea_highlights(
     file_index: &crate::app::input::file_index::FileIndexState,
     active_mention: Option<&mention::MentionState>,
     committed_mentions: &[mention::CommittedMentionSpan],
+    badges: &[(tui_textarea::AtomicRange, bool)],
 ) {
     let slash_style = Style::default().fg(theme::SLASH_COMMAND);
     let mention_style = Style::default().fg(Color::Cyan);
@@ -133,21 +135,23 @@ fn apply_textarea_highlights(
                 HIGHLIGHT_SUBAGENT_PRIORITY,
             );
         }
-
-        for atom in atoms::resolve_line_atoms(row, line) {
-            match atom.kind {
-                InputAtomKind::PasteBlock { .. } => textarea.custom_highlight(
-                    ((row, atom.start_byte), (row, atom.end_byte)),
-                    paste_style,
-                    HIGHLIGHT_PASTE_PRIORITY,
-                ),
-                InputAtomKind::ImageBadge { .. } => textarea.custom_highlight(
-                    ((row, atom.start_byte), (row, atom.end_byte)),
-                    image_badge_style,
-                    HIGHLIGHT_IMAGE_BADGE_PRIORITY,
-                ),
-            }
-        }
+    }
+    for (range, image) in badges {
+        let row = range.row;
+        let line = &lines[row];
+        let (style, priority) = if *image {
+            (image_badge_style, HIGHLIGHT_IMAGE_BADGE_PRIORITY)
+        } else {
+            (paste_style, HIGHLIGHT_PASTE_PRIORITY)
+        };
+        textarea.custom_highlight(
+            (
+                (row, crate::app::input::char_to_byte_index(line, range.start_col)),
+                (row, crate::app::input::char_to_byte_index(line, range.end_col)),
+            ),
+            style,
+            priority,
+        );
     }
 }
 

@@ -7,7 +7,7 @@ Keyboard shortcuts are context-sensitive. Use `/docs shortcuts` in the app to sh
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+Q` | Quit. |
-| `Ctrl+L` | Redraw. |
+| `Ctrl+L` | Redraw the current view without adding another copy of chat history to scrollback. |
 | `Ctrl+Z` on Unix | Suspend the process. |
 
 In a fullscreen view, `Ctrl+C` closes the view and returns to chat. After shutdown begins, pressing `Ctrl+C` again forces any remaining cleanup to stop.

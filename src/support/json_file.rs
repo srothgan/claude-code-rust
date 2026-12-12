@@ -36,8 +36,15 @@ pub(crate) fn lock(path: &Path) -> std::io::Result<DocumentLock> {
     Ok(DocumentLock { path, file: Some(file) })
 }
 
-pub(crate) fn replace(path: &Path, document: &serde_json::Value) -> std::io::Result<()> {
-    replace_with_check(path, document, || Ok(true)).map(|_| ())
+/// Use the same target policy for the initial read and the pre-replacement check.
+/// In particular, a dangling symlink is not a missing document.
+pub(crate) fn read_regular(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => std::fs::read(path).map(Some),
+        Ok(_) => Err(std::io::Error::other("Expected a regular file.")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Detect edits by non-cooperating writers immediately before atomic replacement.
@@ -46,14 +53,7 @@ pub(crate) fn replace_if_unchanged(
     document: &serde_json::Value,
     expected: Option<&[u8]>,
 ) -> std::io::Result<bool> {
-    replace_with_check(path, document, || {
-        let current = match std::fs::read(path) {
-            Ok(raw) => Some(raw),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
-        Ok(current.as_deref() == expected)
-    })
+    replace_with_check(path, document, || Ok(read_regular(path)?.as_deref() == expected))
 }
 
 fn replace_with_check(
@@ -397,7 +397,7 @@ mod tests {
                 assert_eq!(std::fs::metadata(staged).unwrap().permissions().mode() & 0o777, 0o600);
                 assert_document(staged, &expected);
             },
-            || replace(&fixture.path, &intended),
+            || replace_if_unchanged(&fixture.path, &intended, None),
         )
         .expect("create private document");
         assert_eq!(std::fs::metadata(&fixture.path).unwrap().permissions().mode() & 0o777, 0o600);

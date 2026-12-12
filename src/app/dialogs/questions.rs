@@ -39,8 +39,14 @@ pub(in crate::app) fn tick_idle_timeout(app: &mut App, now: Instant) {
             .idle_timeout
             .is_some_and(|timeout| now.saturating_duration_since(question.last_activity) >= timeout)
     }) {
-        respond_question(app);
-        app.request_active_surface_repaint();
+        let untouched = focused_question(app)
+            .is_some_and(|q| q.selected_option_indices.is_empty() && q.notes.trim().is_empty());
+        if untouched || crate::app::inline_interactions::can_confirm(app, now) {
+            respond_question(app);
+            app.request_active_surface_repaint();
+        } else {
+            record_activity(app, now);
+        }
     }
 }
 
@@ -563,12 +569,15 @@ mod tests {
             });
         }
         app.pending_interaction_ids.push(tool_id.to_owned());
+        if focused {
+            app.claim_focus_target(crate::app::FocusTarget::Permission);
+        }
         rx
     }
 
     #[test]
     fn question_idle_workflow_submits_explicit_selection_and_skips_untouched_question() {
-        use crate::app::{AppStatus, FocusTarget};
+        use crate::app::AppStatus;
         use std::time::Duration;
         for selected in [false, true] {
             let mut app = App::test_default();
@@ -587,7 +596,6 @@ mod tests {
                 ),
                 true,
             );
-            app.claim_focus_target(FocusTarget::Permission);
             let started = Instant::now();
             let (mi, bi) = app.lookup_tool_call("idle-question").expect("tool");
             let Some(MessageBlock::ToolCall(tool)) = app
@@ -611,6 +619,11 @@ mod tests {
             tick_idle_timeout(&mut app, activity + Duration::from_secs(59));
             assert!(matches!(response.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
             tick_idle_timeout(&mut app, activity + Duration::from_secs(60));
+            if selected {
+                crate::app::test_support::assert_pending(&mut response);
+                crate::app::terminal_runtime::present_interaction(&mut app);
+                tick_idle_timeout(&mut app, activity + Duration::from_secs(120));
+            }
             let result = response.try_recv().expect("continued");
             let model::RequestQuestionOutcome::Answered(answer) = result.outcome else {
                 panic!("answer");
@@ -740,11 +753,11 @@ mod tests {
             }
             press(&mut app, KeyCode::Tab);
             press(&mut app, KeyCode::Tab);
-            press(&mut app, KeyCode::Enter);
+            crate::app::test_support::confirm_interaction(&mut app);
             answer(&mut receiver, &expected, preview, Some("note"));
             assert_pending(&mut peer);
             press(&mut app, KeyCode::Char(' '));
-            press(&mut app, KeyCode::Enter);
+            crate::app::test_support::confirm_interaction(&mut app);
             answer(&mut peer, &["peer-a"], None, None);
             assert_eq!(app.input.text(), "unrelated draft");
             assert!(commands.try_recv().is_err());
@@ -755,7 +768,7 @@ mod tests {
         press(&mut app, KeyCode::End);
         press(&mut app, KeyCode::Tab);
         press(&mut app, KeyCode::Char(' '));
-        press(&mut app, KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         answer(&mut receiver, &["blank-d"], None, None);
     }
 
@@ -799,15 +812,15 @@ mod tests {
             KeyCode::Left,
             KeyCode::Delete,
             KeyCode::Char('\u{4e2d}'),
-            KeyCode::Enter,
         ] {
             press(&mut app, key);
         }
+        crate::app::test_support::confirm_interaction(&mut app);
         answer(&mut receiver, &["edit-b"], Some("Preview B"), Some("\u{4e2d}A\u{e9}\u{1f680}Z"));
         assert_pending(&mut peer);
         assert_eq!(app.input.text(), "draft unchanged");
         press(&mut app, KeyCode::Char(' '));
-        press(&mut app, KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         answer(&mut peer, &["neighbor-a"], None, None);
         assert!(commands.try_recv().is_err());
     }
@@ -825,6 +838,7 @@ mod tests {
         assert_pending(&mut receiver);
         clock.at(55);
         press(&mut app, KeyCode::Char('n'));
+        crate::app::terminal_runtime::present_interaction(&mut app);
         for seconds in [60, 114] {
             tick_idle_timeout(&mut app, clock.at(seconds));
             assert_pending(&mut receiver);
@@ -873,6 +887,7 @@ mod tests {
                 press(&mut app, KeyCode::Tab);
             }
             assert_eq!(app.focus_owner(), crate::app::FocusOwner::Permission);
+            crate::app::terminal_runtime::present_interaction(&mut app);
             tick_idle_timeout(&mut app, clock.at(219));
             assert_pending(&mut receiver);
             tick_idle_timeout(&mut app, clock.at(220));
@@ -926,11 +941,8 @@ mod tests {
                     KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
                 );
             }
-            execute_question_action(
-                &mut app,
-                InteractionAction::Confirm,
-                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-            );
+            crate::app::terminal_runtime::present_interaction(&mut app);
+            crate::app::test_support::press(&mut app, KeyCode::Enter);
             let model::RequestQuestionOutcome::Answered(answer) =
                 rx.try_recv().expect("submitted note").outcome
             else {
@@ -960,13 +972,12 @@ mod tests {
                 ),
                 true,
             );
-            execute_question_action(
+            if !cancel {
+                crate::app::terminal_runtime::present_interaction(&mut app);
+            }
+            crate::app::test_support::press(
                 &mut app,
-                if cancel { InteractionAction::Cancel } else { InteractionAction::Confirm },
-                KeyEvent::new(
-                    if cancel { KeyCode::Esc } else { KeyCode::Enter },
-                    KeyModifiers::NONE,
-                ),
+                if cancel { KeyCode::Esc } else { KeyCode::Enter },
             );
             match rx.try_recv().expect("response").outcome {
                 model::RequestQuestionOutcome::Cancelled => assert!(cancel),

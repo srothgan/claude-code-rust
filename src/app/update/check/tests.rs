@@ -68,15 +68,17 @@ pub(super) fn release_server_body(
 async fn failed_release_request_keeps_the_existing_cache() {
     let (endpoint, server) = release_server("503 Service Unavailable");
     let (_directory, mut app) = fixture(Some(true));
-    settings::record_update_check_result(
-        &mut app.global_settings,
-        env!("CARGO_PKG_VERSION"),
-        "98.0.0",
-        "https://example.invalid/v98.0.0",
-        unix_now_secs().expect("clock") - UPDATE_CHECK_TTL_SECS - 1,
-    );
+    settings::apply_update(&mut app, |s| {
+        settings::record_update_check_result(
+            s,
+            env!("CARGO_PKG_VERSION"),
+            "98.0.0",
+            "https://example.invalid/v98.0.0",
+            unix_now_secs().expect("clock") - UPDATE_CHECK_TTL_SECS - 1,
+        );
+    })
+    .expect("seed expired cache");
     let path = app.global_settings_path.as_deref().expect("settings path");
-    settings::save_global_settings(path, &app.global_settings).expect("seed expired cache");
     let original = std::fs::read(path).expect("saved cache");
     let cached = app.global_settings.updates.last_result.clone();
     let tasks = tokio::task::LocalSet::new();

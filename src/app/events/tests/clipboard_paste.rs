@@ -53,7 +53,7 @@ fn ctrl_v_without_a_clipboard_image_leaves_the_draft_and_transcript_alone() {
     handle_terminal_event(&mut app, ctrl_v(KeyEventKind::Press));
 
     assert_eq!(app.input.text(), "draft");
-    assert!(app.input.image_payloads.is_empty());
+    assert!(app.input.snapshot().images().is_empty());
     assert!(app.transcript.messages().is_empty());
 }
 
@@ -158,8 +158,8 @@ fn clipboard_encoding_and_edge_policy_reads_once_per_accepted_gesture() {
                     if accepted { "\u{e9} [Image #1]suffix" } else { "\u{e9} suffix" }
                 );
             }
-            assert_eq!(app.input.images().len(), 1);
-            assert_two_pixel_attachment(&app.input.images()[0]);
+            assert_eq!(app.input.snapshot().images().len(), 1);
+            assert_two_pixel_attachment(&app.input.snapshot().images()[0]);
             assert!(commands.try_recv().is_err());
             handle_terminal_event(
                 &mut app,
@@ -195,7 +195,7 @@ fn clipboard_encoding_and_edge_policy_reads_once_per_accepted_gesture() {
         app.clipboard_paste = ClipboardImagePaste { trigger, read: forbidden_read };
         handle_terminal_event(&mut app, Event::Key(key));
         assert_eq!(app.input.text(), "untouched");
-        assert!(app.input.images().is_empty());
+        assert!(app.input.snapshot().images().is_empty());
         assert!(commands.try_recv().is_err());
     }
 }
@@ -253,10 +253,10 @@ fn clipboard_images_keep_cursor_association_and_exact_prompt_payloads() {
         assert_prompt_payload(
             commands.try_recv().expect("clipboard Prompt").command,
             expected,
-            if multi { &[false, true] } else { &[false] },
+            if multi { &[true, false] } else { &[false] },
         );
         assert!(app.input.is_empty());
-        assert!(app.input.image_payloads.is_empty());
+        assert!(app.input.snapshot().images().is_empty());
         no_prompt(&mut commands);
         super::handle_client_event(&mut app, super::turn_complete(None));
         no_prompt(&mut commands);
@@ -331,7 +331,7 @@ fn clipboard_failure_preserves_prior_content_and_allows_a_successful_retry() {
         assert_prompt_payload(
             commands.try_recv().expect("retry Prompt").command,
             "dr[Image #2]aft [Image #1]tail",
-            &[false, true],
+            &[true, false],
         );
         assert!(
             matches!(&app.transcript.messages()[0].blocks[0], MessageBlock::Text(t) if t.text == "earlier preserved message")
@@ -365,7 +365,7 @@ async fn fullscreen_clipboard_routing_preserves_the_composer_and_remains_reusabl
     assert_prompt_payload(
         commands.try_recv().expect("post-Config Prompt").command,
         "dr[Image #2]aft [Image #1]tail",
-        &[false, true],
+        &[true, false],
     );
 }
 
@@ -428,15 +428,15 @@ fn clipboard_history_keeps_each_payload_and_survives_a_no_op_edit() {
     handle_terminal_event(&mut app, ctrl_v(KeyEventKind::Press));
     history_key(&mut app, false);
     assert_eq!(app.input.text(), "[Image #1]suffix");
-    assert_eq!(app.input.images().len(), 1);
-    assert_two_pixel_attachment(&app.input.images()[0]);
+    assert_eq!(app.input.snapshot().images().len(), 1);
+    assert_two_pixel_attachment(&app.input.snapshot().images()[0]);
     history_key(&mut app, false);
     assert_eq!(app.input.text(), "suffix");
-    assert!(app.input.images().is_empty());
+    assert!(app.input.snapshot().images().is_empty());
     press(&mut app, KeyCode::Backspace); // At column zero: preserve the redo history.
     history_key(&mut app, true);
     assert_eq!(app.input.text(), "[Image #1]suffix");
-    assert_two_pixel_attachment(&app.input.images()[0]);
+    assert_two_pixel_attachment(&app.input.snapshot().images()[0]);
     history_key(&mut app, true);
     assert_eq!(app.input.text(), "[Image #1][Image #2]suffix");
     press(&mut app, KeyCode::Enter);

@@ -228,6 +228,7 @@ async fn clear_rechecks_the_session_that_replaces_a_saved_one() {
             crate::app::handle_client_event(
                 &mut app,
                 crate::agent::events::ClientEvent::SessionReplaced {
+                    resume: None,
                     session_id: crate::agent::model::SessionId::new("session-2"),
                     cwd,
                     current_model: crate::agent::model::CurrentModel::new(

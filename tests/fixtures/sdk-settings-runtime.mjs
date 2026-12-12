@@ -69,7 +69,7 @@ async function nativeTurn(observe, submitPrompt = true, probeOptions = {}) {
       canUseTool: async () => ({ behavior: "deny", message: "No tools in this fixture" }),
       enableSdkDebug: false,
       enableSpawnDebug: false,
-      sessionIdForLogs: () => "",
+      querySession: () => undefined,
     });
     q = query({
       prompt: submitPrompt ? prompt : input,

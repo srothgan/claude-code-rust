@@ -93,10 +93,6 @@ export {
   updateAvailableCommands,
 } from "./bridge/available_commands.js";
 export {
-  permissionOptionsFromSuggestions,
-  permissionResultFromOutcome,
-} from "./bridge/permissions.js";
-export {
   mapSessionMessagesToUpdates,
   mapSdkSessions,
 } from "./bridge/history.js";
@@ -170,33 +166,35 @@ function userTextPartsFromSessionMessage(message: SessionMessage): UserTextParts
 
 export function rewindTargetsFromSessionMessages(messages: SessionMessage[]): RewindTarget[] {
   const targets: RewindTarget[] = [];
+  const seen = new Set<string>();
   let previousAssistantUuid: string | undefined;
+  let previousUuid: string | undefined;
+  for (const [index, message] of messages.entries()) {
+    const rawUuid = message.uuid;
+    const uuid = typeof rawUuid === "string" ? rawUuid.trim() : "";
+    // A malformed link anywhere invalidates the entire chain, including earlier choices.
+    if (!uuid || seen.has(uuid)) return [];
+    seen.add(uuid);
 
-  messages.forEach((message, index) => {
-    const record = message as unknown as Record<string, unknown>;
-    const uuid = typeof record.uuid === "string" ? record.uuid.trim() : "";
-    if (record.type === "assistant" && uuid) {
+    if (message.type === "assistant") {
       previousAssistantUuid = uuid;
-      return;
+    } else {
+      const text = userTextPartsFromSessionMessage(message);
+      if (text) {
+        targets.push({
+          uuid,
+          first_text: text.firstText,
+          input_text: text.inputText,
+          index,
+          ...(previousAssistantUuid ? { previous_assistant_uuid: previousAssistantUuid } : {}),
+          // The first prompt starts fresh. Every later fork retains the physical predecessor,
+          // including a tool receipt, a system message or another user prompt.
+          ...(targets.length > 0 ? { resume_anchor_uuid: previousUuid } : {}),
+        });
+      }
     }
-    const textParts = userTextPartsFromSessionMessage(message);
-    if (!uuid || !textParts) {
-      return;
-    }
-    const plan = buildRewindConversationPlan(messages, uuid);
-    if (!plan) {
-      return;
-    }
-    targets.push({
-      uuid,
-      first_text: textParts.firstText,
-      input_text: textParts.inputText,
-      index,
-      ...(previousAssistantUuid ? { previous_assistant_uuid: previousAssistantUuid } : {}),
-      ...(plan.resumeSessionAtUuid ? { resume_anchor_uuid: plan.resumeSessionAtUuid } : {}),
-    });
-  });
-
+    previousUuid = uuid;
+  }
   return targets.reverse();
 }
 
@@ -407,93 +405,38 @@ function sanitizeRuntimeReloadCacheImpact(
   };
 }
 
-type ResolvedRewindTarget = {
+export type RewindConversationPlan = {
   inputText: string;
   previousAssistantUuid?: string;
   resumeSessionAtUuid?: string;
   resumeDropsTurnId?: string;
   targetIndex: number;
   retainedMessages: SessionMessage[];
-};
-
-export type RewindConversationPlan = ResolvedRewindTarget & {
   resumeUpdates: ReturnType<typeof mapSessionMessagesToUpdates>;
 };
-
-function resolveRewindTarget(
-  messages: SessionMessage[],
-  targetUserMessageId: string,
-): ResolvedRewindTarget | null {
-  const seenUuids = new Set<string>();
-  for (const message of messages) {
-    const uuid = (message as unknown as Record<string, unknown>).uuid;
-    if (typeof uuid !== "string" || uuid.trim().length === 0 || seenUuids.has(uuid.trim())) {
-      return null;
-    }
-    seenUuids.add(uuid.trim());
-  }
-
-  let previousAssistantUuid: string | undefined;
-  let previousTextUserIndex: number | undefined;
-
-  for (let index = 0; index < messages.length; index += 1) {
-    const message = messages[index];
-    const record = message as unknown as Record<string, unknown>;
-    const uuid = typeof record.uuid === "string" ? record.uuid.trim() : "";
-    if (record.type === "assistant" && uuid) {
-      previousAssistantUuid = uuid;
-      continue;
-    }
-
-    const textParts = userTextPartsFromSessionMessage(message);
-    if (!textParts) {
-      continue;
-    }
-    if (uuid === targetUserMessageId) {
-      const isLatestTextUser = !messages
-        .slice(index + 1)
-        .some((candidate) => userTextPartsFromSessionMessage(candidate) !== undefined);
-      if (previousTextUserIndex !== undefined) {
-        const anchorRecord = messages[index - 1] as unknown as Record<string, unknown>;
-        const resumeSessionAtUuid =
-          typeof anchorRecord.uuid === "string" ? anchorRecord.uuid.trim() : "";
-        if (!resumeSessionAtUuid || index - 1 < previousTextUserIndex) {
-          return null;
-        }
-        return {
-          inputText: textParts.inputText,
-          previousAssistantUuid,
-          resumeSessionAtUuid,
-          ...(isLatestTextUser ? { resumeDropsTurnId: uuid } : {}),
-          targetIndex: index,
-          retainedMessages: messages.slice(0, index),
-        };
-      }
-      return {
-        inputText: textParts.inputText,
-        targetIndex: index,
-        retainedMessages: [],
-      };
-    }
-    if (uuid) {
-      previousTextUserIndex = index;
-    }
-  }
-
-  return null;
-}
 
 export function buildRewindConversationPlan(
   messages: SessionMessage[],
   targetUserMessageId: string,
 ): RewindConversationPlan | null {
-  const resolved = resolveRewindTarget(messages, targetUserMessageId);
-  if (!resolved) {
-    return null;
-  }
+  // Revalidate the freshly loaded history. A listing may predate another turn.
+  const targets = rewindTargetsFromSessionMessages(messages);
+  const target = targets.find((entry) => entry.uuid === targetUserMessageId);
+  if (!target) return null;
+  const anchor = target.resume_anchor_uuid;
+  const retainedMessages = anchor ? messages.slice(0, target.index) : [];
   return {
-    ...resolved,
-    resumeUpdates: mapSessionMessagesToUpdates(resolved.retainedMessages),
+    inputText: target.input_text,
+    targetIndex: target.index,
+    ...(anchor
+      ? {
+          previousAssistantUuid: target.previous_assistant_uuid,
+          resumeSessionAtUuid: anchor,
+          ...(target === targets[0] ? { resumeDropsTurnId: target.uuid } : {}),
+        }
+      : {}),
+    retainedMessages,
+    resumeUpdates: mapSessionMessagesToUpdates(retainedMessages),
   };
 }
 
@@ -902,6 +845,7 @@ async function handleCommand(command: BridgeCommand, requestId?: string): Promis
   }
 
   switch (command.command) {
+    case "list_sessions":
     case "initialize":
     case "create_session":
     case "resume_session":
@@ -1050,7 +994,23 @@ export function scheduleBridgeCommand(
     parsed.command,
     async () => {
       try {
-        await handleCommand(parsed.command, parsed.requestId);
+        const command = parsed.command;
+        if (
+          command.command === "cancel_turn" &&
+          command.message_uuid &&
+          scheduler.withdrawPrompt(command.session_id, command.message_uuid)
+        ) {
+          writeEvent(
+            {
+              event: "turn_interrupt_receipt",
+              session_id: command.session_id,
+              withdrawn: command.message_uuid,
+            },
+            parsed.requestId,
+          );
+          return;
+        }
+        await handleCommand(command, parsed.requestId);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         bridgeLogger.error({

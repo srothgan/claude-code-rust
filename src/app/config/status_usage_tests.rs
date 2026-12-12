@@ -87,7 +87,11 @@ fn name(app: &mut App) -> String {
     rendered(app).iter().find_map(|row| row.strip_prefix("Session name:")).unwrap().trim().into()
 }
 
-fn acknowledge(app: &mut App, title: Option<&str>) {
+fn acknowledge(app: &mut App, request_id: String, title: Option<&str>) {
+    crate::app::handle_client_event(
+        app,
+        ClientEvent::SessionTitleResult { session_id: "session-1".into(), request_id, error: None },
+    );
     crate::app::handle_client_event(
         app,
         ClientEvent::SessionUpdate {
@@ -97,18 +101,16 @@ fn acknowledge(app: &mut App, title: Option<&str>) {
     );
     crate::app::handle_client_event(
         app,
-        ClientEvent::SessionsListed {
-            sessions: vec![crate::agent::types::SessionListEntry {
-                session_id: "session-1".into(),
-                summary: "Listed summary".into(),
-                last_modified_ms: 1,
-                file_size_bytes: 2,
-                cwd: Some("project-a".into()),
-                git_branch: None,
-                custom_title: title.map(Into::into),
-                first_prompt: Some("First request".into()),
-            }],
-        },
+        ClientEvent::SessionListing(Ok(vec![crate::agent::types::SessionListEntry {
+            session_id: "session-1".into(),
+            summary: "Listed summary".into(),
+            last_modified_ms: 1,
+            file_size_bytes: 2,
+            cwd: Some("project-a".into()),
+            git_branch: None,
+            custom_title: title.map(Into::into),
+            first_prompt: Some("First request".into()),
+        }])),
     );
 }
 
@@ -136,7 +138,9 @@ async fn rename_trims_named_or_empty_drafts_and_waits_for_acknowledgement() {
         key(&mut app, KeyCode::Char('r'));
         draft(&mut app, input);
         key(&mut app, KeyCode::Enter);
-        assert_eq!(commands.try_recv().unwrap().command, rename(expected.unwrap_or("")));
+        let command = commands.try_recv().unwrap();
+        assert_eq!(command.command, rename(expected.unwrap_or("")));
+        let request_id = command.request_id.expect("correlated title change");
         assert_eq!(app.config.session_rename_overlay().unwrap().draft, input);
         key(&mut app, KeyCode::Enter);
         key(&mut app, KeyCode::Char('x'));
@@ -144,7 +148,33 @@ async fn rename_trims_named_or_empty_drafts_and_waits_for_acknowledgement() {
         assert!(commands.try_recv().is_err());
         assert_eq!(app.config.session_rename_overlay().unwrap().draft, input);
         assert_eq!(app.active_session_custom_title(), Some("Live title"));
-        acknowledge(&mut app, expected);
+        crate::app::handle_client_event(&mut app, ClientEvent::SessionListing(Ok(vec![])));
+        assert!(app.config.session_rename_in_flight());
+        let failed = crate::app::connect::dispatch_test_event(serde_json::json!({
+            "event": "session_title_result",
+            "session_id": "session-1",
+            "request_id": request_id,
+            "error": "read only"
+        }))
+        .await;
+        crate::app::handle_client_event(&mut app, failed);
+        assert_eq!(app.config.session_rename_overlay().unwrap().draft, input);
+        assert!(!app.config.session_rename_in_flight());
+        assert!(rendered(&mut app).iter().any(|row| row.contains("read only")));
+        key(&mut app, KeyCode::Enter);
+        let retry = commands.try_recv().unwrap();
+        assert_eq!(retry.command, rename(expected.unwrap_or("")));
+        assert_ne!(retry.request_id.as_deref(), Some(request_id.as_str()));
+        crate::app::handle_client_event(
+            &mut app,
+            ClientEvent::SessionTitleResult {
+                session_id: "session-1".into(),
+                request_id,
+                error: None,
+            },
+        );
+        assert!(app.config.session_rename_in_flight());
+        acknowledge(&mut app, retry.request_id.unwrap(), expected);
         assert!(app.config.overlay.is_none());
         assert!(app.config.pending_session_title_change.is_none());
         assert_eq!(app.session_runtime.session_title.as_deref(), expected);
@@ -264,11 +294,12 @@ async fn title_operations_exclude_each_other_until_completion_then_allow_retry()
     save(&root, "project-a");
     let (mut app, mut commands) = fixture(&root);
     key(&mut app, KeyCode::Char('g'));
-    assert_eq!(commands.try_recv().unwrap().command, generate("Live title"));
+    let generation = commands.try_recv().unwrap();
+    assert_eq!(generation.command, generate("Live title"));
     key(&mut app, KeyCode::Char('r'));
     key(&mut app, KeyCode::Enter);
     assert!(commands.try_recv().is_err());
-    acknowledge(&mut app, Some("Generated title"));
+    acknowledge(&mut app, generation.request_id.unwrap(), Some("Generated title"));
     key(&mut app, KeyCode::Esc);
     // Esc may close the retained rename dialog; return to Status through its entry point.
     open_tab(&mut app, ConfigTab::Status).unwrap();
@@ -279,12 +310,13 @@ async fn title_operations_exclude_each_other_until_completion_then_allow_retry()
     key(&mut app, KeyCode::Char('r'));
     draft(&mut app, "After generation");
     key(&mut app, KeyCode::Enter);
-    assert_eq!(commands.try_recv().unwrap().command, rename("After generation"));
+    let rename_request = commands.try_recv().unwrap();
+    assert_eq!(rename_request.command, rename("After generation"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('g'));
     assert!(commands.try_recv().is_err());
     assert_eq!(app.active_session_custom_title(), Some("Generated title"));
-    acknowledge(&mut app, Some("After generation"));
+    acknowledge(&mut app, rename_request.request_id.unwrap(), Some("After generation"));
     key(&mut app, KeyCode::Char('g'));
     assert_eq!(commands.try_recv().unwrap().command, generate("After generation"));
     assert!(commands.try_recv().is_err());

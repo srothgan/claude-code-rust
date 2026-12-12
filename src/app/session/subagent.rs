@@ -202,7 +202,7 @@ pub fn confirm_selection(app: &mut App) {
         return;
     };
 
-    let mut lines = app.input.lines().to_vec();
+    let lines = app.input.lines();
     let Some(line) = lines.get(subagent.trigger_row) else {
         if app.mention.is_none() && app.slash.visible().is_none() {
             app.release_focus_target(FocusTarget::Mention);
@@ -221,21 +221,16 @@ pub fn confirm_selection(app: &mut App) {
     let token_end = (subagent.trigger_col + 1..chars.len())
         .find(|&i| chars[i].is_whitespace())
         .unwrap_or(chars.len());
-    let before: String = chars[..subagent.trigger_col].iter().collect();
     let after: String = chars[token_end..].iter().collect();
     let replacement = if after.is_empty() {
         format!("&{} ", candidate.name)
     } else {
         format!("&{}", candidate.name)
     };
-    let new_line = format!("{before}{replacement}{after}");
-    let new_cursor_col = subagent.trigger_col + replacement.chars().count();
-    let new_line_len = new_line.chars().count();
-    lines[subagent.trigger_row] = new_line;
-    app.input.replace_lines_and_cursor(
-        lines,
-        subagent.trigger_row,
-        new_cursor_col.min(new_line_len),
+    app.input.replace_text(
+        (subagent.trigger_row, subagent.trigger_col),
+        (subagent.trigger_row, token_end),
+        &replacement,
     );
 
     sync_with_cursor(app);

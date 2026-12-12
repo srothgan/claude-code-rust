@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::app::platform::clipboard_image::ImageAttachment;
+use crate::app::input::InputSnapshot;
 use std::collections::VecDeque;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,18 +18,18 @@ pub struct PendingUserMessage {
     pub uuid: String,
     pub(crate) timestamp: Option<crate::app::presentation::MessageTimestamp>,
     pub text: String,
-    pub images: Vec<ImageAttachment>,
+    pub(crate) draft: InputSnapshot,
     pub state: PendingUserMessageState,
 }
 
 impl PendingUserMessage {
     #[must_use]
-    pub fn sending(uuid: String, text: String, images: Vec<ImageAttachment>) -> Self {
+    pub fn sending(uuid: String, draft: InputSnapshot) -> Self {
         Self {
             timestamp: Some(crate::app::presentation::MessageTimestamp::observed()),
             uuid,
-            text,
-            images,
+            text: draft.text(),
+            draft,
             state: PendingUserMessageState::Sending,
         }
     }
@@ -42,13 +42,14 @@ impl PendingUserMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingUserMessageInsertError {
-    AtCapacity(PendingUserMessage),
-    DuplicateUuid(PendingUserMessage),
+    AtCapacity,
+    DuplicateUuid,
 }
 
 #[derive(Debug, Default)]
 pub struct PendingUserMessages {
     items: VecDeque<PendingUserMessage>,
+    pub(crate) recovered: VecDeque<InputSnapshot>,
 }
 
 impl PendingUserMessages {
@@ -79,15 +80,16 @@ impl PendingUserMessages {
     pub fn try_push_sending(
         &mut self,
         message: PendingUserMessage,
-    ) -> Result<(), PendingUserMessageInsertError> {
+    ) -> Result<&PendingUserMessage, PendingUserMessageInsertError> {
         if self.items.len() >= Self::CAPACITY {
-            return Err(PendingUserMessageInsertError::AtCapacity(message));
+            return Err(PendingUserMessageInsertError::AtCapacity);
         }
         if self.items.iter().any(|pending| pending.uuid == message.uuid) {
-            return Err(PendingUserMessageInsertError::DuplicateUuid(message));
+            return Err(PendingUserMessageInsertError::DuplicateUuid);
         }
+        let index = self.items.len();
         self.items.push_back(message);
-        Ok(())
+        Ok(&self.items[index])
     }
 
     pub fn mark_queued(&mut self, uuid: &str) -> bool {
@@ -194,6 +196,7 @@ impl PendingUserMessages {
         matched
     }
 
+    /// Saved drafts are user input and survive a connection replacement.
     pub fn clear(&mut self) {
         self.items.clear();
     }

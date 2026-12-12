@@ -74,6 +74,8 @@ pub struct RecentSessionInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SessionPickerState {
+    pub listing_error: Option<String>,
+    pub selection_error: Option<String>,
     /// Search text for session titles, IDs, and branch names.
     pub query: String,
     /// Index of the currently highlighted session in the filtered results.

@@ -72,7 +72,7 @@ const {
 } = await import("./bridge/session_lifecycle.js");
 const { dispatchSideQuestion, closeSideQuestions } = await import("./bridge/side_questions.js");
 const { emitAuthRequired } = await import("./bridge/error_classification.js");
-const { emitConnectEvent, emitSessionUpdate, replaceProtocolEventWriter, writeEvent } =
+const { emitConnectEvent, emitSessionUpdate, queryOwner, replaceProtocolEventWriter, writeEvent } =
   await import("./bridge/events.js");
 const { emitToolCall, emitToolProgressUpdate, emitToolResultUpdate } = await import(
   "./bridge/tool_calls.js"
@@ -476,7 +476,8 @@ test("late initialization success cannot reconnect or commit after startup failu
               startup_failure_reason: "proxy_invalid",
               errors: ["SAFE-ORIGINAL-PROXY-CAUSE"],
             } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
-            await boundedBridgeTask(published.promise);
+            if (deferred) await boundedBridgeTask(session.queryConsumerTask!);
+            else await boundedBridgeTask(published.promise);
             initialized.resolve(result);
             releaseRead.resolve();
             input.close();
@@ -498,6 +499,10 @@ test("late initialization success cannot reconnect or commit after startup failu
           if (event.event === "connection_failed") published.resolve();
         },
       );
+      if (deferred) {
+        assert.deepEqual(events, []);
+        continue;
+      }
       assert.equal(events.length, 1);
       assert.equal(events[0]?.event, "connection_failed");
       assert.equal(events[0]?.request_id, "late-success-request");
@@ -4473,6 +4478,7 @@ test("parsed rewind-target requests use active or saved directories and distingu
     assert.equal(lists.length, key === "active" ? 0 : 1);
     for (const call of lists) {
       assert.equal(call.options.dir, result.dirs.listing);
+      assert.equal(call.options.limit, undefined);
       assert.equal(call.options.includeProgrammatic, true);
       assert.equal(call.options.includeWorktrees, true);
     }
@@ -4927,6 +4933,73 @@ test("rewindTargetsFromSessionMessages filters user text messages with UUIDs", (
       index: 0,
     },
   ]);
+});
+
+test("rewind discovery keeps physical anchors distinct from assistant and text turns", () => {
+  const messages = [
+    { type: "assistant", uuid: "intro", message: { role: "assistant", content: "welcome" } },
+    { type: "user", uuid: "image", message: { role: "user", content: [{ type: "image" }] } },
+    { type: "user", uuid: " first ", message: { role: "user", content: " one\n line " } },
+    { type: "user", uuid: "second", message: { role: "user", content: "two" } },
+    { type: "assistant", uuid: " reply ", message: { role: "assistant", content: "reply" } },
+    { type: "system", uuid: " marker " },
+    { type: "user", uuid: "third", message: { role: "user", content: "three" } },
+    {
+      type: "user",
+      uuid: "receipt",
+      message: { role: "user", content: [{ type: "tool_result" }] },
+    },
+  ] as unknown as SessionMessage[];
+  assert.deepEqual(rewindTargetsFromSessionMessages(messages), [
+    {
+      uuid: "third",
+      index: 6,
+      first_text: "three",
+      input_text: "three",
+      previous_assistant_uuid: "reply",
+      resume_anchor_uuid: "marker",
+    },
+    {
+      uuid: "second",
+      index: 3,
+      first_text: "two",
+      input_text: "two",
+      previous_assistant_uuid: "intro",
+      resume_anchor_uuid: "first",
+    },
+    {
+      uuid: "first",
+      index: 2,
+      first_text: "one line",
+      input_text: " one\n line ",
+      previous_assistant_uuid: "intro",
+    },
+  ]);
+  assert.deepEqual(buildRewindConversationPlan(messages, "first")?.retainedMessages, []);
+  assert.equal(buildRewindConversationPlan(messages, "second")?.resumeDropsTurnId, undefined);
+  assert.equal(buildRewindConversationPlan(messages, "third")?.resumeDropsTurnId, "third");
+  for (const uuid of [" reply ", " ", undefined, 7]) {
+    const changed = [...messages, { type: "system", uuid }] as unknown as SessionMessage[];
+    assert.deepEqual(rewindTargetsFromSessionMessages(changed), []);
+    assert.equal(buildRewindConversationPlan(changed, "third"), null);
+  }
+});
+
+test("rewind listing bounds UUID reads and never projects earlier replies", () => {
+  let reads = 0;
+  const messages = Array.from({ length: 200 }, (_, index) => ({
+    type: index % 2 === 0 ? "user" : "assistant",
+    get uuid() {
+      reads += 1;
+      return String(index);
+    },
+    get message() {
+      assert.equal(index % 2, 0, "discovery must not replay assistant payloads");
+      return { role: "user", content: "input" };
+    },
+  })) as unknown as SessionMessage[];
+  assert.equal(rewindTargetsFromSessionMessages(messages).length, 100);
+  assert.ok(reads <= messages.length * 3, `read ${reads} UUIDs for ${messages.length} messages`);
 });
 
 test("rewind plans retain exact earlier source associations and distinguish previous replies from the true chain anchor", () => {
@@ -5436,7 +5509,7 @@ test("query launch options preserve distinct fresh, resumed and forked identitie
         canUseTool,
         enableSdkDebug: false,
         enableSpawnDebug: false,
-        sessionIdForLogs: () => "new-provisional-id",
+        querySession: () => undefined,
       });
       assert.equal(options.cwd, "C:/work/project with spaces");
       assert.equal(options.resume, row.resume);
@@ -5539,9 +5612,149 @@ test("send now requires advertised native support and correlates only the guarde
   }
 });
 
+test("SDK idle observations and terminal results retain their independent delivery order", async () => {
+  for (const idleFirst of [true, false]) {
+    await withCommandTargets(async (target) => {
+      const scheduler = new BridgeCommandScheduler();
+      const session_id = target.sessionId;
+      const events = await captureBridgeEventsAsync(async () => {
+        await scheduleBridgeCommand(scheduler, {
+          command: {
+            command: "prompt",
+            session_id,
+            message_uuid: "question",
+            chunks: [{ kind: "text", value: "test" }],
+          },
+        });
+        const input = target.input[Symbol.asyncIterator]();
+        assert.equal((await input.next()).value.uuid, "question");
+        const idle = { type: "system", subtype: "session_state_changed", state: "idle" };
+        const result = { type: "result", subtype: "success" };
+        for (const frame of idleFirst ? [idle, result] : [result, idle]) {
+          handleSdkMessage(
+            target,
+            frame as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage,
+          );
+        }
+      });
+      const order = events.flatMap((event) => {
+        if (event.event === "turn_complete") return ["result"];
+        if (event.event === "user_message_started") return [event.message_uuid];
+        if ((event.update as { state?: string } | undefined)?.state === "idle") return ["idle"];
+        return [];
+      });
+      assert.deepEqual(
+        order,
+        idleFirst ? ["idle", "question", "result"] : ["question", "result", "idle"],
+      );
+    });
+  }
+});
+
+test("targeted cancellation withdraws only bridge-owned input and never interrupts a later execution", async () => {
+  for (const boundary of ["blocked", "buffered", "waiting-reader", "read"]) {
+    await withCommandTargets(async (target) => {
+      const scheduler = new BridgeCommandScheduler();
+      const release = bridgeDeferred<void>();
+      const session_id = target.sessionId;
+      let interrupts = 0;
+      target.query = {
+        close: () => {},
+        interrupt: async () => {
+          interrupts++;
+          return { still_queued: [] };
+        },
+      } as unknown as SessionState["query"];
+      const prompt = (message_uuid: string) =>
+        scheduleBridgeCommand(scheduler, {
+          command: {
+            command: "prompt",
+            session_id,
+            message_uuid,
+            chunks: [{ kind: "text", value: message_uuid }],
+          },
+        });
+      const cancel = (requestId: string) =>
+        scheduleBridgeCommand(
+          scheduler,
+          parseCommandEnvelope(
+            JSON.stringify({
+              command: "cancel_turn",
+              session_id,
+              message_uuid: "target",
+              request_id: requestId,
+            }),
+          ),
+        );
+      const input = target.input[Symbol.asyncIterator]();
+      const events = await captureBridgeEventsAsync(async () => {
+        try {
+          if (boundary === "blocked")
+            scheduler.schedule(
+              { command: "set_model", session_id, model: "hold" },
+              () => release.promise,
+            );
+          const waiting = boundary === "waiting-reader" ? input.next() : undefined;
+          const first = prompt("target");
+          if (boundary !== "blocked") await first;
+          if (boundary === "read" || waiting) {
+            assert.equal((await (waiting ?? input.next())).value.uuid, "target");
+          }
+          const later = prompt("later");
+          await boundedBridgeTask(cancel("stop")!);
+          release.resolve();
+          await Promise.all([first, later]);
+          assert.equal((await boundedBridgeTask(input.next())).value.uuid, "later");
+          handleSdkMessage(target, {
+            type: "command_lifecycle",
+            state: "started",
+            command_uuid: "later",
+          } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+          await cancel("late");
+          handleResultMessage(target, {
+            type: "result",
+            subtype: "success",
+            user_message_uuid: "target",
+          });
+          handleResultMessage(target, {
+            type: "result",
+            subtype: "success",
+            user_message_uuid: "later",
+          });
+          target.input.close();
+          assert.equal((await input.next()).done, true);
+        } finally {
+          release.resolve();
+          await scheduler.whenIdle();
+        }
+      });
+      const withdrawn = boundary === "blocked" || boundary === "buffered";
+      assert.equal(interrupts, withdrawn ? 0 : 1, boundary);
+      assert.deepEqual(
+        events.filter((e) => e.request_id === "stop"),
+        [
+          {
+            event: "turn_interrupt_receipt",
+            session_id,
+            request_id: "stop",
+            ...(withdrawn ? { withdrawn: "target" } : { still_queued: [] }),
+          },
+        ],
+      );
+      assert.equal(typeof events.find((e) => e.request_id === "late")?.error, "string");
+      assert.equal(events.filter((e) => e.event === "turn_complete").length, 1);
+      assert.equal(
+        events.filter((e) => e.event === "user_message_queued" && e.message_uuid === "later")
+          .length,
+        1,
+      );
+    });
+  }
+});
+
 test("scheduled interrupts wait for the target native receipt and preserve exact queued identities without touching a sibling", async () => {
   for (const row of [
-    { receipt: undefined, expected: [] },
+    { receipt: undefined, expected: undefined },
     { receipt: { still_queued: [] }, expected: [] },
     {
       receipt: { still_queued: ["queued-first", 7, null, "queued-second"] },
@@ -5605,7 +5818,7 @@ test("scheduled interrupts wait for the target native receipt and preserve exact
           event: "turn_interrupt_receipt",
           session_id: target.sessionId,
           request_id: "interrupt-target-request",
-          still_queued: row.expected,
+          ...(row.expected ? { still_queued: row.expected } : {}),
         },
       ]);
       assert.equal(targetCalls, 1);
@@ -5621,10 +5834,10 @@ test("scheduled interrupts wait for the target native receipt and preserve exact
         await scheduleBridgeCommand(scheduler, parsed);
       });
       assert.equal(unknown.length, 1);
-      assert.equal(unknown[0]?.event, "slash_error");
+      assert.equal(unknown[0]?.event, "turn_interrupt_receipt");
       assert.equal(unknown[0]?.session_id, "unknown-interrupt-session");
       assert.equal(unknown[0]?.request_id, "unknown-interrupt-request");
-      assert.match(String(unknown[0]?.message), /unknown session/i);
+      assert.match(String(unknown[0]?.error), /unknown session/i);
       assert.equal(targetCalls, 1);
       assert.equal(siblingCalls, 0);
     });
@@ -5662,10 +5875,10 @@ test("a failed scheduled native interrupt reports an operation error and the sam
       await boundedBridgeTask(scheduler.whenIdle());
     });
     assert.equal(failed.length, 1);
-    assert.equal(failed[0]?.event, "slash_error");
+    assert.equal(failed[0]?.event, "turn_interrupt_receipt");
     assert.equal(failed[0]?.request_id, "failed-interrupt-request");
     assert.equal(failed[0]?.session_id, target.sessionId);
-    assert.match(String(failed[0]?.message), /OWNED-INTERRUPT-CAUSE/);
+    assert.match(String(failed[0]?.error), /OWNED-INTERRUPT-CAUSE/);
     const retried = await captureBridgeEventsAsync(async () => {
       const parsed = parseCommandEnvelope(
         JSON.stringify({
@@ -5709,7 +5922,7 @@ function spawnOwnedBridgeChild(
     canUseTool: async () => ({ behavior: "deny", message: "Independent unused permission" }),
     enableSdkDebug: false,
     enableSpawnDebug: false,
-    sessionIdForLogs: () => "owned-spawn-fixture",
+    querySession: () => undefined,
   });
   const child = options.spawnClaudeCodeProcess({
     command: config.command ?? process.execPath,
@@ -13660,7 +13873,7 @@ type PermissionAuditRow = {
     request: {
       tool_call: { tool_call_id: string; raw_input: unknown };
       display?: unknown;
-      options: Array<{ option_id: string; kind: string; name: string }>;
+      options: Array<{ option_id: string; kind: string; name: string; description?: string }>;
     };
   };
   result: {
@@ -13784,6 +13997,12 @@ test("installed ordinary permission requests advertise their actual SDK suggesti
       if (option.option_id === "allow_session") assert.match(option.name, /session/i);
       if (option.option_id === "allow_always")
         assert.match(option.name, /always|persist|permanent/i);
+      if (option.option_id === "allow_once" || option.option_id === "reject_once") {
+        assert.equal(option.description, undefined);
+      }
+      if (row.name === "suppressed-mixed" && option.option_id === "allow_session") {
+        assert.equal(option.description, "cliArg · addRules allow · Write(/owned/cli/**)");
+      }
     }
     assertNativePermission(row, true);
     assert.equal(row.result.updatedPermissions, undefined);
@@ -13829,6 +14048,23 @@ test("offered session and persistent grants preserve independent SDK multi-tool 
       cwd: "/owned/project",
     });
     assert.deepEqual(row.result.updatedPermissions, expected[row.name], row.name);
+    const descriptions = row.request.request.options
+      .filter((option) => option.description !== undefined)
+      .map((option) => [option.option_id, option.description]);
+    const session = ["allow_session", "session · addRules allow · Write(/owned/project/**)"];
+    const persistent = [
+      "allow_always",
+      "projectSettings · addRules allow · Bash(git status:*), Read(/owned/shared/**)",
+    ];
+    const fallback = ["allow_always", "localSettings · addRules allow · Bash (all uses)"];
+    const scopes: Record<string, string[][]> = {
+      session: [session],
+      persistent: [persistent],
+      "mixed-session": [session, persistent],
+      "mixed-persistent": [session, persistent],
+      "reachable-fallback": [fallback],
+    };
+    assert.deepEqual(descriptions, scopes[row.name], row.name);
   }
 });
 
@@ -14606,7 +14842,7 @@ test("the pinned SDK forwards named options unchanged through the host to a real
       claudeCodeExecutable: fixture,
       enableSdkDebug: false,
       enableSpawnDebug: false,
-      sessionIdForLogs: () => session.sessionId,
+      querySession: () => session,
     });
     let generated: string[] | undefined;
     const sdkQuery = query({
@@ -14727,7 +14963,7 @@ test("pinned SDK preserves supplied citations and the host delivers streamed and
     claudeCodeExecutable: fixture,
     enableSdkDebug: false,
     enableSpawnDebug: false,
-    sessionIdForLogs: () => session.sessionId,
+    querySession: () => session,
   });
   const sdkQuery = query({
     prompt: "COMPAT-CITATIONS",
@@ -15556,7 +15792,6 @@ function guardedCandidate() {
       }
     },
   });
-  sessions.set(session.sessionId, session);
   return {
     session,
     fixture,
@@ -15667,16 +15902,18 @@ test("a genuinely fenced deferred candidate commits its final identity before ea
           startSessionTasks(candidate.session);
           admission = awaitSessionInitialization(candidate.session);
           await boundedBridgeTask(candidate.fenceEntered.promise);
-          emitSessionUpdate(
-            provisionalId,
-            { type: "session_status_update", status: "idle" },
-            "buffered-status-request",
-          );
-          writeEvent(
-            { event: "runtime_reload_completed", session_id: provisionalId, error_count: 3 },
-            "buffered-reload-request",
-          );
-          emitAuthRequired(candidate.session, "INDEPENDENT-DEFERRED-LOGIN-GUIDANCE");
+          queryOwner.run(candidate.session, () => {
+            emitSessionUpdate(
+              provisionalId,
+              { type: "session_status_update", status: "idle" },
+              "buffered-status-request",
+            );
+            writeEvent(
+              { event: "runtime_reload_completed", session_id: provisionalId, error_count: 3 },
+              "buffered-reload-request",
+            );
+            emitAuthRequired(candidate.session, "INDEPENDENT-DEFERRED-LOGIN-GUIDANCE");
+          });
           emitSessionUpdate(
             peer.sessionId,
             { type: "session_status_update", status: "requesting" },
@@ -16325,7 +16562,7 @@ function userDialogHandlerForTest(): NonNullable<Options["onUserDialog"]> {
     canUseTool: async () => ({ behavior: "deny", message: "not used" }),
     enableSdkDebug: false,
     enableSpawnDebug: false,
-    sessionIdForLogs: () => "session-dialog",
+    querySession: () => sessions.get("session-dialog"),
   });
   assert.deepEqual(options.supportedDialogKinds, ["refusal_fallback_prompt"]);
   const handler = options.onUserDialog;
@@ -16477,7 +16714,7 @@ function interactionCallbacks(session: SessionState) {
     canUseTool: async () => ({ behavior: "deny", message: "unused" }),
     enableSdkDebug: false,
     enableSpawnDebug: false,
-    sessionIdForLogs: () => session.sessionId,
+    querySession: () => session,
   });
   assert.ok(options.onUserDialog);
   assert.ok(options.onElicitation);
@@ -16799,7 +17036,7 @@ test("query options forward explicit checkpoint overrides and saved defaults whi
         canUseTool: async () => ({ behavior: "deny", message: "unused" }),
         enableSdkDebug: false,
         enableSpawnDebug: false,
-        sessionIdForLogs: () => row.name,
+        querySession: () => undefined,
       });
       assert.equal(options.enableFileCheckpointing, row.checkpoint, row.name);
       assert.equal(options.includeHookEvents, true);
