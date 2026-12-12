@@ -996,6 +996,11 @@ export type BridgeCommand =
       question: string;
     }
   | {
+      command: "send_queued_now";
+      session_id: string;
+      message_uuid: string;
+    }
+  | {
       command: "cancel_turn";
       session_id: string;
     }
@@ -1292,6 +1297,18 @@ export type BridgeEvent =
       event: "mcp_set_servers_result";
       session_id: string;
       result: McpSetServersResult;
+    }
+  | {
+      event: "queued_send_status";
+      session_id: string;
+      message_uuid: string;
+      status:
+        | "available"
+        | "stopped"
+        | "delivering"
+        | "nothing_waiting"
+        | "unavailable"
+        | "unknown";
     }
   | {
       event: "user_message_queued";

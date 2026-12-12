@@ -672,6 +672,7 @@ readline
         if (active) {
           pending.push(message.message_uuid);
           send({ event: 'user_message_queued', session_id: SESSION, message_uuid: message.message_uuid });
+          if (SCENARIO === 'hold-send-now') send({ event: 'queued_send_status', session_id: SESSION, message_uuid: message.message_uuid, status: 'available' });
         } else streamReply(message.message_uuid);
         break;
       case 'get_mcp_snapshot':
@@ -771,6 +772,14 @@ readline
       }
       case 'rename_session':
         renameSession(message);
+        break;
+      case 'send_queued_now':
+        if (SCENARIO === 'hold-send-now' && active && pending.includes(message.message_uuid)) {
+          send({ event: 'queued_send_status', session_id: SESSION, message_uuid: message.message_uuid, request_id: message.request_id, status: 'stopped' });
+          // One start for the last UUID represents the entire saved batch.
+          pending.splice(0, pending.length - 1);
+          finish({ event: 'turn_error', session_id: SESSION, message: 'Interrupted fixture turn' });
+        }
         break;
       case 'cancel_turn':
         send({ event: 'turn_interrupt_receipt', session_id: SESSION, still_queued: pending.slice(), request_id: message.request_id });

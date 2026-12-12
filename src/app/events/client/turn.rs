@@ -26,6 +26,9 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
         ClientEvent::InteractionCancelled { session_id: _, interaction_id } => {
             crate::app::inline_interactions::cancel_pending_interaction(app, &interaction_id);
         }
+        ClientEvent::QueuedSendStatus { message_uuid, request_id, status, .. } => {
+            turn::handle_queued_send_status(app, &message_uuid, request_id.as_deref(), status);
+        }
         ClientEvent::UserMessageQueued { session_id: _, message_uuid } => {
             turn::handle_user_message_queued_event(app, &message_uuid);
         }

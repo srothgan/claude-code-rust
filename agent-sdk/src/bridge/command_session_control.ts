@@ -10,7 +10,7 @@ import {
   beginSessionModeRead,
   observeSessionMode,
 } from "./commands.js";
-import { dispatchCancelTurnCommand } from "./command_dispatch.js";
+import { dispatchCancelTurnCommand, dispatchSendQueuedNow } from "./command_dispatch.js";
 import { beginFastModeRead, emitFastModeUpdate } from "./error_classification.js";
 import { emitSessionUpdate, slashError, writeEvent } from "./events.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
@@ -49,6 +49,7 @@ type SessionControlCommand = Extract<
   {
     command:
       | "prompt"
+      | "send_queued_now"
       | "cancel_turn"
       | "set_model"
       | "set_mode"
@@ -92,6 +93,9 @@ export async function handleSessionControlCommand(
   switch (command.command) {
     case "prompt":
       handlePrompt(command, requestId, deps);
+      return;
+    case "send_queued_now":
+      await dispatchSendQueuedNow(command, sessionById(command.session_id), requestId);
       return;
     case "cancel_turn":
       await dispatchCancelTurnCommand(command, {

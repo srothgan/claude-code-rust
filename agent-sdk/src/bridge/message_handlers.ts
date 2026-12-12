@@ -1,3 +1,4 @@
+import { queuedSender } from "./command_dispatch.js";
 import {
   observeMainAgentStream,
   resetMainAgentActivity,
@@ -1608,6 +1609,15 @@ function handleCommandLifecycleMessage(
 ): void {
   const state = trimmedStringField(message, "state");
   const commandUuid = trimmedStringField(message, "command_uuid");
+  if (state === "queued" && commandUuid && queuedSender(session)) {
+    writeEvent({
+      event: "queued_send_status",
+      session_id: session.sessionId,
+      message_uuid: commandUuid,
+      status: "available",
+    });
+    return;
+  }
   if (state !== "started") {
     return;
   }

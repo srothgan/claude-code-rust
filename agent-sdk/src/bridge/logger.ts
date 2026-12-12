@@ -134,6 +134,7 @@ function commandSessionId(command: BridgeCommand): string | undefined {
     case "resume_session_at":
     case "prompt":
     case "side_question":
+    case "send_queued_now":
     case "cancel_turn":
     case "set_model":
     case "set_mode":
@@ -189,6 +190,7 @@ function commandToolCallId(command: BridgeCommand): string | undefined {
     case "resume_session_at":
     case "prompt":
     case "side_question":
+    case "send_queued_now":
     case "cancel_turn":
     case "set_model":
     case "set_mode":
@@ -244,6 +246,7 @@ function eventToolCallId(event: BridgeEvent): string | undefined {
     case "mcp_auth_redirect":
     case "mcp_operation_error":
     case "mcp_set_servers_result":
+    case "queued_send_status":
     case "user_message_queued":
     case "user_message_started":
     case "user_message_rejected":
@@ -342,6 +345,7 @@ function protocolEventLevel(event: BridgeEvent): LogLevel {
     case "skills_and_styles_reloaded":
     case "skills_and_styles_reload_expired":
     case "mcp_set_servers_result":
+    case "queued_send_status":
     case "user_message_queued":
     case "user_message_rejected":
     case "turn_interrupt_receipt":

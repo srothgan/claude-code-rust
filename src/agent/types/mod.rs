@@ -18,6 +18,17 @@ pub use super::model::{
     WebFetchArtifactReadMetadata, WebFetchOutputMetadata,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueuedSendStatus {
+    Available,
+    Stopped,
+    Delivering,
+    NothingWaiting,
+    Unavailable,
+    Unknown,
+}
+
 /// Startup reasons are an open SDK vocabulary; unknown tokens must survive the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartupFailure {

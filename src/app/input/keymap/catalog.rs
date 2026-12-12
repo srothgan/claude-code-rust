@@ -72,6 +72,13 @@ const ACTION_CATALOG: &[KeyActionDescriptor] = &[
         default_contexts: &[KeyContext::ChatInput],
     },
     KeyActionDescriptor {
+        action: KeyAction::App(AppAction::SendQueuedNow),
+        id: "app.send_queued_now",
+        label: "Interrupt and send all queued messages now",
+        description: "Stop the current turn and send the waiting batch without submitting the draft.",
+        default_contexts: &[KeyContext::ChatInput],
+    },
+    KeyActionDescriptor {
         action: KeyAction::App(AppAction::SubmitInput),
         id: "app.submit_input",
         label: "Send message",

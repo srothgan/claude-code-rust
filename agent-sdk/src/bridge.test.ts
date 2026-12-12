@@ -5478,6 +5478,67 @@ test("query launch options preserve distinct fresh, resumed and forked identitie
   }
 });
 
+test("send now requires advertised native support and correlates only the guarded interrupt", async () => {
+  for (const [mode, expected] of [
+    ["missing", "unavailable"],
+    ["unadvertised", "unavailable"],
+    ["stopped", "stopped"],
+    ["delivering", "delivering"],
+    ["nothing_waiting", "nothing_waiting"],
+    ["unrecognized", "unknown"],
+    ["reject", "unknown"],
+  ] as const) {
+    await withCommandTargets(async (target, sibling) => {
+      const calls: string[] = [];
+      target.sdkCapabilities = new Set(mode === "unadvertised" ? [] : ["interrupt_send_now_v1"]);
+      const native = {
+        close: () => {},
+        interrupt() {
+          calls.push("plain interrupt");
+        },
+        ...(mode === "missing"
+          ? {}
+          : {
+              async sendQueuedNow(id: string) {
+                assert.equal(this, native);
+                calls.push(id);
+                if (mode === "reject") throw new Error("transport lost");
+                return mode;
+              },
+            }),
+      };
+      target.query = native as unknown as SessionState["query"];
+      sibling.query = {
+        close: () => {},
+        sendQueuedNow: () => calls.push("sibling"),
+      } as unknown as SessionState["query"];
+      const session_id = target.sessionId,
+        message_uuid = "queued-c",
+        request_id = "operation";
+      const event = { event: "queued_send_status", session_id, message_uuid };
+      const scheduler = new BridgeCommandScheduler();
+      const events = await captureBridgeEventsAsync(async () => {
+        handleSdkMessage(target, {
+          type: "command_lifecycle",
+          state: "queued",
+          command_uuid: message_uuid,
+        } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+        const parsed = parseCommandEnvelope(
+          JSON.stringify({ command: "send_queued_now", session_id, message_uuid, request_id }),
+        );
+        await scheduleBridgeCommand(scheduler, parsed);
+        await scheduler.whenIdle();
+      });
+      const available = expected !== "unavailable";
+      assert.deepEqual(calls, available ? [message_uuid] : []);
+      assert.deepEqual(events, [
+        ...(available ? [{ ...event, status: "available" }] : []),
+        { ...event, request_id, status: expected },
+      ]);
+    });
+  }
+});
+
 test("scheduled interrupts wait for the target native receipt and preserve exact queued identities without touching a sibling", async () => {
   for (const row of [
     { receipt: undefined, expected: [] },

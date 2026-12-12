@@ -966,6 +966,7 @@ async function handleCommand(command: BridgeCommand, requestId?: string): Promis
       return;
     }
     case "prompt":
+    case "send_queued_now":
     case "cancel_turn":
     case "set_model":
     case "set_mode":

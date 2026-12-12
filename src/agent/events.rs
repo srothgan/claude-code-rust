@@ -97,6 +97,12 @@ pub enum ClientEvent {
     McpSetServersResult { session_id: String, result: crate::agent::types::McpSetServersResult },
     /// The bridge accepted a UUID-stamped prompt into its local SDK input iterable.
     UserMessageQueued { session_id: String, message_uuid: String },
+    QueuedSendStatus {
+        session_id: String,
+        message_uuid: String,
+        request_id: Option<String>,
+        status: crate::agent::types::QueuedSendStatus,
+    },
     /// The SDK correlated command start, a main-thread reply, or a result with a prompt UUID.
     UserMessageStarted {
         session_id: String,
@@ -306,6 +312,7 @@ impl ClientEvent {
             | Self::McpAuthRedirect { session_id, .. }
             | Self::McpOperationError { session_id, .. }
             | Self::McpSetServersResult { session_id, .. }
+            | Self::QueuedSendStatus { session_id, .. }
             | Self::UserMessageQueued { session_id, .. }
             | Self::UserMessageStarted { session_id, .. }
             | Self::UserMessageRejected { session_id, .. }

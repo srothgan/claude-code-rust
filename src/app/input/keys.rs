@@ -203,6 +203,7 @@ fn should_ignore_key_during_paste(app: &mut App, key: KeyEvent) -> bool {
                 | AppAction::Quit
                 | AppAction::Redraw
                 | AppAction::CancelTurn
+                | AppAction::SendQueuedNow
         ))
     ) {
         return false;
@@ -299,6 +300,10 @@ fn execute_app_action(app: &mut App, action: AppAction) -> KeyOutcome {
             KeyOutcome::Handled(true)
         }
         AppAction::CancelTurn => handle_turn_control(app).into(),
+        AppAction::SendQueuedNow => {
+            crate::app::input::submit::send_queued_now(app);
+            KeyOutcome::Handled(true)
+        }
         AppAction::SubmitInput => handle_submit(app).into(),
         AppAction::FocusPromptOrAcceptSuggestion => (mention::commit_literal_if_active(app)
             || slash::request_completion(app)

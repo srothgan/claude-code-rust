@@ -39,6 +39,26 @@ pub(crate) fn chat_action_keys(app: &App, action: crate::app::input::keymap::App
         .join("/")
 }
 
+fn queue_hint(app: &App, count: usize) -> String {
+    use crate::app::input::keymap::AppAction;
+    use std::fmt::Write as _;
+    if app.pending_user_messages.sending_now() {
+        return format!("Queued Messages ({count}) \u{b7} Sending now...");
+    }
+    let mut hint = format!("Queued Messages ({count})");
+    if app.queued_send_target().is_some() {
+        let keys = chat_action_keys(app, AppAction::SendQueuedNow);
+        if !keys.is_empty() {
+            let _ = write!(hint, " \u{b7} {keys} interrupt & send all now");
+        }
+    }
+    let cancel = chat_action_keys(app, AppAction::CancelTurn);
+    if !cancel.is_empty() {
+        let _ = write!(hint, " \u{b7} {cancel} interrupt & continue");
+    }
+    hint
+}
+
 pub(crate) fn build_composer_hint_rows(app: &App) -> Vec<Line<'static>> {
     let mut rows = Vec::new();
 
@@ -56,7 +76,7 @@ pub(crate) fn build_composer_hint_rows(app: &App) -> Vec<Line<'static>> {
     if !app.pending_user_messages.is_empty() {
         let count = app.pending_user_messages.len();
         rows.push(Line::from(Span::styled(
-            format!("Queued Messages ({count}) · Esc interrupt & continue"),
+            queue_hint(app, count),
             Style::default().fg(theme::DIM),
         )));
         let hidden = count.saturating_sub(MAX_PENDING_MESSAGE_PREVIEW_ROWS);
