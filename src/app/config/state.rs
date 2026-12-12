@@ -187,20 +187,29 @@ impl ConfigState {
     pub fn status_in_terminal_tab_effective(&self) -> bool {
         self.saved_bool("presentation.showStatusInTerminalTab", true)
     }
+
+    /// Only a matching bridge reply supplies the category. A local footer or an
+    /// unreadable profile cannot establish that the default is safe to use.
     pub(crate) fn notification_enabled(
         &self,
         event: crate::app::platform::notify::NotifyEvent,
-    ) -> bool {
+    ) -> Option<bool> {
         use crate::app::platform::notify::NotifyEvent;
-        let (id, default) = match event {
+        let id = match event {
             NotifyEvent::PermissionRequired | NotifyEvent::QuestionRequired => {
-                ("notifications.actionsRequired", true)
+                "notifications.actionsRequired"
             }
-            NotifyEvent::TurnComplete => ("notifications.turnComplete", true),
-            NotifyEvent::ModelDirected => ("notifications.modelDirected", true),
+            NotifyEvent::TurnComplete => "notifications.turnComplete",
+            NotifyEvent::ModelDirected => "notifications.modelDirected",
         };
-        self.saved_bool(id, default)
+        let snapshot = self.snapshot.as_ref()?;
+        snapshot
+            .catalog
+            .iter()
+            .find(|setting| setting.id == id && setting.unavailable.is_none())?;
+        snapshot.value(id).map_or(Some(true), Value::as_bool)
     }
+
     pub fn time_format(&self) -> &str {
         self.saved_value("timeFormat").and_then(Value::as_str).unwrap_or("auto")
     }
@@ -260,6 +269,9 @@ impl ConfigState {
         // The local preference and its in-flight save outlive agent sessions.
         self.project_footer(path);
         self.pending_settings_request = None;
+    }
+
+    pub(crate) fn invalidate_conversation(&mut self) {
         self.pending_session_title_change = None;
         self.session_transcript = None;
         self.status_message = None;

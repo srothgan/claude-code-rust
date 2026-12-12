@@ -174,15 +174,17 @@ async fn cache_boundary_invalid_release_and_explicit_disable_control_real_reques
             (86_401, "98.0.0", true, false),
         ] {
             let (_dir, mut app) = fixture(enabled);
-            settings::record_update_check_result(
-                &mut app.global_settings,
-                env!("CARGO_PKG_VERSION"),
-                version,
-                "old-url",
-                NOW - age,
-            );
+            settings::apply_update(&mut app, |s| {
+                settings::record_update_check_result(
+                    s,
+                    env!("CARGO_PKG_VERSION"),
+                    version,
+                    "old-url",
+                    NOW - age,
+                );
+            })
+            .unwrap();
             let path = app.global_settings_path.clone().unwrap();
-            settings::save_global_settings(&path, &app.global_settings).unwrap();
             let before = std::fs::read(&path).unwrap();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
@@ -255,15 +257,17 @@ fn numeric_release_policy_normalizes_supported_spelling_and_compares_each_compon
 async fn successful_http_status_still_requires_a_usable_release_and_recovers_after_rejection() {
     for body in ["{broken", "{}", r#"{"tag_name":42}"#, r#"{"tag_name":"1.bad.3"}"#] {
         let (_dir, mut app) = fixture(Some(true));
-        settings::record_update_check_result(
-            &mut app.global_settings,
-            env!("CARGO_PKG_VERSION"),
-            "98.0.0",
-            "old-url",
-            1,
-        );
+        settings::apply_update(&mut app, |s| {
+            settings::record_update_check_result(
+                s,
+                env!("CARGO_PKG_VERSION"),
+                "98.0.0",
+                "old-url",
+                1,
+            );
+        })
+        .unwrap();
         let path = app.global_settings_path.clone().unwrap();
-        settings::save_global_settings(&path, &app.global_settings).unwrap();
         let before = std::fs::read(&path).unwrap();
         let cache = app.global_settings.updates.last_result.clone();
         assert_eq!(check(&mut app, body).await, 0, "rejected responses emit no completion");
@@ -289,4 +293,73 @@ async fn successful_http_status_still_requires_a_usable_release_and_recovers_aft
             },
         );
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn relative_app_profile_follows_launch_directory_through_project_selection_and_exit() {
+    const CASE: &str =
+        "relative_app_profile_follows_launch_directory_through_project_selection_and_exit";
+    if std::env::var("CLAUDE_RS_AUDIT_CASE").ok().as_deref() != Some(CASE) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = crate::diagnostics_test_support::command(
+            &format!("app::update::check::audit_tests::{CASE}"),
+            dir.path(),
+            CASE,
+        );
+        command.current_dir(dir.path()).env("CLAUDE_RS_CONFIG_DIR", "profile");
+        let output = crate::diagnostics_test_support::run(command).await;
+        assert!(
+            output.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let root = std::env::current_dir().unwrap();
+    let selected = root.join("profile/settings.json");
+    let other = root.join("project/profile/settings.json");
+    for (path, enabled) in [(&selected, true), (&other, false)] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut document = json!({"updates":{"autoInstall":enabled},"sentinel":enabled});
+        if enabled {
+            let fixture: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../../tests/fixtures/app-settings/hidden-subagents.json"
+            ))
+            .unwrap();
+            document["presentation"] = fixture["presentation"].clone();
+        }
+        std::fs::write(path, document.to_string()).unwrap();
+    }
+    let cli = Cli::parse_from(["claude-rs", "-C", "project"]);
+    let mut app = crate::app::connect::create_app(&cli, cli.resolve_session_config().unwrap());
+    assert_eq!(app.global_settings_path.as_ref(), Some(&selected));
+    assert!(app.global_settings.updates.auto_install);
+    assert!(app.config.footer.saved().is_some());
+    let (conn, mut commands) = crate::agent::client::AgentConnection::test_channel();
+    app.session_runtime.conn = Some(std::rc::Rc::new(conn));
+    app.session_runtime.activate_session("selected".into());
+    crate::app::config::request_settings(&mut app);
+    let crate::agent::wire::BridgeCommand::InspectSettings { app_settings_path, .. } =
+        commands.try_recv().unwrap().command
+    else {
+        panic!("missing inspection")
+    };
+    assert_eq!(app_settings_path.as_deref().map(std::path::Path::new), Some(selected.as_path()));
+    apply_check_result(
+        &mut app,
+        &settings::UpdateCheckResult {
+            current_version: "1.0.0".into(),
+            latest_version: "99.0.0".into(),
+            release_url: URL.into(),
+            source: "github_release".into(),
+            checked_at_unix_secs: NOW,
+        },
+    );
+    app.request_shutdown();
+    assert!(automatic_update_action_with(&app, &cli, || InstallMethod::Npm).is_some());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(other).unwrap()).unwrap(),
+        json!({"updates":{"autoInstall":false},"sentinel":false})
+    );
 }

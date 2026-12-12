@@ -58,6 +58,33 @@ fn configure_test_profiles(command: &mut CommandBuilder, root: &Path) {
     command.env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
 }
 
+#[allow(clippy::expect_used)]
+fn configure_launch_directory(
+    command: &mut CommandBuilder,
+    root: &Path,
+    project: &Path,
+    scenario: &str,
+    args: &[&str],
+) {
+    if scenario == "notifications" {
+        // A relative app profile belongs to the launch directory, even with -C.
+        command.cwd(root);
+        command.env("CLAUDE_RS_CONFIG_DIR", "app-config");
+        command.arg("-C");
+        command.arg("project");
+        let other = project.join("app-config");
+        std::fs::create_dir_all(&other).expect("project-local profile");
+        std::fs::write(other.join("settings.json"), r#"{"notifications":{"modelDirected":false}}"#)
+            .expect("project-local preferences");
+    } else {
+        command.cwd(project);
+        if !args.contains(&"--dir") {
+            command.arg("--dir");
+            command.arg(project);
+        }
+    }
+}
+
 struct CapturedTerminal {
     parser: vt100::Parser,
     raw: Vec<u8>,
@@ -296,16 +323,10 @@ impl TerminalTest {
         command.arg("--log-file");
         command.arg(temp.path().join("runtime.log"));
         command.env("RUST_LOG", terminal_log_filter(scenario));
-        // The app starts in `project`; a test that passes its own `--dir` is resolved
-        // against it.
-        if !args.contains(&"--dir") {
-            command.arg("--dir");
-            command.arg(&project);
-        }
+        configure_launch_directory(&mut command, temp.path(), &project, scenario, args);
         for arg in args {
             command.arg(arg);
         }
-        command.cwd(&project);
         live_feedback::configure_home(&mut command, scenario, &project);
         command.env("CLAUDE_RS_AGENT_BRIDGE", &bridge);
         command.env("CLAUDE_RS_AGENT_BRIDGE_RUNTIME", runtime);
@@ -2937,6 +2958,21 @@ fn notifications_follow_focus_saved_categories_and_sdk_delivery_provenance_in_a_
     assert_eq!(saved["notifications"]["modelDirected"], false);
     assert_eq!(saved["notifications"]["turnComplete"], false);
     assert_eq!(saved["notifications"]["actionsRequired"], true);
+    for command in ["inspect_settings", "mutate_setting"] {
+        let requests = test.commands(command);
+        assert!(!requests.is_empty(), "missing {command}");
+        for request in requests {
+            assert_eq!(
+                Path::new(request["app_settings_path"].as_str().expect("selected profile")),
+                test.temp.path().join("app-config/settings.json")
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(test.temp.path().join("project/app-config/settings.json"))
+            .expect("project-local preferences"),
+        r#"{"notifications":{"modelDirected":false}}"#
+    );
     test.assert_prompts(&["Notify test", "Focused test", "Disabled category"]);
     test.shutdown();
     let diagnostics = std::fs::read_to_string(test.temp.path().join("runtime.log"))

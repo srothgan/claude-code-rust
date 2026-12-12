@@ -99,8 +99,9 @@ pub(crate) const CLIENT_EVENT_QUEUE_CAPACITY: usize = super::READY_EVENT_DRAIN_R
 ///
 /// `session_config` is the resolved [`Cli::resolve_session_config`], kept for every session.
 pub fn create_app(cli: &Cli, session_config: crate::agent::wire::SessionConfig) -> App {
-    let loaded_settings = match settings::load_global_settings() {
-        Ok(loaded) => loaded,
+    let path = settings::global_settings_path();
+    let settings = match path.as_deref().map(settings::load_from_path).transpose() {
+        Ok(settings) => settings.unwrap_or_default(),
         Err(err) => {
             tracing::warn!(
                 target: crate::logging::targets::APP_UPDATE,
@@ -109,13 +110,10 @@ pub fn create_app(cli: &Cli, session_config: crate::agent::wire::SessionConfig) 
                 outcome = "failure",
                 error_message = %err,
             );
-            settings::LoadedAppSettings {
-                path: settings::global_settings_path(),
-                settings: settings::AppSettings::default(),
-            }
+            settings::AppSettings::default()
         }
     };
-    let mut app = create_app_with_settings(cli, loaded_settings);
+    let mut app = create_app_with_settings(cli, settings::LoadedAppSettings { path, settings });
     app.startup = app.startup.with_session_config(session_config);
     app
 }

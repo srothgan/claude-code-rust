@@ -30,7 +30,9 @@ A collapsed preview can hide the line that opened a multiline string. The highli
 
 ## Settings and trust
 
-The saved settings cascade, the effective permissions of the running session and workspace trust have distinct owners. Concurrent saves must preserve unrelated edits. [Settings persistence tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/settings_service.test.ts) [Config workflow tests](https://github.com/srothgan/claude-code-rust/blob/main/tests/config_flow.rs)
+The bridge resolves the saved settings cascade and checks policy. Rust selects the app profile at launch and passes the same absolute path to Config, the footer and the updater. Update checks, skip choices and installation outcomes change only the fields they own in the latest locked document. A check that finds no newer release clears obsolete skips and install errors. [Settings persistence tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/settings_service.test.ts) [Config workflow tests](https://github.com/srothgan/claude-code-rust/blob/main/tests/config_flow.rs)
+
+Workspace trust uses a separate document. Acceptance holds its lock from the initial read through replacement. If another writer holds the lock or the file changes before the final check, acceptance fails and the user can retry. A symbolic link or another non-regular file cannot supply or receive workspace trust.
 
 ## Presentation and timing
 
@@ -94,7 +96,7 @@ Renaming appends to the SDK transcript. The Status row checks whether that sessi
 
 Opening saved history should never send another desktop notification. Replay and live delivery share the same identity checks. [Delivery and replay tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/platform/notify/audit_tests.rs)
 
-Replay seeds delivery identities without sending alerts. Suppressed live events are consumed rather than delayed until focus or settings change. Native SDK notices remain transcript-only. A proactive tool result permits local fallback only with an explicit negative local-delivery report and no SDK suppression other than `no_transport`; absent delivery metadata does not authorize another send. Dispatch requires an acknowledged settings snapshot. [Notification owner](https://github.com/srothgan/claude-code-rust/blob/main/src/app/platform/notify/mod.rs)
+Replay seeds delivery identities without sending alerts. Suppressed live events are consumed rather than delayed until focus or settings change. Native SDK notices remain transcript-only. A proactive tool result permits local fallback only with an explicit negative local-delivery report and no SDK suppression other than `no_transport`; absent delivery metadata does not authorize another send. The local footer can appear before the bridge acknowledges settings for the current session and directory. Only events received after that acknowledgement can trigger alerts, and the relevant category must be available. A conversation reset keeps the same session’s preferences and pending requests. Session replacement invalidates both. [Notification owner](https://github.com/srothgan/claude-code-rust/blob/main/src/app/platform/notify/mod.rs)
 
 ## Session plugin attachments
 

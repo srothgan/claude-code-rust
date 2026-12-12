@@ -48,7 +48,8 @@ pub(super) fn reset_for_conversation(
     user_message_uuid: Option<&str>,
 ) {
     app.pending_user_messages.clear();
-    app.bump_session_scope_epoch();
+    // A conversation reset keeps the session, directory and pending settings request.
+    app.bump_conversation_scope_epoch();
     app.session_runtime.conversation_id = Some(new_conversation_id.to_owned());
     super::compaction::reset(app);
     app.session_runtime.session_usage = super::super::SessionUsageState::default();

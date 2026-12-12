@@ -332,7 +332,13 @@ async fn notification_identity_survives_real_session_replacement_and_separates_o
                     restored_input: None,
                 },
             );
+            let mut early = proactive("replacement-before-settings");
+            early["session_id"] = json!(session);
+            sdk_session(&mut app, session, &early, false);
+            assert!(deliveries().is_empty());
             set(&mut app, "preferredNotifChannel", json!("terminal_bell"));
+            sdk_session(&mut app, session, &early, false);
+            assert!(deliveries().is_empty());
         }
         let mut notice = named_notice("shared-id", text, "high");
         notice["session_id"] = json!(session);
@@ -358,4 +364,62 @@ async fn notification_identity_survives_real_session_replacement_and_separates_o
         assert_eq!(notices(&app), before);
         assert!(deliveries().is_empty());
     }
+}
+
+#[test]
+fn reset_preserves_current_preferences_and_the_pending_settings_request() {
+    let mut app = app();
+    let mut commands = attach(&mut app);
+    app.notifications.on_focus_lost();
+    let reset = |app: &mut App, id: &str| {
+        update(
+            app,
+            model::SessionUpdate::ConversationReset {
+                new_conversation_id: id.into(),
+                trigger: None,
+                timestamp: None,
+                user_message_uuid: None,
+            },
+        );
+    };
+    let mut take_inspection = || {
+        let request = commands.try_recv().unwrap();
+        assert!(matches!(request.command, BridgeCommand::InspectSettings { .. }));
+        request.request_id.unwrap()
+    };
+    set(&mut app, "notifications.modelDirected", json!(false));
+    reset(&mut app, "first");
+    sdk(&mut app, &proactive("disabled"), false);
+    assert!(deliveries().is_empty());
+    set(&mut app, "notifications.modelDirected", json!(true));
+    reset(&mut app, "second");
+    sdk(&mut app, &proactive("enabled"), false);
+    assert_eq!(deliveries().len(), 1);
+    app.config = crate::app::config::ConfigState::default();
+    crate::app::config::request_settings(&mut app);
+    let previous = take_inspection();
+    let mut enabled = SettingsSnapshot::test_value("preferredNotifChannel", json!("terminal_bell"));
+    enabled.cwd.clone_from(&app.cwd_raw);
+    enabled.catalog = notification_catalog();
+    inspection_result(&mut app, &previous, Some(enabled.clone()), Some("load failed".into()));
+    sdk(&mut app, &proactive("failure"), false);
+    assert!(deliveries().is_empty());
+    crate::app::config::request_settings(&mut app);
+    let current = take_inspection();
+    reset(&mut app, "pending");
+    assert!(commands.try_recv().is_err());
+    assert_ne!(previous, current);
+    inspection_result(&mut app, &previous, Some(enabled.clone()), None);
+    let mut wrong = enabled.clone();
+    wrong.cwd.push_str("-other");
+    inspection_result(&mut app, &current, Some(wrong), None);
+    sdk(&mut app, &proactive("stale"), false);
+    assert!(deliveries().is_empty());
+    inspection_result(&mut app, &current, Some(enabled), None);
+    for id in ["failure", "stale"] {
+        sdk(&mut app, &proactive(id), false);
+    }
+    assert!(deliveries().is_empty());
+    sdk(&mut app, &proactive("new"), false);
+    assert_eq!(deliveries().len(), 1);
 }

@@ -20,7 +20,7 @@ Workspace trust is recorded separately in `~/.claude.json`. It is not a settings
 
 Set `CLAUDE_CONFIG_DIR` before startup to use an isolated Claude profile. User settings then live in `<directory>/settings.json`, workspace trust in `<directory>/.claude.json`, and file credentials in `<directory>/.credentials.json`. Sessions, plugins and authentication use the same directory. Project and Local settings stay in the project, and app preferences and diagnostics keep their normal OS locations.
 
-Set `CLAUDE_RS_CONFIG_DIR` to select a separate directory for this app's preferences. They are read from and saved to `<directory>/settings.json`, including the footer layout, presentation preferences, notification categories and update preferences. An empty or unset value uses the normal OS config location. This override is independent of `CLAUDE_CONFIG_DIR`; diagnostics retain their normal location.
+Set `CLAUDE_RS_CONFIG_DIR` to select a separate directory for this app's preferences. A relative path starts in the directory where you launch `claude-rs`, even when you select another project with `-C` or `--dir`. Config, the footer and the background updater use the same `<directory>/settings.json`. An empty or unset value uses the normal OS config location. This override leaves `CLAUDE_CONFIG_DIR` and the diagnostics location unchanged.
 
 The Settings tab shows saved values. A running session can differ, because workspace trust, managed policy, model capabilities, startup arguments and session commands also apply. The Status tab and the chat footer show what the session is running with.
 

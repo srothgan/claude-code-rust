@@ -81,7 +81,6 @@ if (hooksScenario) {
   settingDefinitions.push([setting.id, setting.label, setting.description, setting.kind, setting.key_path]);
 }
 const notificationScenario = SCENARIO === 'notifications';
-let notificationAppPath;
 if (notificationScenario) {
   Object.assign(preferences, { preferredNotifChannel: 'terminal_bell', 'notifications.modelDirected': true, 'notifications.actionsRequired': true, 'notifications.turnComplete': false });
   fs.writeFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ preferredNotifChannel: 'terminal_bell' }));
@@ -729,7 +728,7 @@ readline
         break;
       case 'inspect_settings':
         if (notificationScenario) {
-          notificationAppPath = message.app_settings_path;
+          const notificationAppPath = message.app_settings_path;
           if (!notificationAppPath) throw new Error('App settings path was not supplied');
           if (!fs.existsSync(notificationAppPath)) fs.writeFileSync(notificationAppPath, JSON.stringify({ notifications: { actionsRequired: true, modelDirected: true, turnComplete: false } }));
         }
@@ -741,7 +740,7 @@ readline
         const mutation = message.mutation;
         const definition = settingDefinitions.find(([id]) => id === mutation.id);
         if (!definition || mutation.scope !== 'user' || mutation.expected_revision !== String(settingsRevision)) throw new Error('Unexpected settings mutation');
-        const file = notificationScenario && mutation.id.startsWith('notifications.') ? notificationAppPath : path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json');
+        const file = notificationScenario && mutation.id.startsWith('notifications.') ? message.app_settings_path : path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json');
         const document = JSON.parse(fs.readFileSync(file, 'utf8'));
         const keys = definition[4];
         let parent = document;

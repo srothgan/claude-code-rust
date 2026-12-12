@@ -173,8 +173,9 @@ impl NotificationManager {
     }
 
     fn dispatch(&self, config: &ConfigState, event: NotifyEvent, body: &str) {
-        let settings_available = config.snapshot.is_some();
-        let category_enabled = config.notification_enabled(event);
+        let category = config.notification_enabled(event);
+        let settings_available = category.is_some();
+        let category_enabled = category.unwrap_or(false);
         let channel = config.preferred_notification_channel_effective();
         let suppression = if !settings_available {
             Some("settings_unavailable")

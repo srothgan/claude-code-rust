@@ -14,14 +14,17 @@ fn fixture(picker: bool) -> (tempfile::TempDir, App) {
     };
     app.startup = crate::app::state::StartupState::from_cli(&cli);
     app.global_settings = settings::load_from_path(&path).unwrap();
-    settings::record_update_check_result(
-        &mut app.global_settings,
-        "1.0.0",
-        "99.0.0",
-        "https://example.invalid/selected",
-        100,
-    );
     app.global_settings_path = Some(path);
+    settings::apply_update(&mut app, |s| {
+        settings::record_update_check_result(
+            s,
+            "1.0.0",
+            "99.0.0",
+            "https://example.invalid/selected",
+            100,
+        );
+    })
+    .unwrap();
     app.input.set_text("draft survives update choices");
     app.update_prompt = Some(UpdatePromptState {
         current_version: "1.0.0".into(),
@@ -279,4 +282,32 @@ fn update_failure_keeps_selected_actions_visible_through_resize_and_retry() {
     assert!(!cleared.contains("permission refused"));
     assert!(cleared.contains("> Read release notes"));
     assert_eq!(app.update_prompt.as_ref().unwrap().last_error, None);
+}
+
+#[test]
+fn skipping_from_an_older_draft_preserves_worker_outcomes_in_both_orders() {
+    for skip in [UpdatePromptAction::SkipNow, UpdatePromptAction::SkipVersion] {
+        let (_dir, mut app) = fixture(false);
+        let path = app.global_settings_path.clone().unwrap();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        document["updates"]["autoInstall"] = true.into();
+        document["updates"]["last_result"]["future"] = 17.into();
+        std::fs::write(&path, document.to_string()).unwrap();
+        settings::record_install_outcome(&path, Some("worker failure".into())).unwrap();
+        select(&mut app, skip);
+        key(&mut app, KeyCode::Enter);
+        let saved = settings::load_from_path(&path).unwrap();
+        assert_eq!(saved.updates.last_install_error.as_deref(), Some("worker failure"));
+        settings::record_install_outcome(&path, None).unwrap();
+        let cleared = settings::load_from_path(&path).unwrap();
+        assert!(cleared.updates.last_install_error.is_none());
+        assert_eq!(cleared.updates.skipped_version, saved.updates.skipped_version);
+        assert_eq!(cleared.updates.skip_until_unix_secs, saved.updates.skip_until_unix_secs);
+        let final_document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(final_document["updates"]["last_result"], document["updates"]["last_result"]);
+        assert_eq!(final_document["updates"]["autoInstall"], true);
+        assert_eq!(final_document["updates"]["future"], 42);
+    }
 }

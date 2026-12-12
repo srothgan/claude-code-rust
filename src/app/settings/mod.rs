@@ -52,32 +52,53 @@ pub struct LoadedAppSettings {
     pub settings: AppSettings,
 }
 
-pub fn load_global_settings() -> Result<LoadedAppSettings, String> {
-    let Some(path) = global_settings_path() else {
-        return Ok(LoadedAppSettings { path: None, settings: AppSettings::default() });
-    };
-    let settings = load_from_path(&path)?;
-    Ok(LoadedAppSettings { path: Some(path), settings })
+/// Keep the session choice even when persistence fails. Apply the same mutation to
+/// the latest saved settings so a detached worker or another session can edit other fields.
+pub(crate) fn apply_update(
+    app: &mut super::App,
+    change: impl Fn(&mut AppSettings),
+) -> Result<(), String> {
+    change(&mut app.global_settings);
+    if let Some(path) = app.global_settings_path.as_deref() {
+        save_update(path, change)?;
+    }
+    Ok(())
 }
 
-pub fn save_global_settings(path: &Path, settings: &AppSettings) -> Result<(), String> {
-    let _lock = crate::support::json_file::lock(path)
+pub(crate) fn save_update(
+    path: &Path,
+    change: impl FnOnce(&mut AppSettings),
+) -> Result<(), String> {
+    use crate::support::json_file;
+    let _lock = json_file::lock(path)
         .map_err(|error| format!("Cannot lock app settings for saving: {error}"))?;
-    let mut document = match std::fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw)
-            .map_err(|error| format!("Invalid app settings: {error}"))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(error) => return Err(format!("Cannot read app settings: {error}")),
-    };
+    let raw = json_file::read_regular(path)
+        .map_err(|error| format!("Cannot read app settings: {error}"))?;
+    let mut document: serde_json::Value =
+        serde_json::from_slice(raw.as_deref().unwrap_or(b"{}"))
+            .map_err(|error| format!("Invalid app settings: {error}"))?;
     let root =
         document.as_object_mut().ok_or_else(|| "App settings must be a JSON object".to_owned())?;
     let updates = root.entry("updates").or_insert_with(|| serde_json::json!({}));
+    let mut current = AppSettings {
+        updates: UpdateSettings::deserialize(&*updates)
+            .map_err(|error| format!("Invalid app update settings: {error}"))?,
+    };
+    // Patch changed keys only, preserving unknown fields even inside an untouched result.
+    let before = serde_json::to_value(&current.updates).map_err(|error| error.to_string())?;
+    change(&mut current);
+    let after = serde_json::to_value(&current.updates).map_err(|error| error.to_string())?;
     let updates = updates
         .as_object_mut()
         .ok_or_else(|| "App update settings must be an object".to_owned())?;
-    let serialized = serde_json::to_value(&settings.updates).map_err(|error| error.to_string())?;
-    if let serde_json::Value::Object(values) = serialized {
+    if before == after {
+        return Ok(());
+    }
+    if let serde_json::Value::Object(values) = after {
         for (key, value) in values {
+            if before[&key] == value {
+                continue;
+            }
             if value.is_null() {
                 updates.remove(&key);
             } else {
@@ -85,8 +106,12 @@ pub fn save_global_settings(path: &Path, settings: &AppSettings) -> Result<(), S
             }
         }
     }
-    crate::support::json_file::replace(path, &document)
-        .map_err(|error| format!("Cannot save app settings: {error}"))
+    if !json_file::replace_if_unchanged(path, &document, raw.as_deref())
+        .map_err(|error| format!("Cannot save app settings: {error}"))?
+    {
+        return Err("App settings changed while saving update metadata.".to_owned());
+    }
+    Ok(())
 }
 
 pub fn global_settings_path() -> Option<PathBuf> {
@@ -101,7 +126,12 @@ fn settings_path_from(
     system_config_dir: Option<&Path>,
 ) -> Option<PathBuf> {
     if let Some(directory) = app_config_dir.filter(|directory| !directory.is_empty()) {
-        return Some(PathBuf::from(directory).join(SETTINGS_FILE));
+        return std::path::absolute(directory)
+            .inspect_err(
+                |error| tracing::warn!(%error, "Cannot resolve app configuration directory"),
+            )
+            .ok()
+            .map(|directory| directory.join(SETTINGS_FILE));
     }
     system_config_dir.map(|directory| directory.join(SETTINGS_DIR_NAME).join(SETTINGS_FILE))
 }
@@ -168,9 +198,7 @@ pub fn record_skip_version(settings: &mut AppSettings, latest_version: &str) {
 /// Save an install outcome against the file contents, not a session's snapshot:
 /// the detached update worker has no session.
 pub(crate) fn record_install_outcome(path: &Path, failure: Option<String>) -> Result<(), String> {
-    let mut settings = load_from_path(path)?;
-    settings.updates.last_install_error = failure;
-    save_global_settings(path, &settings)
+    save_update(path, |settings| settings.updates.last_install_error = failure)
 }
 
 /// Automatic installs open no update window, so a failed one is reported at startup instead.
