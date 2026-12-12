@@ -11,7 +11,6 @@ import {
   type CanUseTool,
   type PermissionMode,
   type PermissionResult,
-  type PermissionUpdate,
   type Query,
   type SDKUserMessage,
   type SettingSource,
@@ -52,11 +51,13 @@ import { bridgeLogger, LOG_TARGETS, logSdkStderrLine } from "./logger.js";
 import { AsyncQueue, asRecordOrNull } from "./shared.js";
 import { beginSessionModeRead, observeSessionMode } from "./commands.js";
 import { waitForAnswer } from "./pending_answer.js";
-import { permissionOptionsFromSuggestions, permissionResultFromOutcome } from "./permissions.js";
+import { permissionOffer } from "./permissions.js";
 import {
   failConnection,
   emitSessionUpdate,
   emitConnectEvent,
+  queryOwner,
+  setSessionListingDir,
   emitPermissionRequestEvent,
   emitElicitationRequestEvent,
   emitUserDialogRequestEvent,
@@ -130,13 +131,12 @@ function permissionDisplayFromCanUseOptions(
 }
 
 export type PendingPermission = {
-  resolve?: (result: PermissionResult) => void;
-  onOutcome?: (outcome: PermissionOutcome) => void;
   toolName: string;
   inputData: Record<string, unknown>;
-  suggestions?: PermissionUpdate[];
-  offeredOptionIds?: ReadonlySet<string>;
-};
+} & (
+  | { onOutcome: (outcome: PermissionOutcome) => void }
+  | { resolve: (result: PermissionResult) => void; offer: ReturnType<typeof permissionOffer> }
+);
 
 export type PendingQuestion = {
   onOutcome: (outcome: QuestionOutcome) => void;
@@ -187,6 +187,7 @@ export type SessionState = {
   initializationTask?: Promise<void>;
   queryConsumerTask?: Promise<void>;
   initializationReady?: boolean;
+  resumeSourceId?: string;
   initializationError?: string;
   startupFailure?: StartupFailure;
   deferConnect?: boolean;
@@ -197,6 +198,8 @@ export type SessionState = {
   pendingSystemNotices?: Array<{ severity: SystemNoticeSeverity; message: string }>;
   deferredAuthRequired?: { detail?: string };
   input: AsyncQueue<SDKUserMessage>;
+  /** In SDK handoff order. Starts can coalesce a prefix into the current execution. */
+  deliveredPrompts?: string[];
   connected: boolean;
   closing: boolean;
   connectEvent: ConnectEventKind;
@@ -327,10 +330,10 @@ export function updateSessionId(session: SessionState, newSessionId: string): vo
   }
   resetMainAgentActivity(session);
   closeSideQuestions(session.sessionId, session.query);
-  sessions.delete(session.sessionId);
+  if (sessions.get(session.sessionId) === session) sessions.delete(session.sessionId);
   session.ultracode = undefined;
   session.sessionId = newSessionId;
-  sessions.set(newSessionId, session);
+  if (!session.deferConnect && !session.closing) sessions.set(newSessionId, session);
 }
 
 export function beginSessionClose(session: SessionState): void {
@@ -387,8 +390,8 @@ export async function closeSession(session: SessionState): Promise<void> {
   session.input.close();
   session.query.close();
   for (const pending of session.pendingPermissions.values()) {
-    pending.resolve?.({ behavior: "deny", message: "Session closed" });
-    pending.onOutcome?.({ outcome: "cancelled" });
+    if ("onOutcome" in pending) pending.onOutcome({ outcome: "cancelled" });
+    else pending.resolve({ behavior: "deny", message: "Session closed" });
   }
   session.pendingPermissions.clear();
   for (const pending of session.pendingQuestions.values()) {
@@ -405,7 +408,9 @@ export async function closeSession(session: SessionState): Promise<void> {
   session.pendingElicitations.clear();
   await Promise.all(
     [
-      session.initializationTask,
+      // A rejected candidate can reach EOF while initialization is still pending.
+      // Its continuations check closing before they can publish anything.
+      session.deferConnect ? undefined : session.initializationTask,
       session.queryConsumerTask,
       ...mcpAuthMonitors.map((monitor) => monitor.task),
     ].filter((task) => task !== undefined),
@@ -480,9 +485,10 @@ export async function createSession(params: {
   const staleSessionCount = params.sessionsToCloseAfterConnect?.length ?? 0;
 
   let session!: SessionState;
-  const sessionIdForLogs = () => session?.sessionId ?? provisionalSessionId;
   const canUseTool: CanUseTool = async (toolName, inputData, options) => {
     const toolUseId = options.toolUseID;
+    if (!session || session.deferConnect || session.closing)
+      return { behavior: "deny", message: "Session is unavailable", toolUseID: toolUseId };
     const unchecked = options.autoModeUnchecked === true;
     if (unchecked) {
       // Hidden searches have no reviewable card. A plan must not pre-authorize
@@ -547,13 +553,15 @@ export async function createSession(params: {
           default_to_no: true,
         }
       : permissionDisplayFromCanUseOptions(options);
+    const offer = permissionOffer(
+      toolName,
+      options.suggestions,
+      options.suppressAlwaysAllowRule === true,
+      unchecked,
+    );
     const request: PermissionRequest = {
       tool_call: existing,
-      options: permissionOptionsFromSuggestions(
-        options.suggestions,
-        options.suppressAlwaysAllowRule === true,
-        unchecked,
-      ),
+      options: offer.options,
       ...(display ? { display } : {}),
       ...(options.mcpServer &&
       typeof options.mcpServer.name === "string" &&
@@ -589,9 +597,8 @@ export async function createSession(params: {
       (resolve) => ({
         resolve,
         toolName,
-        inputData: inputData,
-        suggestions: unchecked ? undefined : options.suggestions,
-        offeredOptionIds: new Set(request.options.map((option) => option.option_id)),
+        inputData,
+        offer,
       }),
       () => emitPermissionRequestEvent(session.sessionId, request),
       options.signal,
@@ -665,7 +672,7 @@ export async function createSession(params: {
         sdkDebugFile,
         enableSdkDebug,
         enableSpawnDebug,
-        sessionIdForLogs,
+        querySession: () => session,
       }),
     });
   } catch (error) {
@@ -741,7 +748,7 @@ export async function createSession(params: {
   refreshCurrentModel(session);
   const { refreshSupportedModesForSession } = await import("./commands.js");
   refreshSupportedModesForSession(session);
-  sessions.set(provisionalSessionId, session);
+  if (!session.deferConnect) sessions.set(provisionalSessionId, session);
   bridgeLogger.info({
     target: LOG_TARGETS.APP_SESSION,
     eventName: "session_query_started",
@@ -789,6 +796,10 @@ function endConnectedStream(session: SessionState, detail?: string): void {
 }
 
 export function startSessionTasks(session: SessionState, requestId?: string): void {
+  queryOwner.run(session, () => runSessionTasks(session, requestId));
+}
+
+function runSessionTasks(session: SessionState, requestId?: string): void {
   // In stream-input mode the SDK may defer init until input arrives.
   // Trigger initialization explicitly so the Rust UI can receive `connected`
   // before the first user prompt.
@@ -863,7 +874,8 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
       }
       refreshSupportedModesForSession(session);
       emitAvailableAgentsIfChanged(session, mapAvailableAgents(result.agents));
-      if (!session.connected && session.deferConnect && !session.initializationError) {
+      if (session.initializationError) return;
+      if (!session.connected && session.deferConnect) {
         session.initializationReady = true;
       } else if (!session.connected) {
         void emitConnectEvent(session);
@@ -921,7 +933,21 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
       for await (const message of session.query) {
         // Lazy import to break circular dependency at module-evaluation time.
         const { handleSdkMessage } = await import("./message_handlers.js");
+        if (session.closing) {
+          // A shutdown may drain a final disk-loss warning. A replaced query
+          // must never publish to the successor, even under the same ID.
+          if (
+            session.connected &&
+            sessions.size === 0 &&
+            message.type === "system" &&
+            message.subtype === "session_writes_lost"
+          ) {
+            queryOwner.exit(() => handleSdkMessage(session, message));
+          }
+          continue;
+        }
         handleSdkMessage(session, message);
+        if (session.startupFailure) return;
       }
       {
         // Lazy import to break circular dependency at module-evaluation time.
@@ -981,7 +1007,9 @@ export function startSessionTasks(session: SessionState, requestId?: string): vo
 }
 
 export async function awaitSessionInitialization(session: SessionState): Promise<void> {
-  await session.initializationTask;
+  if (session.deferConnect && session.queryConsumerTask)
+    await Promise.race([session.initializationTask, session.queryConsumerTask]);
+  else await session.initializationTask;
   if (session.deferConnect && session.resumeDropsTurn && !session.initializationError) {
     // The guard is evaluated at fork time and a refusal is delivered as a result event,
     // not as a rejected initialization request. A post-initialize control response is
@@ -1017,6 +1045,7 @@ export async function awaitSessionInitialization(session: SessionState): Promise
 
 export function commitDeferredSession(session: SessionState): void {
   if (
+    session.closing ||
     !session.deferConnect ||
     !session.initializationReady ||
     session.initializationError ||
@@ -1026,6 +1055,8 @@ export function commitDeferredSession(session: SessionState): void {
   }
   const deferredAuthRequired = session.deferredAuthRequired;
   session.deferredAuthRequired = undefined;
+  sessions.set(session.sessionId, session);
+  setSessionListingDir(session.cwd);
   session.deferConnect = false;
   void emitConnectEvent(session);
   if (deferredAuthRequired) {
@@ -1050,7 +1081,7 @@ type QueryOptionsBuilderParams = {
   sdkDebugFile?: string;
   enableSdkDebug: boolean;
   enableSpawnDebug: boolean;
-  sessionIdForLogs: () => string;
+  querySession: () => SessionState | undefined;
 };
 
 function logSdkProcessSpawnStarted(
@@ -1129,6 +1160,7 @@ function startupPermissionModeOptions(launchSettings: SessionLaunchSettings): {
 }
 
 export function buildQueryOptions(params: QueryOptionsBuilderParams) {
+  const sessionIdForLogs = () => params.querySession()?.sessionId ?? params.provisionalSessionId;
   // External runtimes can predate initialization over stdin.
   const delivery = params.claudeCodeExecutable ? ("argv" as const) : ("initialize" as const);
   const systemPrompt = buildSystemPrompt(params.launchSettings, BRIDGE_RUNTIME_GUARD_PROMPT);
@@ -1204,9 +1236,9 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
-      logSdkProcessSpawned(params.sessionIdForLogs() || undefined, child, options.cwd);
+      logSdkProcessSpawned(sessionIdForLogs() || undefined, child, options.cwd);
       child.on("error", (error) => {
-        const sessionId = params.sessionIdForLogs();
+        const sessionId = sessionIdForLogs();
         bridgeLogger.error({
           target: LOG_TARGETS.BRIDGE_SDK,
           eventName: "sdk_spawn_failed",
@@ -1218,7 +1250,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         });
       });
       child.on("exit", (code, signal) => {
-        logSdkProcessExit(params.sessionIdForLogs() || undefined, code, signal);
+        logSdkProcessExit(sessionIdForLogs() || undefined, code, signal);
       });
       return child;
     },
@@ -1283,7 +1315,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         eventName: "elicitation_request_created",
         message: "elicitation request created",
         outcome: "start",
-        sessionId: params.sessionIdForLogs(),
+        sessionId: sessionIdForLogs(),
         requestId,
         fields: {
           server_name: normalized.server_name,
@@ -1291,9 +1323,10 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
           has_url: normalized.url !== undefined,
         },
       });
-      const currentSession = sessions.get(params.sessionIdForLogs());
+      const currentSession = params.querySession();
       if (
         !currentSession ||
+        currentSession.deferConnect ||
         currentSession.closing ||
         currentSession.pendingElicitations.has(requestId)
       )
@@ -1350,7 +1383,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
           eventName: "user_dialog_received",
           message: "request_user_dialog received for unknown kind; unsupported",
           outcome: "unsupported",
-          sessionId: params.sessionIdForLogs(),
+          sessionId: sessionIdForLogs(),
           ...(typeof request.toolUseID === "string" ? { toolCallId: request.toolUseID } : {}),
           fields: { dialog_kind: request.dialogKind },
         });
@@ -1370,7 +1403,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         eventName: "user_dialog_received",
         message: "request_user_dialog received; awaiting host decision",
         outcome: "start",
-        sessionId: params.sessionIdForLogs(),
+        sessionId: sessionIdForLogs(),
         requestId,
         ...(typeof request.toolUseID === "string" ? { toolCallId: request.toolUseID } : {}),
         fields: {
@@ -1380,9 +1413,10 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         },
       });
 
-      const currentSession = sessions.get(params.sessionIdForLogs());
+      const currentSession = params.querySession();
       if (
         !currentSession ||
+        currentSession.deferConnect ||
         currentSession.closing ||
         currentSession.pendingUserDialogs.has(requestId)
       )
@@ -1394,7 +1428,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         currentSession.pendingUserDialogs,
         requestId,
         (resolve) => ({ resolve }),
-        () => emitUserDialogRequestEvent(params.sessionIdForLogs(), dialogRequest),
+        () => emitUserDialogRequestEvent(sessionIdForLogs(), dialogRequest),
         options.signal,
         () => {
           emitInteractionCancelled(currentSession.sessionId, requestId);
@@ -1452,8 +1486,8 @@ export function handlePermissionResponse(
     return;
   }
 
-  let outcome = command.outcome as PermissionOutcome;
-  if (resolver.onOutcome) {
+  const outcome = command.outcome as PermissionOutcome;
+  if ("onOutcome" in resolver) {
     bridgeLogger.info({
       target: LOG_TARGETS.BRIDGE_PERMISSION,
       eventName: "permission_response_applied",
@@ -1470,42 +1504,13 @@ export function handlePermissionResponse(
     resolver.onOutcome(outcome);
     return;
   }
-  if (!resolver.resolve) {
-    bridgeLogger.warn({
-      target: LOG_TARGETS.BRIDGE_PERMISSION,
-      eventName: "permission_response_dropped",
-      message: "permission response dropped because resolver callback was missing",
-      outcome: "dropped",
-      sessionId: command.session_id,
-      toolCallId: command.tool_call_id,
-      fields: { reason: "missing_resolver_callback" },
-    });
-    return;
-  }
-  if (outcome.outcome === "selected" && !resolver.offeredOptionIds?.has(outcome.option_id)) {
-    outcome = { outcome: "selected", option_id: "reject_once" };
-  }
+  const permissionResult = resolver.offer.result(outcome, command.tool_call_id, resolver.inputData);
   const selectedOption = outcome.outcome === "selected" ? outcome.option_id : "cancelled";
-  if (
-    outcome.outcome === "selected" &&
-    (outcome.option_id === "allow_once" ||
-      outcome.option_id === "allow_session" ||
-      outcome.option_id === "allow_always")
-  ) {
+  if (permissionResult.behavior === "allow") {
     setToolCallStatus(session, command.tool_call_id, "in_progress");
-  } else if (outcome.outcome === "selected") {
-    setToolCallStatus(session, command.tool_call_id, "failed", "Permission denied");
   } else {
-    setToolCallStatus(session, command.tool_call_id, "failed", "Permission cancelled");
+    setToolCallStatus(session, command.tool_call_id, "failed", permissionResult.message);
   }
-
-  const permissionResult = permissionResultFromOutcome(
-    outcome,
-    command.tool_call_id,
-    resolver.inputData,
-    resolver.suggestions,
-    resolver.toolName,
-  );
   bridgeLogger.info({
     target: LOG_TARGETS.BRIDGE_PERMISSION,
     eventName: "permission_response_applied",

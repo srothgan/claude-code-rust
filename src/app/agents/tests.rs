@@ -1078,6 +1078,7 @@ fn replace_session_with_new_worker(app: &mut App, commands: &mut CommandReceiver
     handle_client_event(
         app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: SessionId::new("replacement"),
             cwd: "/replacement".into(),
             current_model: model::CurrentModel::new("new", "new", "new").authoritative(true),

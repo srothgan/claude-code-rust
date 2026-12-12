@@ -11,7 +11,7 @@ use crate::agent::model::EffortLevel;
 use crate::agent::types::RewindRestoreMode;
 use crate::app::connect::{SessionStartReason, begin_rewind, start_new_session};
 use crate::app::events::push_submission_feedback;
-use crate::app::{App, AppStatus, ReleaseReason, SystemSeverity};
+use crate::app::{App, ReleaseReason, SystemSeverity};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
@@ -114,7 +114,7 @@ pub fn try_handle_submit(app: &mut App, text: &str) -> bool {
 }
 
 fn handle_cancel_submit(app: &mut App) -> bool {
-    if !matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
+    if !app.can_cancel_turn() {
         return true;
     }
     if let Err(message) = crate::app::input::submit::request_cancel(app) {

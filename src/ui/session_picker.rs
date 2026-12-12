@@ -31,7 +31,12 @@ fn render_at(frame: &mut Frame, app: &mut App, now: SystemTime) {
     frame.render_widget(outer, area);
 
     let inner = area.inner(Margin { vertical: 1, horizontal: 2 });
-    let description = if selecting_turn { TURN_DESCRIPTION } else { SESSION_DESCRIPTION };
+    let description = app
+        .session_picker
+        .selection_error
+        .as_deref()
+        .or(if selecting_turn { None } else { app.session_picker.listing_error.as_deref() })
+        .unwrap_or(if selecting_turn { TURN_DESCRIPTION } else { SESSION_DESCRIPTION });
     let description_height = wrapped_line_count(description, inner.width);
     let footer = footer_text(app);
     let footer_height = wrapped_line_count(footer, inner.width);
@@ -120,11 +125,15 @@ fn render_body(frame: &mut Frame, area: Rect, app: &mut App, now: SystemTime) {
         );
     } else if crate::app::dialogs::session_picker::picker_session_count(app) == 0 {
         frame.render_widget(
-            Paragraph::new(if app.recent_sessions.is_empty() {
-                "No recent sessions found for this directory."
-            } else {
-                "No sessions match your search."
-            })
+            Paragraph::new(
+                if app.session_picker.listing_error.is_some() && app.recent_sessions.is_empty() {
+                    "Press Ctrl+R to retry."
+                } else if app.recent_sessions.is_empty() {
+                    "No recent sessions found for this directory."
+                } else {
+                    "No sessions match your search."
+                },
+            )
             .style(Style::default().fg(theme::DIM))
             .wrap(Wrap { trim: false }),
             area,
@@ -329,6 +338,10 @@ fn footer_text(app: &App) -> &'static str {
         "Up/Down scroll | Enter to fork before message | Left/Esc back to messages | Ctrl+Q to quit"
     } else if app.session_picker.turn_session_id.is_some() {
         "Up/Down select | Right read message | Enter to fork before message | Left/Esc back | Ctrl+Q to quit"
+    } else if app.session_runtime.session_id.is_none() && !app.startup.launch_completed() {
+        "Type to search | Enter to resume | Right choose fork point | Ctrl+R retry | Esc start new | Ctrl+Q to quit"
+    } else if app.session_picker.listing_error.is_some() {
+        "Enter to resume | Ctrl+R retry | Esc close | Ctrl+Q to quit"
     } else {
         "Type to search | Up/Down select | Enter to resume | Right choose fork point | Backspace edit | Esc close | Ctrl+Q to quit"
     }
@@ -437,7 +450,7 @@ mod tests {
             || r.contains("Enter to resume")));
         let (conn, _rx) = crate::agent::client::AgentConnection::test_channel();
         app.session_runtime.conn = Some(std::rc::Rc::new(conn));
-        app.startup.mark_recent_sessions_loaded();
+        app.startup.finish_session_listing();
         app.recent_sessions = vec![session("ready-id", "Ready title")];
         redraw(&mut terminal, &mut app);
         assert_session_pair(terminal.backend().buffer(), "Ready title", "ready-id", true, false);

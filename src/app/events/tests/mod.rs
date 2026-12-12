@@ -509,7 +509,7 @@ fn turn_complete_after_cancelled_task_preserves_next_tool_scope() {
     handle_client_event(&mut app, session_update(model::SessionUpdate::ToolCall(task_tc)));
 
     // User cancels then TurnComplete finalizes the turn
-    handle_local_cancel_enqueued(&mut app);
+    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
     handle_client_event(&mut app, turn_complete(None));
 
     // Next turn: a normal main-agent Glob must get MainAgent scope, not Subagent
@@ -646,6 +646,7 @@ fn assert_no_session_overview_rows(app: &mut App) {
 
 fn connected_event(model_name: &str) -> ClientEvent {
     ClientEvent::Connected {
+        resume: None,
         session_id: model::SessionId::new("test-session"),
         cwd: "/test".into(),
         current_model: test_current_model(model_name),
@@ -875,13 +876,18 @@ fn turn_complete_after_cancel_renders_interrupted_hint() {
         app.bind_active_turn_assistant(1);
         let history = message_snapshots(&app);
         if cancelled {
-            handle_local_cancel_enqueued(&mut app);
-            assert!(app.turn.cancel_requested);
+            app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
+            assert!(app.turn.interrupt.is_some());
         }
 
-        handle_client_event(&mut app, turn_complete(None));
+        handle_client_event(
+            &mut app,
+            turn_complete(
+                cancelled.then_some(crate::agent::types::TerminalReason::AbortedStreaming),
+            ),
+        );
 
-        assert!(!app.turn.cancel_requested);
+        assert!(app.turn.interrupt.is_none());
         assert_eq!(&message_snapshots(&app)[..history.len()], history);
         let appended = &app.transcript.messages()[history.len()..];
         if cancelled {
@@ -914,6 +920,7 @@ fn startup_resume_history_renders_from_canonical_messages() {
     handle_client_event(
         &mut app,
         ClientEvent::Connected {
+            resume: None,
             session_id: model::SessionId::new("startup-resume"),
             cwd: "/resumed".into(),
             current_model: test_current_model("new-model"),
@@ -942,7 +949,7 @@ fn startup_resume_history_renders_from_canonical_messages() {
     assert_eq!(block.text, "startup user line\n\nsecond paragraph");
     assert_no_session_overview_rows(&mut app);
     assert!(matches!(app.status, AppStatus::Ready));
-    assert!(!app.turn.cancel_requested);
+    assert!(app.turn.interrupt.is_none());
 
     handle_client_event(
         &mut app,
@@ -982,6 +989,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
         .collect();
         let event = if startup {
             ClientEvent::Connected {
+                resume: None,
                 session_id: model::SessionId::new("resumed"),
                 cwd: "/resumed".into(),
                 current_model: test_current_model("new-model"),
@@ -994,6 +1002,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
             }
         } else {
             ClientEvent::SessionReplaced {
+                resume: None,
                 session_id: model::SessionId::new("resumed"),
                 cwd: "/resumed".into(),
                 current_model: test_current_model("new-model"),
@@ -1079,6 +1088,7 @@ fn startup_resume_history_allows_immediate_prompt_submit() {
     handle_client_event(
         &mut app,
         ClientEvent::Connected {
+            resume: None,
             session_id: model::SessionId::new("startup-resume"),
             cwd: "/resumed".into(),
             current_model: test_current_model("new-model"),
@@ -1102,7 +1112,7 @@ fn startup_resume_history_allows_immediate_prompt_submit() {
         crate::agent::wire::BridgeCommand::Prompt { session_id, .. }
             if session_id == "startup-resume"
     ));
-    assert!(!app.turn.cancel_requested);
+    assert!(app.turn.interrupt.is_none());
     assert!(rx.try_recv().is_err(), "resume submit should not send cancel");
 }
 
@@ -1127,6 +1137,7 @@ fn resume_history_preserves_turn_order_between_user_and_assistant_messages() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("active-457"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1174,6 +1185,7 @@ fn resume_history_forces_open_tool_calls_to_failed() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("active-789"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1205,6 +1217,7 @@ fn resume_history_clears_active_turn_owner_after_loading() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("active-790"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1236,6 +1249,7 @@ fn resume_history_clears_foreground_tracking_and_retains_tool_relationships() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("active-791"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1436,7 +1450,7 @@ fn turn_error_log_levels(cancelled: bool) -> Vec<(String, String)> {
     let mut app = make_test_app();
     app.push_message_tracked(user_msg("hello"));
     if cancelled {
-        handle_local_cancel_enqueued(&mut app);
+        app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
     }
     let records = crate::logging::test_capture::capture(|| {
         handle_client_event(
@@ -1446,7 +1460,8 @@ fn turn_error_log_levels(cancelled: bool) -> Vec<(String, String)> {
                 message: "turn failed".into(),
                 queued_turn_count: None,
                 api_error_status: None,
-                terminal_reason: None,
+                terminal_reason: cancelled
+                    .then_some(crate::agent::types::TerminalReason::AbortedStreaming),
             },
         );
     });
@@ -1486,7 +1501,7 @@ fn turn_cancel_keeps_manual_compaction_active_until_exit() {
     let mut app = make_test_app();
     app.turn.compaction.begin_manual();
 
-    handle_local_cancel_enqueued(&mut app);
+    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
 
     assert!(app.turn.compaction.is_active());
 }
@@ -1497,7 +1512,7 @@ fn turn_error_after_cancel_clears_compaction_without_success() {
     app.push_message_tracked(user_msg("/compact"));
     app.turn.compaction.begin_manual();
 
-    handle_local_cancel_enqueued(&mut app);
+    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
     handle_client_event(
         &mut app,
         ClientEvent::TurnError {
@@ -1505,7 +1520,7 @@ fn turn_error_after_cancel_clears_compaction_without_success() {
             message: "cancelled".into(),
             queued_turn_count: None,
             api_error_status: None,
-            terminal_reason: None,
+            terminal_reason: Some(crate::agent::types::TerminalReason::AbortedStreaming),
         },
     );
 
@@ -2194,6 +2209,7 @@ fn notices_after_turn_completion_or_session_reset_append_distinct_blocks() {
         turn_complete(None),
         connected_event("claude"),
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("replacement"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -2287,8 +2303,8 @@ fn turn_error_after_cancel_shows_interrupted_hint_instead_of_error_block() {
     let mut app = make_test_app();
     app.push_message_tracked(user_msg("build app"));
 
-    handle_local_cancel_enqueued(&mut app);
-    assert!(app.turn.cancel_requested);
+    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
+    assert!(app.turn.interrupt.is_some());
 
     handle_client_event(
         &mut app,
@@ -2297,11 +2313,11 @@ fn turn_error_after_cancel_shows_interrupted_hint_instead_of_error_block() {
             message: "Error: Request was aborted.\n    at stack line".into(),
             queued_turn_count: None,
             api_error_status: None,
-            terminal_reason: None,
+            terminal_reason: Some(crate::agent::types::TerminalReason::AbortedStreaming),
         },
     );
 
-    assert!(!app.turn.cancel_requested);
+    assert!(app.turn.interrupt.is_none());
     assert!(matches!(app.status, AppStatus::Ready));
 
     let Some(last) = app.transcript.messages().last() else {
@@ -2315,7 +2331,7 @@ fn turn_error_after_cancel_shows_interrupted_hint_instead_of_error_block() {
 }
 
 #[test]
-fn turn_cancel_marks_active_tools_failed() {
+fn confirmed_abort_marks_active_tools_failed() {
     let mut app = make_test_app();
     app.push_message_tracked(assistant_msg(vec![
         MessageBlock::ToolCall(Box::new(tool_call("tc1", model::ToolCallStatus::InProgress))),
@@ -2323,9 +2339,12 @@ fn turn_cancel_marks_active_tools_failed() {
         MessageBlock::ToolCall(Box::new(tool_call("tc3", model::ToolCallStatus::Completed))),
     ]));
 
-    handle_local_cancel_enqueued(&mut app);
+    handle_client_event(
+        &mut app,
+        turn_complete(Some(crate::agent::types::TerminalReason::AbortedTools)),
+    );
 
-    let Some(last) = app.transcript.messages().last() else {
+    let Some(last) = app.transcript.messages().first() else {
         panic!("missing assistant message");
     };
     let statuses: Vec<model::ToolCallStatus> = last
@@ -2796,7 +2815,7 @@ fn enter_submits_draft_when_permission_arrives_mid_compose() {
     super::super::finalize_deferred_submit(&mut app);
 
     assert!(app.pending_submit.is_none());
-    assert!(app.pending_interaction_ids.is_empty());
+    assert_eq!(app.pending_interaction_ids, [tool_id]);
     let crate::agent::wire::BridgeCommand::Prompt { session_id, chunks, .. } =
         bridge_rx.try_recv().expect("draft prompt dispatched").command
     else {
@@ -2806,13 +2825,12 @@ fn enter_submits_draft_when_permission_arrives_mid_compose() {
     assert_eq!(chunks.len(), 1);
     assert_eq!(chunks[0].kind, "text");
     assert_eq!(chunks[0].value, serde_json::json!("ship the fix"));
-    assert!(
-        matches!(response_rx.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)),
-        "starting a fresh turn drops the old permission without answering it"
-    );
-    let tool = app.tool_call(tool_id).expect("original permission tool retained");
-    assert!(tool.pending_permission.is_none());
-    assert_eq!(tool.status, model::ToolCallStatus::Failed);
+    assert!(matches!(
+        response_rx.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    let tool = app.tool_call(tool_id).unwrap();
+    assert!(tool.pending_permission.is_some());
 }
 
 #[test]
@@ -2889,6 +2907,7 @@ fn tab_focuses_question_and_enter_confirms_only_after_explicit_handoff() {
     assert_eq!(app.focus_owner(), FocusOwner::Permission);
     assert_eq!(question_focus_state(&app, "question-tab"), Some(true));
 
+    crate::app::terminal_runtime::present_interaction(&mut app);
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     let response = response_rx.try_recv().expect("question should be answered after Tab focus");
     assert!(matches!(response.outcome, model::RequestQuestionOutcome::Answered(_)));
@@ -2969,6 +2988,10 @@ fn stale_inline_interaction_queue_head_is_pruned_before_enter_response() {
     app.pending_interaction_ids.insert(0, "stale-id".into());
 
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    crate::app::test_support::assert_pending(&mut response_rx);
+    assert_eq!(app.pending_interaction_ids, vec!["perm-1"]);
+    crate::app::terminal_runtime::present_interaction(&mut app);
+    handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
 
     let response = response_rx.try_recv().expect("permission response");
     assert!(matches!(response.outcome, model::RequestPermissionOutcome::Selected(_)));
@@ -2980,6 +3003,7 @@ fn update_result_persists_across_session_resets_without_notice() {
     for event in [
         connected_event("claude-updated"),
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("replacement"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -3250,6 +3274,7 @@ fn permission_ctrl_n_does_not_bypass_mention_focus() {
     assert!(!app.slash.is_visible());
     assert_eq!(app.focus_owner(), FocusOwner::Permission);
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)));
+    crate::app::terminal_runtime::present_interaction(&mut app);
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     let response =
         response_rx.try_recv().expect("released menu returns input to the same permission");
@@ -3282,15 +3307,15 @@ fn second_esc_after_permission_rejection_requests_turn_cancel() {
     };
     assert_eq!(selected.option_id.clone(), "deny");
     assert!(app.pending_interaction_ids.is_empty());
-    assert!(!app.turn.cancel_requested);
+    assert!(app.turn.interrupt.is_none());
 
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
 
-    assert!(app.turn.cancel_requested);
+    assert!(app.turn.interrupt.is_some());
     let envelope = rx.try_recv().expect("second Esc should send turn cancel");
     assert!(matches!(
         envelope.command,
-        crate::agent::wire::BridgeCommand::CancelTurn { session_id }
+        crate::agent::wire::BridgeCommand::CancelTurn { session_id, .. }
             if session_id == "session-1"
     ));
 }
@@ -3351,7 +3376,7 @@ fn fullscreen_ctrl_c_returns_to_chat_without_stopping_active_turn() {
     assert_eq!(app.status, AppStatus::Running);
     assert_eq!(app.session_runtime.prompt_suggestion.as_deref(), Some("Write focused tests"));
     assert!(!app.shutdown_requested());
-    assert!(!app.turn.cancel_requested);
+    assert!(app.turn.interrupt.is_none());
 }
 
 #[test]
@@ -3373,10 +3398,12 @@ fn ctrl_c_clears_local_draft_before_quitting() {
     app.input.set_text("draft");
     app.pending_submit = Some(app.input.snapshot());
     app.paste.pending_text = "queued paste".to_owned();
-    app.input.image_payloads.push(crate::app::platform::clipboard_image::ImageAttachment {
-        data: "image-data".to_owned(),
-        mime_type: "image/png".to_owned(),
-    });
+    app.input.insert_parts([crate::app::input::InputYankPart::Image(
+        crate::app::platform::clipboard_image::ImageAttachment {
+            data: "image-data".to_owned(),
+            mime_type: "image/png".to_owned(),
+        },
+    )]);
 
     handle_terminal_event(
         &mut app,
@@ -3387,7 +3414,7 @@ fn ctrl_c_clears_local_draft_before_quitting() {
     assert!(app.input.is_empty());
     assert!(app.pending_submit.is_none());
     assert!(app.paste.pending_text.is_empty());
-    assert!(app.input.image_payloads.is_empty());
+    assert!(app.input.snapshot().images().is_empty());
 
     handle_terminal_event(
         &mut app,
@@ -3794,6 +3821,7 @@ fn conversation_reset_mounts_a_fresh_transcript_without_dropping_session_invento
     app.sdk_inventory.available_agents = vec![model::AvailableAgent::new("reviewer", "Reviews")];
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
+            request_id: "title-request".into(),
             session_id: "test-session".to_owned(),
             kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });

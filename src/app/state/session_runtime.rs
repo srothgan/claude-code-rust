@@ -100,6 +100,7 @@ impl SessionRuntimeState {
     }
 
     pub fn clear_identity(&mut self) {
+        self.runtime_session_state = None;
         self.ultracode = None;
         self.session_title = None;
         self.session_id = None;

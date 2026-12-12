@@ -177,3 +177,106 @@ fn distinct_real_unix_directories_never_inherit_or_overwrite_trust() {
     assert_eq!(set_trusted(&mut document, &lexical).unwrap(), key);
     assert_eq!(document, expected);
 }
+
+#[test]
+fn interleaved_acceptances_preserve_both_projects_after_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".claude.json");
+    let a = dir.path().join("alpha");
+    let b = dir.path().join("beta");
+    let other_path = path.clone();
+    let other_root = b.clone();
+    let second = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let outcome = second.clone();
+    crate::support::json_file::with_before_replacement(
+        &path,
+        move || {
+            *outcome.borrow_mut() = Some(accept_at(&other_path, &other_root));
+        },
+        || accept_at(&path, &a),
+    )
+    .unwrap();
+    if second.borrow_mut().take().unwrap().is_err() {
+        accept_at(&path, &b).unwrap();
+    }
+    let saved = read_document(&path).unwrap();
+    assert!(read_status(&saved, &a).trusted);
+    assert!(read_status(&saved, &b).trusted);
+}
+
+#[test]
+fn trust_conflict_and_replacement_failure_leave_the_document_retryable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".claude.json");
+    let project = dir.path().join("project");
+    std::fs::write(&path, "{}").unwrap();
+    let other = path.clone();
+    let external = br#"{"other":{"saved":42}}"#;
+    let result = crate::support::json_file::with_before_replacement(
+        &path,
+        move || {
+            std::fs::write(other, external).unwrap();
+        },
+        || accept_at(&path, &project),
+    );
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), external);
+    crate::support::json_file::with_replacement_failure(&path, || {
+        assert!(accept_at(&path, &project).is_err());
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), external);
+    accept_at(&path, &project).unwrap();
+    let saved = read_document(&path).unwrap();
+    assert!(read_status(&saved, &project).trusted);
+    assert_eq!(saved["other"]["saved"], 42);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn non_regular_trust_file_cannot_authorize_or_receive_an_acceptance() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".claude.json");
+    std::fs::create_dir(&path).unwrap();
+    assert!(read_document(&path).is_err());
+    assert!(accept_at(&path, dir.path()).is_err());
+    assert!(path.is_dir());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn trust_does_not_follow_or_replace_a_symlink_even_after_staging() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as link;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as link;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".claude.json");
+    let target = dir.path().join("external.json");
+    std::fs::write(&target, "{}").unwrap();
+    if let Err(error) = link(&target, &path) {
+        #[cfg(windows)]
+        if error.raw_os_error() == Some(1314) {
+            eprintln!("Windows requires symbolic-link creation privileges for this fixture.");
+            return;
+        }
+        panic!("cannot create symbolic-link fixture: {error}");
+    }
+    assert!(read_document(&path).is_err());
+    assert!(accept_at(&path, dir.path()).is_err());
+    assert!(path.is_symlink());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, "{}").unwrap();
+    let other = path.clone();
+    let destination = target.clone();
+    let saved = crate::support::json_file::with_before_replacement(
+        &path,
+        move || {
+            std::fs::remove_file(&other).unwrap();
+            link(destination, other).unwrap();
+        },
+        || accept_at(&path, dir.path()),
+    );
+    assert!(saved.is_err());
+    assert!(path.is_symlink());
+    assert_eq!(std::fs::read(&target).unwrap(), b"{}");
+}

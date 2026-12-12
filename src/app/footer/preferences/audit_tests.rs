@@ -46,17 +46,16 @@ fn footer_and_updater_writes_preserve_other_owners_and_remove_only_obsolete_meta
     let mut expected = external;
     expected["presentation"]["footer"] = requested;
     assert_eq!(read(&path), expected);
-    let mut updates = settings::AppSettings::default();
-    assert!(!updates.updates.auto_install, "stale in-memory consent differs from the document");
-    settings::record_update_check_result(
-        &mut updates,
-        "1.0.0",
-        "2.0.0",
-        "https://example.invalid/release-2",
-        500,
-    );
-    settings::save_global_settings(&path, &updates).unwrap();
-    expected["updates"].as_object_mut().unwrap().remove("skipped_version");
+    settings::save_update(&path, |s| {
+        settings::record_update_check_result(
+            s,
+            "1.0.0",
+            "2.0.0",
+            "https://example.invalid/release-2",
+            500,
+        );
+    })
+    .unwrap();
     expected["updates"]["last_result"] = json!({"checked_at_unix_secs":500,"current_version":"1.0.0","latest_version":"2.0.0","release_url":"https://example.invalid/release-2","source":"github_release"});
     assert_eq!(read(&path), expected);
     assert_no_operation_files(directory.path());

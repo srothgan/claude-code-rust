@@ -101,7 +101,6 @@ export async function handleSessionControlCommand(
       await dispatchCancelTurnCommand(command, {
         requestId,
         sessionById,
-        slashError,
       });
       return;
     case "set_model":
@@ -139,7 +138,7 @@ function handlePrompt(
   requestId: string | undefined,
   deps: SessionControlCommandDeps,
 ): void {
-  const session = requireSession(command.session_id, requestId);
+  const session = sessionById(command.session_id);
   if (!session) {
     writeEvent(
       {
@@ -165,7 +164,12 @@ function handlePrompt(
     );
     return;
   }
-  if (!session.input.enqueue(message)) {
+  if (
+    !session.input.enqueue(message, () => {
+      session.deliveredPrompts ??= [];
+      session.deliveredPrompts.push(command.message_uuid);
+    })
+  ) {
     writeEvent(
       {
         event: "user_message_rejected",

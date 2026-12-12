@@ -73,6 +73,14 @@ pub(crate) fn build_composer_hint_rows(app: &App, width: u16) -> Vec<Line<'stati
         )));
     }
 
+    let saved = app.pending_user_messages.recovered.len();
+    if saved > 0 {
+        rows.push(Line::from(Span::styled(
+            format!("Saved drafts ({saved}) · Up in an empty composer to recover"),
+            Style::default().fg(theme::DIM),
+        )));
+    }
+
     if !app.pending_user_messages.is_empty() {
         let count = app.pending_user_messages.len();
         rows.push(Line::from(Span::styled(

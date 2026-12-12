@@ -47,7 +47,9 @@ claude-rs --continue
 claude-rs -c "Finish the review"
 ```
 
-`--resume` without an ID opens the session picker. `--continue` selects the most recently modified SDK-visible session for the working directory, including its git worktrees; this includes sessions created by `claude-rs`. If no session exists, it starts a new one. Resume accepts session IDs; name and transcript-path lookup are not supported. Use `--resume=<session_id>` to make the ID boundary explicit, or `--resume -- "prompt"` to open the picker with an initial prompt. `--resume`, `--continue`, and the `resume` subcommand cannot be combined.
+`--resume` without an ID opens the [session picker](conversations.md#resuming-sessions). `--continue` selects the most recently modified SDK-visible session for the working directory, including its git worktrees; this includes sessions created by `claude-rs`. If no session exists, it starts a new one. Resume accepts session IDs; name and transcript-path lookup are not supported. Use `--resume=<session_id>` to make the ID boundary explicit, or `--resume -- "prompt"` to open the picker with an initial prompt. `--resume`, `--continue`, and the `resume` subcommand cannot be combined.
+
+A known session ID works even if the session has dropped out of the recent list. If the startup picker finds no sessions, it starts a new conversation. If loading the list or opening a selection fails, your initial prompt stays pending until you connect to a session. You can retry, select another session or press Escape in the session list to start a new one.
 
 ## Initial session choices
 

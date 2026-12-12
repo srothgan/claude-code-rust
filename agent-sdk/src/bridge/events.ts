@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { emitSessionTitle } from "./session_title.js";
 import { emitSessionPluginInventory } from "./plugin_inventory.js";
 import {
@@ -19,7 +20,6 @@ import { bridgeLogger, LOG_TARGETS, logBridgeEventSent } from "./logger.js";
 import {
   detachSessionForClose,
   resolveCurrentModel,
-  sessionById,
   trackSessionCloseTask,
   type SessionState,
 } from "./session_lifecycle.js";
@@ -87,9 +87,20 @@ export function currentSessionListOptions(): ListSessionsOptions {
   return buildSessionListOptions(sessionListingDir);
 }
 
+export async function findProjectSession(sessionId: string): Promise<SDKSessionInfo | undefined> {
+  const scope = buildSessionListOptions(sessionListingDir || process.cwd());
+  delete scope.limit;
+  return (await listSessions(scope)).find((entry) => entry.sessionId === sessionId);
+}
+
+// A provisional query may share an ID with the live query. Follow the producer
+// across asynchronous SDK reads instead of looking it up by the wire ID.
+export const queryOwner = new AsyncLocalStorage<SessionState>();
+
 export function writeEvent(event: BridgeEvent, requestId?: string): void {
   if ("session_id" in event && event.event !== "connected" && event.event !== "session_replaced") {
-    const session = sessionById(event.session_id);
+    const session = queryOwner.getStore();
+    if (session?.closing) return;
     if (session?.deferConnect) {
       const events = session.deferredBridgeEvents ?? [];
       events.push({ event, ...(requestId ? { requestId } : {}) });
@@ -386,7 +397,13 @@ export function emitConnectEvent(session: SessionState): Promise<void> {
   }
   const bridgeEvent = buildConnectBridgeEvent(session, session.connectEvent);
   logConnectEventEmission(session, session.connectEvent, session.connectRequestId);
-  writeEvent(bridgeEvent, session.connectRequestId);
+  writeEvent(
+    {
+      ...bridgeEvent,
+      ...(session.resumeSourceId ? { resume_source_id: session.resumeSourceId } : {}),
+    },
+    session.connectRequestId,
+  );
   if (session.pendingRewindResult) {
     writeEvent(
       { ...session.pendingRewindResult, session_id: session.sessionId },
@@ -430,7 +447,11 @@ export function emitConnectEvent(session: SessionState): Promise<void> {
       if (stale === session) {
         continue;
       }
-      await closeSessionWithLogging(stale, { reason: "stale_after_connect" });
+      // Closing resolves pending callbacks synchronously. Their settlements belong
+      // to the retired query, even when its ID was reused by the replacement.
+      await queryOwner.run(stale, () =>
+        closeSessionWithLogging(stale, { reason: "stale_after_connect" }),
+      );
     }
     refreshSessionsList();
   })();
@@ -490,7 +511,9 @@ export function listSessionsJoiningInFlight(
  */
 export async function emitSessionsList(requestId?: string): Promise<void> {
   const sequence = ++sessionsListStarted;
-  const emitIfCurrent = (sessions: ReturnType<typeof mapSdkSessions>): void => {
+  const emitIfCurrent = (
+    event: Extract<BridgeEvent, { event: "sessions_listed" | "sessions_list_failed" }>,
+  ): void => {
     if (sequence < sessionsListEmitted) {
       bridgeLogger.debug({
         target: LOG_TARGETS.APP_SESSION,
@@ -502,7 +525,7 @@ export async function emitSessionsList(requestId?: string): Promise<void> {
       return;
     }
     sessionsListEmitted = sequence;
-    writeEvent({ event: "sessions_listed", sessions }, requestId);
+    writeEvent(event, requestId);
   };
   bridgeLogger.debug({
     target: LOG_TARGETS.APP_SESSION,
@@ -527,7 +550,7 @@ export async function emitSessionsList(requestId?: string): Promise<void> {
       count: sessions.length,
       fields: { session_count: sessions.length },
     });
-    emitIfCurrent(sessions);
+    emitIfCurrent({ event: "sessions_listed", sessions });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     bridgeLogger.warn({
@@ -538,7 +561,7 @@ export async function emitSessionsList(requestId?: string): Promise<void> {
       ...(requestId ? { requestId } : {}),
       fields: { error_message: message },
     });
-    emitIfCurrent([]);
+    emitIfCurrent({ event: "sessions_list_failed", message: "Could not load recent sessions." });
   }
 }
 

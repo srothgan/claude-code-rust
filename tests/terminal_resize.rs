@@ -58,6 +58,33 @@ fn configure_test_profiles(command: &mut CommandBuilder, root: &Path) {
     command.env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
 }
 
+#[allow(clippy::expect_used)]
+fn configure_launch_directory(
+    command: &mut CommandBuilder,
+    root: &Path,
+    project: &Path,
+    scenario: &str,
+    args: &[&str],
+) {
+    if scenario == "notifications" {
+        // A relative app profile belongs to the launch directory, even with -C.
+        command.cwd(root);
+        command.env("CLAUDE_RS_CONFIG_DIR", "app-config");
+        command.arg("-C");
+        command.arg("project");
+        let other = project.join("app-config");
+        std::fs::create_dir_all(&other).expect("project-local profile");
+        std::fs::write(other.join("settings.json"), r#"{"notifications":{"modelDirected":false}}"#)
+            .expect("project-local preferences");
+    } else {
+        command.cwd(project);
+        if !args.contains(&"--dir") {
+            command.arg("--dir");
+            command.arg(project);
+        }
+    }
+}
+
 struct CapturedTerminal {
     parser: vt100::Parser,
     raw: Vec<u8>,
@@ -296,16 +323,10 @@ impl TerminalTest {
         command.arg("--log-file");
         command.arg(temp.path().join("runtime.log"));
         command.env("RUST_LOG", terminal_log_filter(scenario));
-        // The app starts in `project`; a test that passes its own `--dir` is resolved
-        // against it.
-        if !args.contains(&"--dir") {
-            command.arg("--dir");
-            command.arg(&project);
-        }
+        configure_launch_directory(&mut command, temp.path(), &project, scenario, args);
         for arg in args {
             command.arg(arg);
         }
-        command.cwd(&project);
         live_feedback::configure_home(&mut command, scenario, &project);
         command.env("CLAUDE_RS_AGENT_BRIDGE", &bridge);
         command.env("CLAUDE_RS_AGENT_BRIDGE_RUNTIME", runtime);
@@ -318,7 +339,8 @@ impl TerminalTest {
         // These tests check that a replay restores the whole transcript, so they
         // run with the largest scrollback limit. A test that removes this variable
         // runs with the default limit.
-        command.env("CLAUDE_RUST_SCROLLBACK_ROWS", "100000");
+        let limit = if scenario == "capped-reader" { "100" } else { "100000" };
+        command.env("CLAUDE_RUST_SCROLLBACK_ROWS", limit);
         for name in removed_env {
             command.env_remove(name);
         }
@@ -1417,14 +1439,14 @@ fn background_permission_remains_interactive_after_launch_enters_history() {
         test.resize_keeping(25, 61, &["Allow once", "Deny once"]);
         let screen = test.screen();
         let rows: Vec<_> = screen.lines().collect();
-        let tool =
-            rows.iter().rposition(|row| row.contains("PRIMARY_TASK")).expect("permission tool row");
-        assert!(
-            rows.iter()
-                .skip(tool)
-                .take(9)
-                .any(|row| row.contains("Allow once") && row.contains("Deny once"))
-        );
+        let controls = rows
+            .iter()
+            .position(|row| row.contains("Allow once") && row.contains("Deny once"))
+            .expect("inline permission choices");
+        assert!(rows[..controls].iter().rev().take(8).any(|row| row.contains("PRIMARY_TASK")));
+        assert!(rows[controls + 1..].iter().any(|row| {
+            row.contains("Enter") && row.contains("PRIMARY_TASK") && row.contains("Allow once")
+        }));
         assert!(test.commands("permission_response").is_empty());
         test.signal("turn-end");
         // The pending-permission notice owns the footer slot after completion.
@@ -2118,6 +2140,13 @@ fn cancelling_a_stream_preserves_the_draft_and_allows_the_next_turn() {
     let cancels = test.commands("cancel_turn");
     assert_eq!(cancels.len(), 1);
     assert_eq!(cancels[0]["session_id"], "fake-session");
+    assert_eq!(cancels[0]["message_uuid"], test.prompts()[0]["message_uuid"]);
+    let request_id = cancels[0]["request_id"].as_str().expect("correlated interrupt");
+    assert!(
+        test.journal()
+            .iter()
+            .any(|e| e["event"] == "turn_interrupt_receipt" && e["request_id"] == request_id)
+    );
     test.assert_ordered_reply(3);
     for (rows, cols) in [(25, 61), (38, 87)] {
         let offset = test.log_offset();
@@ -2929,6 +2958,21 @@ fn notifications_follow_focus_saved_categories_and_sdk_delivery_provenance_in_a_
     assert_eq!(saved["notifications"]["modelDirected"], false);
     assert_eq!(saved["notifications"]["turnComplete"], false);
     assert_eq!(saved["notifications"]["actionsRequired"], true);
+    for command in ["inspect_settings", "mutate_setting"] {
+        let requests = test.commands(command);
+        assert!(!requests.is_empty(), "missing {command}");
+        for request in requests {
+            assert_eq!(
+                Path::new(request["app_settings_path"].as_str().expect("selected profile")),
+                test.temp.path().join("app-config/settings.json")
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(test.temp.path().join("project/app-config/settings.json"))
+            .expect("project-local preferences"),
+        r#"{"notifications":{"modelDirected":false}}"#
+    );
     test.assert_prompts(&["Notify test", "Focused test", "Disabled category"]);
     test.shutdown();
     let diagnostics = std::fs::read_to_string(test.temp.path().join("runtime.log"))
@@ -4184,6 +4228,39 @@ mod replay_audit;
 
 #[path = "support/terminal_command_audit.rs"]
 mod command_audit;
+
+#[test]
+fn reading_and_redrawing_a_loaded_session_keeps_only_the_capped_native_history() {
+    let mut test = TerminalTest::start("capped-reader", 0);
+    let offset = test.raw_offset();
+    test.send(b"\x1b[5~");
+    test.wait_region_text(0, "hint", "Reading output");
+    test.send(&b"\x1b[5~".repeat(48));
+    test.wait_region_text(0, "live", "ASK_000");
+    let draw = test.log_offset();
+    test.send(b"\x0c");
+    test.wait_region_text(draw, "live", "ASK_000");
+    test.send(b"\x1b[1;5F");
+    test.wait_until("live viewport with a completed native replay", |test| {
+        !test.screen().contains("Reading output")
+            && test
+                .committed_rows()
+                .is_some_and(|rows| rows.iter().any(|r| r.contains("ANSWER_199")))
+    });
+    let rows = test.committed_rows().expect("committed history");
+    let cuts = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.contains("Earlier messages are not in scrollback"))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert_eq!(cuts.len(), 1, "{rows:?}");
+    assert_eq!(rows.len() - cuts[0], 100, "{rows:?}");
+    assert_eq!(rows.iter().filter(|r| r.contains("ANSWER_199")).count(), 1);
+    assert!(!rows.iter().any(|r| r.contains("ASK_000")));
+    assert!(!test.raw_since(offset).windows(4).any(|w| w == b"\x1b[3J"));
+    test.shutdown();
+}
 
 #[test]
 fn resize_with_the_default_scrollback_limit_keeps_only_the_newest_rows() {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod chat_session;
+#[cfg(test)]
+pub(crate) use chat_session::present_interaction;
 mod chat_terminal;
 mod console_size;
 mod frame_writer;
@@ -231,7 +233,9 @@ impl<I: RuntimeIo> TerminalRuntime<I> {
         match self.session_mut()? {
             SurfaceTerminalSession::Chat(session) => {
                 let io = session.io().clone();
-                io.synchronized(|| self.render_pass(app))
+                let result = io.synchronized(|| self.render_pass(app));
+                super::inline_interactions::finish_frame(app, result.is_ok());
+                result
             }
             SurfaceTerminalSession::Fullscreen(_) => self.render_pass(app),
         }

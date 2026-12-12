@@ -40,6 +40,7 @@ pub fn set_surface_mode(app: &mut App, next: SurfaceMode) {
     // Accepted paste belongs to the draft even when the detector held no input.
     super::finalize_pending_paste_event(app);
     clear_transient_view_state(app);
+    app.chat_render.presentation = None;
     app.surface_mode = next;
     app.surface_dirty.mark_view_transition(previous_surface, next);
     if let TerminalLifecycleState::Running(_) = app.terminal_lifecycle {

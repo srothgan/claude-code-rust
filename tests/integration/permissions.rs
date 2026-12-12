@@ -68,7 +68,8 @@ async fn permission_for_unknown_tool_call_auto_rejects() {
     let (response_tx, mut response_rx) = oneshot::channel();
     let tool_call_update =
         model::ToolCallUpdate::new("nonexistent", model::ToolCallUpdateFields::new());
-    let options = allow_deny_options();
+    let mut options = allow_deny_options();
+    options.reverse();
     let request =
         model::RequestPermissionRequest::new("test-session", tool_call_update, options, None);
     send_client_event(&mut app, permission_request(request, response_tx));
@@ -76,12 +77,12 @@ async fn permission_for_unknown_tool_call_auto_rejects() {
     // Should NOT be in pending queue
     assert!(app.pending_interaction_ids.is_empty());
 
-    // The response should have been sent (auto-reject with last option = "deny")
+    // A denial must be identified by kind even when approval is the last option.
     let response = response_rx.try_recv();
     assert!(response.is_ok(), "auto-reject should send response immediately");
     let resp = response.unwrap();
     if let model::RequestPermissionOutcome::Selected(selected) = resp.outcome {
-        assert_eq!(selected.option_id.clone(), "deny", "auto-reject should pick last option");
+        assert_eq!(selected.option_id, "deny");
     } else {
         panic!("expected Selected outcome from auto-reject");
     }
@@ -134,6 +135,9 @@ async fn duplicate_permission_preserves_original_and_neighbor_response_ownership
     for key in [KeyCode::Right, KeyCode::Enter] {
         handle_terminal_event(&mut app, Event::Key(KeyEvent::new(key, KeyModifiers::NONE)));
     }
+    // This fixture never draws. Only explicit cancellation can settle a pending request.
+    assert!(matches!(original.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
     assert_eq!(
         original.try_recv().expect("original response").outcome,
         model::RequestPermissionOutcome::Selected(model::SelectedPermissionOutcome::new(
@@ -142,10 +146,12 @@ async fn duplicate_permission_preserves_original_and_neighbor_response_ownership
     );
     assert!(matches!(neighbor.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
     handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(matches!(neighbor.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    handle_terminal_event(&mut app, Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
     assert_eq!(
         neighbor.try_recv().expect("neighbor response").outcome,
         model::RequestPermissionOutcome::Selected(model::SelectedPermissionOutcome::new(
-            "neighbor-allow"
+            "neighbor-deny"
         ))
     );
 }

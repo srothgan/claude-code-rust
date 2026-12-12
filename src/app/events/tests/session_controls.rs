@@ -16,10 +16,13 @@ fn session_app() -> (App, CommandReceiver) {
     app.session_runtime.config_options.insert("effortLevel".to_owned(), serde_json::json!("high"));
     app.input.set_text(DRAFT);
     let _ = app.input.set_cursor_col(4);
-    app.input.image_payloads = vec![crate::app::platform::clipboard_image::ImageAttachment {
-        data: IMAGE.to_owned(),
-        mime_type: "image/png".to_owned(),
-    }];
+    crate::app::test_support::insert_fixture_images(
+        &mut app.input,
+        &[crate::app::platform::clipboard_image::ImageAttachment {
+            data: IMAGE.to_owned(),
+            mime_type: "image/png".to_owned(),
+        }],
+    );
     (app, commands)
 }
 
@@ -104,7 +107,7 @@ fn current_mode(app: &App) -> &str {
 fn assert_composer_intact(app: &App) {
     assert_eq!(app.input.text(), DRAFT);
     assert_eq!(app.input.cursor_col(), 4);
-    assert_eq!(app.input.image_payloads, [fixture_image()]);
+    assert_eq!(app.input.snapshot().images(), [fixture_image()]);
     assert!(app.pending_submit.is_none());
 }
 
@@ -260,7 +263,7 @@ async fn only_exact_shortcut_modifiers_change_session_controls() {
             assert_eq!(current_mode(&app), "default");
             assert_eq!(app.session_effort(), Some(EffortLevel::High));
             assert_eq!(app.input.text(), DRAFT);
-            assert_eq!(app.input.image_payloads, [fixture_image()]);
+            assert_eq!(app.input.snapshot().images(), [fixture_image()]);
         }
     }
     dispatch(&mut app, |app| shift(app, KeyCode::Right)).await;
@@ -341,7 +344,7 @@ async fn session_shortcuts_preserve_usable_file_and_slash_completion() {
         } else {
             "/mo keep my draft [Image #1]"
         });
-        app.input.image_payloads = vec![fixture_image()];
+        crate::app::test_support::insert_fixture_images(&mut app.input, &[fixture_image()]);
         app.input.set_cursor(0, if file { 7 } else { 2 });
         press(&mut app, KeyCode::Right, KeyModifiers::NONE);
         if file {
@@ -367,12 +370,12 @@ async fn session_shortcuts_preserve_usable_file_and_slash_completion() {
             }
         );
         assert!(app.pending_submit.is_none());
-        assert_eq!(app.input.image_payloads, [fixture_image()]);
+        assert_eq!(app.input.snapshot().images(), [fixture_image()]);
         if app.focus_owner() == FocusOwner::Mention {
             press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
         }
         app.input.set_text(DRAFT);
-        app.input.image_payloads = vec![fixture_image()];
+        crate::app::test_support::insert_fixture_images(&mut app.input, &[fixture_image()]);
         app.input.set_cursor(0, 3);
         press(&mut app, KeyCode::Right, KeyModifiers::NONE);
         assert_eq!(app.focus_owner(), FocusOwner::Input);
@@ -405,7 +408,6 @@ async fn session_shortcuts_do_nothing_in_a_fullscreen_view() {
 async fn session_shortcuts_do_nothing_during_a_turn() {
     let (mut app, mut commands) = session_app();
     app.input.set_text("start control turn");
-    app.input.image_payloads.clear();
     dispatch(&mut app, |app| crate::app::test_support::press(app, KeyCode::Enter)).await;
     let request = received(&mut commands).await;
     assert!(
@@ -414,7 +416,7 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
     assert_no_controls(&mut commands);
     app.input.set_text(DRAFT);
     app.input.set_cursor(0, 4);
-    app.input.image_payloads = vec![fixture_image()];
+    crate::app::test_support::insert_fixture_images(&mut app.input, &[fixture_image()]);
     handle_client_event(
         &mut app,
         session_update(model::SessionUpdate::AgentActivityUpdate(
@@ -638,6 +640,7 @@ async fn question_isolation() {
     }
     press(&mut app, KeyCode::Home, KeyModifiers::NONE);
     press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+    crate::app::terminal_runtime::present_interaction(&mut app);
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(
         rx.try_recv().expect("explicit question answer").outcome,

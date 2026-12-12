@@ -18,6 +18,12 @@ enum ClientEventFamily {
 }
 
 pub fn handle_client_event(app: &mut App, event: ClientEvent) {
+    if let ClientEvent::Connected { resume, .. } | ClientEvent::SessionReplaced { resume, .. } =
+        &event
+        && resume.as_ref() != app.pending_session_resume.as_ref()
+    {
+        return;
+    }
     if is_stale_session_event(app, &event) {
         return;
     }
@@ -91,7 +97,8 @@ fn client_event_family(event: &ClientEvent) -> ClientEventFamily {
         | ClientEvent::AuthRequired { .. }
         | ClientEvent::SessionResumeFailed { .. }
         | ClientEvent::SessionReplaced { .. }
-        | ClientEvent::SessionsListed { .. }
+        | ClientEvent::SessionTitleResult { .. }
+        | ClientEvent::SessionListing(_)
         | ClientEvent::ServiceStatus { .. }
         | ClientEvent::AuthCompleted { .. }
         | ClientEvent::LogoutCompleted

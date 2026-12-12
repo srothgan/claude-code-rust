@@ -13,11 +13,15 @@ mod picker_audit;
 fn connected_updates_cwd_and_clears_resuming_marker() {
     let mut app = make_test_app();
     app.push_message_tracked(ChatMessage::welcome(env!("CARGO_PKG_VERSION"), None, "/test", None));
-    app.set_pending_session_resume("resume-123".into(), Some("resume-at-1".into()));
+    app.set_pending_session_resume("resume-123".into(), "resume-at-1".into());
 
     handle_client_event(
         &mut app,
         ClientEvent::Connected {
+            resume: Some(crate::agent::events::SessionResume {
+                session_id: "resume-123".into(),
+                operation_id: "resume-at-1".into(),
+            }),
             session_id: model::SessionId::new("session-cwd"),
             cwd: "/changed".into(),
             current_model: test_current_model("claude-updated"),
@@ -54,6 +58,7 @@ fn session_handoff_isolates_plugin_reload_and_account_context() {
 
         let event = if replacement {
             ClientEvent::SessionReplaced {
+                resume: None,
                 session_id: model::SessionId::new("test-session"),
                 cwd: "/test".into(),
                 current_model: test_current_model("claude-updated"),
@@ -178,6 +183,7 @@ fn session_reset_fixture() -> (App, crate::agent::client::CommandReceiver) {
     app.plugins.last_inventory_refresh_at = Some(Instant::now());
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
+            request_id: "title-request".into(),
             session_id: "old-session".into(),
             kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });
@@ -281,6 +287,7 @@ fn replacement_snapshot_owns_fast_mode_before_and_after_stale_updates() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("new-session"),
             cwd: "/replacement".into(),
             current_model: test_current_model("claude"),
@@ -332,22 +339,28 @@ fn unrelated_slash_command_error_does_not_clear_rewind_target_loading_state() {
 }
 
 #[test]
-fn slash_command_error_for_pending_session_rename_stays_in_config_feedback() {
+fn unrelated_slash_error_cannot_settle_a_title_request() {
     let mut app = make_test_app();
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
-            session_id: "session-1".to_owned(),
-            kind: crate::app::config::PendingSessionTitleChangeKind::Rename {
-                requested_title: Some("Renamed session".to_owned()),
-            },
+            session_id: "test-session".into(),
+            request_id: "title-request".into(),
+            kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });
-
-    handle_client_event(&mut app, slash_command_error("failed to rename session: boom".into()));
-
-    assert!(app.config.pending_session_title_change.is_none());
-    assert_eq!(app.config.last_error.as_deref(), Some("failed to rename session: boom"));
-    assert!(app.config.status_message.is_none());
-    assert!(app.transcript.messages().is_empty());
+    handle_client_event(&mut app, slash_command_error("Unrelated failure".into()));
+    assert!(app.config.title_generation_in_flight());
+    assert!(canonical_messages_contain_text(&app, "Unrelated failure"));
+    handle_client_event(
+        &mut app,
+        ClientEvent::SessionTitleResult {
+            session_id: "test-session".into(),
+            request_id: "title-request".into(),
+            error: Some("generation failed".into()),
+        },
+    );
+    assert!(!app.config.title_generation_in_flight());
+    assert_eq!(app.config.last_error.as_deref(), Some("generation failed"));
+    assert!(!canonical_messages_contain_text(&app, "generation failed"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -386,6 +399,7 @@ fn session_replaced_restores_input_after_loading_history() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: model::SessionId::new("rewound"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -423,6 +437,7 @@ fn ultracode_lifecycle_preserves_conversation_state_and_rejects_stale_sessions()
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
+            resume: None,
             session_id: "replacement-session".into(),
             cwd: "/replacement".to_owned(),
             current_model: test_current_model("opus"),
@@ -483,7 +498,7 @@ fn title_update_clears_the_matching_listed_title() {
     app.session_runtime.session_id = Some(model::SessionId::new("active"));
     let mut listed = listed_session("active", "Independent summary");
     listed.custom_title = Some("Old name".to_owned());
-    handle_client_event(&mut app, ClientEvent::SessionsListed { sessions: vec![listed] });
+    handle_client_event(&mut app, ClientEvent::SessionListing(Ok(vec![listed])));
     handle_client_event(
         &mut app,
         ClientEvent::SessionUpdate {
@@ -532,6 +547,7 @@ fn expired_reload_releases_input_even_while_a_title_change_is_pending() {
     app.turn.pending_command_ack = Some(PendingCommandAck::SkillsAndStylesReload);
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
+            request_id: "title-request".into(),
             session_id: "test-session".into(),
             kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });
@@ -672,7 +688,7 @@ fn initial_connection_preserves_editable_source_cursor_and_image_payload() {
     app.input.set_text("before |after [Image #1]");
     app.input.set_cursor(0, 7);
     let image = session_image();
-    app.input.image_payloads.push(image.clone());
+    crate::app::test_support::insert_fixture_images(&mut app.input, std::slice::from_ref(&image));
     let draft = app.input.snapshot();
     handle_client_event(&mut app, session_connection("connected", directory.path()));
     drain_session_refreshes(&mut rx, "connected");
@@ -903,7 +919,7 @@ fn resume_at_failure_settles_only_the_requested_source_and_operation() {
                 message: "STALE failure".into(),
             },
         );
-        assert_eq!(app.pending_resume_at_operation_id(), Some(operation.as_str()));
+        assert_eq!(app.pending_resume_operation_id(), Some(operation.as_str()));
         assert!(!canonical_messages_contain_text(&app, "STALE failure"));
         assert!(!app.composer_access().can_submit());
     }
@@ -1094,7 +1110,7 @@ fn picker_list_and_reader_activation_carry_the_selected_user_and_launch_options(
         app.startup = crate::app::state::StartupState::from_cli(&cli);
         app.startup.request_connection();
         assert!(app.startup.mark_connection_started());
-        app.startup.mark_recent_sessions_loaded();
+        app.startup.finish_session_listing();
         request_picker_targets(&mut app, &mut rx, "listed-source");
         let mut chosen = handoff_target("chosen-user", "Chosen message source");
         chosen.previous_assistant_uuid = Some("previous-assistant".into());
@@ -1130,7 +1146,7 @@ fn picker_list_and_reader_activation_carry_the_selected_user_and_launch_options(
         assert_eq!(launch_settings.model.as_deref(), Some("haiku"));
         assert_eq!(launch_settings.name.as_deref(), Some("Chosen fork"));
         assert!(envelope.request_id.as_ref().is_some_and(|id| !id.is_empty()));
-        assert_eq!(envelope.request_id.as_deref(), app.pending_resume_at_operation_id());
+        assert_eq!(envelope.request_id.as_deref(), app.pending_resume_operation_id());
         assert_eq!(app.pending_session_resume_id(), Some("listed-source"));
         assert!(rx.try_recv().is_err());
         assert_eq!(app.surface_mode, crate::app::SurfaceMode::Chat);

@@ -542,6 +542,14 @@ fn advertised_command_and_alias_submit_exact_source_while_unknown_command_stays_
             assert_eq!(chunks[0].kind, "text");
             assert_eq!(chunks[0].value, json!(command));
             assert!(app.session_runtime.prompt_suggestion.is_none());
+            crate::app::events::handle_client_event(
+                &mut app,
+                crate::agent::events::ClientEvent::UserMessageStarted {
+                    session_id: session_id.clone(),
+                    message_uuid: message_uuid.clone(),
+                    source: crate::agent::types::UserMessageStartSource::CommandLifecycle,
+                },
+            );
             let user = app
                 .transcript
                 .messages()
@@ -626,7 +634,7 @@ fn live_turn_view_submissions_open_the_requested_pane_and_preserve_response_owne
         assert_eq!(app.config.active_tab, tab);
         assert!(app.input.is_empty());
         assert!(matches!(app.status, AppStatus::Running));
-        assert!(!app.turn.cancel_requested);
+        assert!(app.turn.interrupt.is_none());
         match tab {
             ConfigTab::Status => assert!(
                 matches!(rx.try_recv().unwrap().command, BridgeCommand::GetStatusSnapshot {session_id} if session_id == "session-1")

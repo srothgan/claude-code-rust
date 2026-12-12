@@ -1,5 +1,5 @@
 import { observeSessionModel } from "./session_model.js";
-import { getSessionMessages, listSessions, renameSession } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionMessages, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import type { Query, SessionMessage, SessionMutationOptions } from "@anthropic-ai/claude-agent-sdk";
 import type {
   BridgeCommand,
@@ -18,6 +18,7 @@ import { asRecordOrNull } from "./shared.js";
 import { mapSdkAccountInfo } from "./account_metadata.js";
 import {
   currentSessionListOptions,
+  findProjectSession,
   emitSessionsList,
   setSessionListingDir,
   slashError,
@@ -60,10 +61,8 @@ export async function handleSessionDataCommand(
 ): Promise<void> {
   switch (command.command) {
     case "generate_session_title":
-      await generateTitle(command, requestId, deps);
-      return;
     case "rename_session":
-      await rename(command, requestId, deps);
+      await changeTitle(command, requestId, deps);
       return;
     case "get_status_snapshot":
       await getStatusSnapshot(command, requestId);
@@ -95,48 +94,36 @@ export async function handleSessionDataCommand(
   }
 }
 
-async function generateTitle(
-  command: Extract<SessionDataCommand, { command: "generate_session_title" }>,
+async function changeTitle(
+  command: Extract<SessionDataCommand, { command: "generate_session_title" | "rename_session" }>,
   requestId: string | undefined,
   deps: SessionDataCommandDeps,
 ): Promise<void> {
-  const session = requireSession(command.session_id, requestId);
+  const { session_id } = command;
+  const result = { event: "session_title_result" as const, session_id };
+  const session = sessionById(session_id);
   if (!session) {
+    writeEvent({ ...result, error: `unknown session: ${session_id}` }, requestId);
     return;
   }
   try {
-    await deps.generatePersistedSessionTitle(session.query, command.description);
-    await emitSessionTitle(session);
-    setSessionListingDir(session.cwd);
-    await emitSessionsList(requestId);
+    if (command.command === "generate_session_title") {
+      await deps.generatePersistedSessionTitle(session.query, command.description);
+    } else {
+      await renameSession(session_id, command.title, deps.buildSessionMutationOptions(session.cwd));
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    slashError(command.session_id, `failed to generate session title: ${message}`, requestId);
-  }
-}
-
-async function rename(
-  command: Extract<SessionDataCommand, { command: "rename_session" }>,
-  requestId: string | undefined,
-  deps: SessionDataCommandDeps,
-): Promise<void> {
-  const session = requireSession(command.session_id, requestId);
-  if (!session) {
+    const action =
+      command.command === "rename_session" ? "rename session" : "generate session title";
+    writeEvent({ ...result, error: `Failed to ${action}: ${message}` }, requestId);
     return;
   }
-  try {
-    await renameSession(
-      command.session_id,
-      command.title,
-      deps.buildSessionMutationOptions(session.cwd),
-    );
-    await emitSessionTitle(session);
-    setSessionListingDir(session.cwd);
-    await emitSessionsList(requestId);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    slashError(command.session_id, `failed to rename session: ${message}`, requestId);
-  }
+  // The write is final even when a later read fails or a newer listing supersedes it.
+  writeEvent(result, requestId);
+  await emitSessionTitle(session, { afterWrite: true });
+  setSessionListingDir(session.cwd);
+  await emitSessionsList(requestId);
 }
 
 async function getStatusSnapshot(
@@ -491,9 +478,7 @@ async function getRewindTargets(
   try {
     let cwd = activeSession?.cwd;
     if (!cwd) {
-      const listedSession = (await listSessions(currentSessionListOptions())).find(
-        (entry) => entry.sessionId === command.session_id,
-      );
+      const listedSession = await findProjectSession(command.session_id);
       if (!listedSession) {
         throw new Error(`unknown session: ${command.session_id}`);
       }

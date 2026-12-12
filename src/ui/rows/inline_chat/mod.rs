@@ -301,7 +301,7 @@ fn render_welcome_live_rows(
     excluded_ids: &BTreeSet<HistoryOutputId>,
     now: Instant,
 ) -> RenderedMessageRows {
-    let ids = welcome_output_ids(&app.transcript.messages()[msg_idx]);
+    let ids = vec![welcome_output_id(&app.transcript.messages()[msg_idx])];
     if ids_are_excluded(&ids, excluded_ids) {
         return RenderedMessageRows::skipped_transcript_content();
     }
@@ -429,23 +429,27 @@ fn assistant_block_history_id(block: &MessageBlock) -> Option<HistoryOutputId> {
     }
 }
 
-/// Every id the message's rows can enter scrollback under. Confirming them marks the message
-/// committed without laying it out, which is how a capped replay leaves it out of scrollback.
-pub(crate) fn message_history_ids(app: &App, msg_idx: usize) -> Vec<HistoryOutputId> {
-    let message = &app.transcript.messages()[msg_idx];
-    match message.role {
-        MessageRole::Welcome => welcome_output_ids(message),
-        MessageRole::User | MessageRole::System(_) => vec![HistoryOutputId::Message(message.id)],
-        MessageRole::Assistant => [
-            HistoryOutputId::AssistantLabel(message.id),
-            HistoryOutputId::AssistantThinking(message.id),
-            HistoryOutputId::AssistantDuration(message.id),
-            HistoryOutputId::AssistantPadding(message.id),
-        ]
-        .into_iter()
-        .chain(message.blocks.iter().filter_map(assistant_block_history_id))
-        .collect(),
+/// Collect the IDs omitted by capped replay without allocating a vector per message.
+pub(crate) fn omitted_history_ids(messages: &[ChatMessage]) -> Vec<HistoryOutputId> {
+    let mut ids = Vec::with_capacity(messages.len());
+    for message in messages {
+        match message.role {
+            MessageRole::Welcome => ids.push(welcome_output_id(message)),
+            MessageRole::User | MessageRole::System(_) => {
+                ids.push(HistoryOutputId::Message(message.id));
+            }
+            MessageRole::Assistant => {
+                ids.extend([
+                    HistoryOutputId::AssistantLabel(message.id),
+                    HistoryOutputId::AssistantThinking(message.id),
+                    HistoryOutputId::AssistantDuration(message.id),
+                    HistoryOutputId::AssistantPadding(message.id),
+                ]);
+                ids.extend(message.blocks.iter().filter_map(assistant_block_history_id));
+            }
+        }
     }
+    ids
 }
 
 /// The notice that replaces the conversation a capped replay left out of scrollback.
@@ -755,10 +759,6 @@ fn select_unexcluded_assistant_items(
     }
 
     AssistantRenderSelection { items: selected, skipped_body_before_rendered_content }
-}
-
-fn welcome_output_ids(message: &ChatMessage) -> Vec<HistoryOutputId> {
-    vec![welcome_output_id(message)]
 }
 
 fn welcome_output_id(message: &ChatMessage) -> HistoryOutputId {
@@ -2648,6 +2648,7 @@ mod tests {
                         .any(|span| labels.contains(&span.content.as_ref()))
                 );
             }
+            crate::app::terminal_runtime::present_interaction(&mut app);
             press(&mut app, KeyCode::Enter);
             if let Some(rx) = permission_rx.as_mut() {
                 assert_eq!(

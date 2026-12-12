@@ -39,6 +39,13 @@ pub struct HistoryChunk {
     pub error: Option<String>,
 }
 
+/// A resume is identified by its source, even when the destination is a fork.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionResume {
+    pub session_id: String,
+    pub operation_id: String,
+}
+
 /// Messages sent from the backend bridge path to the App/UI layer.
 pub enum ClientEvent {
     /// A local preference write completed independently of the agent session.
@@ -112,7 +119,13 @@ pub enum ClientEvent {
     /// The bridge proved that a submitted prompt cannot enter the SDK input stream.
     UserMessageRejected { session_id: String, message_uuid: String, reason: String },
     /// Snapshot of UUID-stamped messages that will survive an interrupt.
-    TurnInterruptReceipt { session_id: String, still_queued: Vec<String> },
+    TurnInterruptReceipt {
+        session_id: String,
+        request_id: String,
+        still_queued: Option<Vec<String>>,
+        error: Option<String>,
+        withdrawn: Option<String>,
+    },
     /// Claude CLI removed an MCP server from a persisted config scope.
     McpConfigRemoveSucceeded {
         cwd_raw: String,
@@ -147,6 +160,7 @@ pub enum ClientEvent {
     },
     /// Background connection completed successfully.
     Connected {
+        resume: Option<SessionResume>,
         session_id: model::SessionId,
         cwd: String,
         current_model: model::CurrentModel,
@@ -163,7 +177,7 @@ pub enum ClientEvent {
     AuthRequired { method_name: String, method_description: String },
     /// Slash-command execution failed with a user-facing error.
     SlashCommandError { session_id: Option<String>, message: String },
-    /// A request-correlated resume-at operation failed before replacing the active session.
+    /// A request-correlated resume operation failed before replacing the active session.
     SessionResumeFailed { session_id: String, operation_id: String, message: String },
     /// Terminal ownership was handed to a child process.
     TerminalReleasedToChild {
@@ -201,6 +215,7 @@ pub enum ClientEvent {
     SkillsAndStylesReloadExpired { session_id: String, after_ms: u64 },
     /// Custom slash command replaced the active session.
     SessionReplaced {
+        resume: Option<SessionResume>,
         session_id: model::SessionId,
         cwd: String,
         current_model: model::CurrentModel,
@@ -212,8 +227,8 @@ pub enum ClientEvent {
         history_updates: Vec<model::SessionUpdate>,
         restored_input: Option<String>,
     },
-    /// Recent sessions discovered via SDK session listing.
-    SessionsListed { sessions: Vec<crate::agent::types::SessionListEntry> },
+    /// The latest refresh either replaces the recent inventory or leaves it intact.
+    SessionListing(Result<Vec<crate::agent::types::SessionListEntry>, String>),
     /// Background app update check completed with current release metadata.
     UpdateCheckCompleted { result: crate::app::settings::UpdateCheckResult },
     /// Startup Claude Code status check detected degraded/outage conditions.
@@ -224,6 +239,8 @@ pub enum ClientEvent {
     LogoutCompleted,
     /// Status snapshot received from bridge (account info).
     StatusSnapshotReceived { session_id: String, account: model::AccountInfo },
+    /// Completion of one Status rename or persisted title generation.
+    SessionTitleResult { session_id: String, request_id: String, error: Option<String> },
     /// Session context window usage received from bridge.
     ContextUsageReceived { session_id: String, percentage: Option<u8> },
     StructuredUsageReceived {
@@ -327,6 +344,7 @@ impl ClientEvent {
             | Self::SkillsAndStylesReloaded { session_id, .. }
             | Self::SkillsAndStylesReloadExpired { session_id, .. }
             | Self::SettingsResultReceived { session_id, .. }
+            | Self::SessionTitleResult { session_id, .. }
             | Self::StatusSnapshotReceived { session_id, .. }
             | Self::ContextUsageReceived { session_id, .. }
             | Self::StructuredUsageReceived { session_id, .. }
@@ -347,7 +365,7 @@ impl ClientEvent {
             | Self::TerminalReleasedToChild { .. }
             | Self::TerminalReturnedFromChild { .. }
             | Self::SessionReplaced { .. }
-            | Self::SessionsListed { .. }
+            | Self::SessionListing(_)
             | Self::RewindTargetsReceived { .. }
             | Self::UpdateCheckCompleted { .. }
             | Self::ServiceStatus { .. }

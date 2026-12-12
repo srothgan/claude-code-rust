@@ -68,6 +68,11 @@ pub(crate) fn press(app: &mut super::App, code: crossterm::event::KeyCode) {
     super::finalize_deferred_submit(app);
 }
 
+pub(crate) fn confirm_interaction(app: &mut super::App) {
+    super::terminal_runtime::present_interaction(app);
+    press(app, crossterm::event::KeyCode::Enter);
+}
+
 pub(crate) fn deliver_update(app: &mut super::App, update: model::SessionUpdate) {
     super::handle_client_event(
         app,
@@ -242,6 +247,7 @@ pub(crate) fn session_connection(
     directory: &std::path::Path,
 ) -> crate::agent::events::ClientEvent {
     crate::agent::events::ClientEvent::Connected {
+        resume: None,
         session_id: session.into(),
         cwd: directory.to_string_lossy().into_owned(),
         current_model: model::CurrentModel::new("fixture-model", "fixture-model", "Fixture model")
@@ -262,6 +268,7 @@ pub(crate) fn session_replacement(
     restored_input: Option<&str>,
 ) -> crate::agent::events::ClientEvent {
     crate::agent::events::ClientEvent::SessionReplaced {
+        resume: None,
         session_id: session.into(),
         cwd: directory.to_string_lossy().into_owned(),
         current_model: model::CurrentModel::new("fixture-model", "fixture-model", "Fixture model")
@@ -351,4 +358,34 @@ pub(crate) fn transcript_region(app: &mut super::App, index: usize) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub(crate) fn insert_fixture_images(
+    input: &mut crate::app::InputState,
+    images: &[crate::app::platform::clipboard_image::ImageAttachment],
+) {
+    let cursor = input.cursor();
+    let source = input.lines().join("\n");
+    let mut offset = 0;
+    for (i, image) in images.iter().enumerate() {
+        let label = format!("[Image #{}]", i + 1);
+        let pos = offset + source[offset..].find(&label).unwrap();
+        let row = source[..pos].matches('\n').count();
+        let col = source[..pos].rsplit('\n').next().unwrap().chars().count();
+        input.replace_text((row, col), (row, col + label.len()), "");
+        input.insert_parts([crate::app::input::InputYankPart::Image(image.clone())]);
+        offset = pos + label.len();
+    }
+    input.set_cursor(cursor.0, cursor.1);
+}
+
+pub(crate) fn start_prompt(app: &mut super::App, uuid: &str) {
+    super::events::handle_client_event(
+        app,
+        crate::agent::events::ClientEvent::UserMessageStarted {
+            session_id: app.session_runtime.session_id.as_ref().unwrap().to_string(),
+            message_uuid: uuid.to_owned(),
+            source: crate::agent::types::UserMessageStartSource::CommandLifecycle,
+        },
+    );
 }

@@ -81,7 +81,6 @@ if (hooksScenario) {
   settingDefinitions.push([setting.id, setting.label, setting.description, setting.kind, setting.key_path]);
 }
 const notificationScenario = SCENARIO === 'notifications';
-let notificationAppPath;
 if (notificationScenario) {
   Object.assign(preferences, { preferredNotifChannel: 'terminal_bell', 'notifications.modelDirected': true, 'notifications.actionsRequired': true, 'notifications.turnComplete': false });
   fs.writeFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ preferredNotifChannel: 'terminal_bell' }));
@@ -472,10 +471,11 @@ function statusRenameReply(message) {
 // the title `fail-me` injects an SDK failure.
 function renameSession(message) {
   if (message.title === 'fail-me' || !fs.existsSync(transcriptPath())) {
-    send({ event: 'slash_error', session_id: SESSION, message: `failed to rename session: Session ${SESSION} not found` });
+    send({ event: 'session_title_result', request_id: message.request_id, session_id: SESSION, error: `failed to rename session: Session ${SESSION} not found` });
     return;
   }
   fs.appendFileSync(transcriptPath(), `${JSON.stringify({ type: 'custom-title', customTitle: message.title, sessionId: SESSION })}\n`);
+  send({ event: 'session_title_result', request_id: message.request_id, session_id: SESSION });
   send({ event: 'session_update', session_id: SESSION, update: { type: 'session_title_update', title: message.title } });
   send({ event: 'sessions_listed', sessions: [listedSession({ custom_title: message.title })] });
 }
@@ -554,6 +554,7 @@ readline
         if (message.command === 'resume_session') SESSION = message.launch_settings?.fork_session ? `${message.session_id}-fork` : message.session_id;
         if (message.continue_session) SESSION = 'fake-recent-session';
         send({
+          ...(message.command === 'resume_session' ? {request_id: message.request_id, resume_source_id: message.session_id} : {}),
           event: message.command === 'new_session' ? 'session_replaced' : 'connected',
           session_id: SESSION,
           cwd: message.cwd ?? cwd,
@@ -562,7 +563,10 @@ readline
           mode: null,
           fast_mode_state: 'off',
           fast_mode_disabled_reason: null,
-          history_updates: SCENARIO === 'background-resume' ? [
+          history_updates: SCENARIO === 'capped-reader' ? Array.from({ length: 200 }, (_, i) => [
+            { type: 'user_message_chunk', content: { type: 'text', text: `ASK_${String(i).padStart(3, '0')}` } },
+            { type: 'agent_message_chunk', content: { type: 'text', text: `ANSWER_${String(i).padStart(3, '0')}` } },
+          ]).flat() : SCENARIO === 'background-resume' ? [
             { type: 'user_message_chunk', content: { type: 'text', text: 'Resumed background launch' }, source_message_uuid: 'saved-user' },
             { type: 'tool_call', tool_call: { tool_call_id: 'background-primary', title: 'PRIMARY_TASK', kind: 'execute', status: 'in_progress', content: [], raw_input: { command: 'PRIMARY_TASK' }, locations: [], meta: { claudeCode: { toolName: 'Bash' } } } },
             { type: 'tool_call_update', tool_call_update: { tool_call_id: 'background-primary', fields: { status: 'detached' } } },
@@ -724,7 +728,7 @@ readline
         break;
       case 'inspect_settings':
         if (notificationScenario) {
-          notificationAppPath = message.app_settings_path;
+          const notificationAppPath = message.app_settings_path;
           if (!notificationAppPath) throw new Error('App settings path was not supplied');
           if (!fs.existsSync(notificationAppPath)) fs.writeFileSync(notificationAppPath, JSON.stringify({ notifications: { actionsRequired: true, modelDirected: true, turnComplete: false } }));
         }
@@ -736,7 +740,7 @@ readline
         const mutation = message.mutation;
         const definition = settingDefinitions.find(([id]) => id === mutation.id);
         if (!definition || mutation.scope !== 'user' || mutation.expected_revision !== String(settingsRevision)) throw new Error('Unexpected settings mutation');
-        const file = notificationScenario && mutation.id.startsWith('notifications.') ? notificationAppPath : path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json');
+        const file = notificationScenario && mutation.id.startsWith('notifications.') ? message.app_settings_path : path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json');
         const document = JSON.parse(fs.readFileSync(file, 'utf8'));
         const keys = definition[4];
         let parent = document;
@@ -783,7 +787,7 @@ readline
           send({ event: 'queued_send_status', session_id: SESSION, message_uuid: message.message_uuid, request_id: message.request_id, status: 'stopped' });
           // One start for the last UUID represents the entire saved batch.
           pending.splice(0, pending.length - 1);
-          finish({ event: 'turn_error', session_id: SESSION, message: 'Interrupted fixture turn' });
+          finish({ event: 'turn_error', session_id: SESSION, message: 'Interrupted fixture turn', terminal_reason: 'aborted_streaming' });
         }
         break;
       case 'cancel_turn':

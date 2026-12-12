@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::app::connect::{
-    begin_resume_session, begin_resume_session_at, start_session_after_startup_picker,
-};
+use crate::app::connect::{begin_resume_session, start_session_after_startup_picker};
 use crate::app::events::push_system_message_with_severity;
 use crate::app::view;
 use crate::app::{App, AppStatus, RecentSessionInfo, SessionPickerState, SystemSeverity};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(crate) fn open(app: &mut App) {
-    app.session_picker = SessionPickerState::default();
+    app.session_picker = SessionPickerState {
+        listing_error: app.session_picker.listing_error.take(),
+        ..Default::default()
+    };
     let current = app.session_runtime.session_id.as_ref().map(ToString::to_string);
     reconcile_selection(app, current.as_deref());
+    view::set_fullscreen_view(app, crate::app::FullscreenView::SessionPicker);
+}
+
+pub(crate) fn recover_selection(app: &mut App, message: &str) {
+    app.session_picker.selection_error = Some(message.to_owned());
     view::set_fullscreen_view(app, crate::app::FullscreenView::SessionPicker);
 }
 
@@ -76,11 +82,9 @@ pub(crate) fn start_first_session(app: &mut App) {
         return;
     };
     if let Err(error) = start_session_after_startup_picker(app, &conn) {
-        push_system_message_with_severity(
-            app,
-            Some(SystemSeverity::Error),
-            &format!("Failed to start session: {error}"),
-        );
+        recover_selection(app, &format!("Failed to start session: {error}"));
+    } else {
+        view::set_chat_surface(app);
     }
 }
 
@@ -119,6 +123,17 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    if crate::app::input::keys::is_ctrl_char_shortcut(key, 'r') {
+        if let Some(conn) = &app.session_runtime.conn {
+            app.session_picker.selection_error = None;
+            if let Err(error) = conn.list_sessions() {
+                app.session_picker.listing_error =
+                    Some(format!("Failed to refresh sessions: {error}"));
+            }
+        }
+        return;
+    }
+
     if matches!(key.code, KeyCode::Char(ch) if !ch.is_control())
         && crate::app::input::keys::is_printable_text_modifiers(key.modifiers)
         || matches!((key.code, key.modifiers), (KeyCode::Backspace, KeyModifiers::NONE))
@@ -147,17 +162,16 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         (KeyCode::Enter, KeyModifiers::NONE) => activate_selection(app),
         (KeyCode::Right, KeyModifiers::NONE) => open_turn_selection(app),
         (KeyCode::Esc, KeyModifiers::NONE) => {
-            let first_session = app.startup.session_picker_requested()
-                && !app.startup.launch_completed()
-                && app.session_runtime.session_id.is_none();
+            let first_session =
+                !app.startup.launch_completed() && app.session_runtime.session_id.is_none();
             app.startup.resolve_session_picker();
             if first_session {
                 // The launch completes when this session connects.
                 start_first_session(app);
             } else {
                 app.startup.complete_launch();
+                view::set_chat_surface(app);
             }
-            view::set_chat_surface(app);
         }
         _ => {}
     }
@@ -253,55 +267,41 @@ fn activate_turn_selection(app: &mut App) {
     else {
         return;
     };
-    let Some(conn) = app.session_runtime.conn.clone() else {
-        return;
-    };
-
-    app.startup.resolve_session_picker();
-    app.status = AppStatus::CommandPending;
-    app.turn.pending_command_label = Some("Forking before selected message...".to_owned());
-    app.turn.pending_command_ack = None;
-    if let Err(error) = begin_resume_session_at(app, &conn, session_id, target.uuid) {
-        app.turn.pending_command_label = None;
-        app.turn.pending_command_ack = None;
-        app.status = AppStatus::Ready;
-        app.clear_pending_session_resume();
-        push_system_message_with_severity(
-            app,
-            Some(SystemSeverity::Error),
-            &format!("Failed to fork before selected message: {error}"),
-        );
-    }
-    view::set_chat_surface(app);
+    resume_selection(app, session_id, Some(target.uuid));
 }
 
 fn activate_selection(app: &mut App) {
     let Some(session) = selected_session(app) else {
         return;
     };
-    let session_id = session.session_id.clone();
+    resume_selection(app, session.session_id.clone(), None);
+}
+
+fn resume_selection(app: &mut App, session_id: String, target: Option<String>) {
     let Some(conn) = app.session_runtime.conn.clone() else {
-        app.startup.resolve_session_picker();
-        view::set_chat_surface(app);
         return;
     };
-
+    let label = if target.is_some() {
+        "Forking before selected message...".to_owned()
+    } else {
+        format!("Resuming session {session_id}...")
+    };
+    let action = if target.is_some() { "fork before selected message" } else { "resume session" };
+    if let Err(error) = begin_resume_session(app, &conn, session_id, target) {
+        let message = format!("Failed to {action}: {error}");
+        push_system_message_with_severity(app, Some(SystemSeverity::Error), &message);
+        if app.session_runtime.session_id.is_none() {
+            recover_selection(app, &message);
+        } else {
+            view::set_chat_surface(app);
+        }
+        return;
+    }
+    app.session_picker.selection_error = None;
     app.startup.resolve_session_picker();
     app.status = AppStatus::CommandPending;
-    app.turn.pending_command_label = Some(format!("Resuming session {session_id}..."));
+    app.turn.pending_command_label = Some(label);
     app.turn.pending_command_ack = None;
-    if let Err(e) = begin_resume_session(app, &conn, session_id) {
-        app.turn.pending_command_label = None;
-        app.turn.pending_command_ack = None;
-        app.status = AppStatus::Ready;
-        app.clear_pending_session_resume();
-        push_system_message_with_severity(
-            app,
-            Some(SystemSeverity::Error),
-            &format!("Failed to resume session: {e}"),
-        );
-    }
-
     view::set_chat_surface(app);
 }
 
@@ -321,7 +321,7 @@ mod tests {
             crate::app::state::StartupState::new(None, crate::StartupLaunch::SessionPicker);
         app.startup.request_connection();
         assert!(app.startup.mark_connection_started());
-        app.startup.mark_recent_sessions_loaded();
+        app.startup.finish_session_listing();
         app.startup.resolve_session_picker();
         app.recent_sessions = vec![
             RecentSessionInfo {
@@ -566,7 +566,7 @@ mod tests {
             seed_chat(&mut app, &mut rx);
             if startup {
                 app.startup = startup_choice();
-                app.startup.mark_recent_sessions_loaded();
+                app.startup.finish_session_listing();
                 assert!(!app.startup.launch_completed());
                 assert!(!app.startup.session_picker_resolved());
             }
@@ -588,7 +588,7 @@ mod tests {
         let mut rx = attach(&mut app);
         app.session_runtime.session_id = None;
         app.startup = startup_choice();
-        app.startup.mark_recent_sessions_loaded();
+        app.startup.finish_session_listing();
         super::open(&mut app);
         key(&mut app, KeyCode::Esc);
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
@@ -602,6 +602,26 @@ mod tests {
         assert_eq!(resume, None);
         assert_eq!(launch_settings.model.as_deref(), Some("fixture-model"));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn startup_send_failure_keeps_the_picker_and_launch_options_for_retry() {
+        let mut app = picker_app();
+        app.startup = startup_choice();
+        app.session_runtime.session_id = None;
+        drop(attach(&mut app));
+        deliver_list(&mut app, &[("saved", "Saved session")]);
+        for code in [KeyCode::Enter, KeyCode::Esc] {
+            key(&mut app, code);
+            assert!(app.pending_session_resume.is_none());
+            assert!(!app.startup.launch_completed());
+            assert!(app.turn.pending_command_label.is_none());
+            assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::SessionPicker));
+            assert!(picker_rows(&mut app).iter().any(|row| row.contains("closed")));
+        }
+        let mut rx = attach(&mut app);
+        key(&mut app, KeyCode::Enter);
+        expect_resume(&mut rx, "saved");
     }
 
     #[test]
@@ -671,21 +691,19 @@ mod tests {
     fn deliver_list(app: &mut App, entries: &[(&str, &str)]) {
         crate::app::events::handle_client_event(
             app,
-            crate::agent::events::ClientEvent::SessionsListed {
-                sessions: entries
-                    .iter()
-                    .map(|(id, title)| crate::agent::types::SessionListEntry {
-                        session_id: (*id).into(),
-                        summary: (*title).into(),
-                        last_modified_ms: 1,
-                        file_size_bytes: 1,
-                        cwd: None,
-                        git_branch: None,
-                        custom_title: Some((*title).into()),
-                        first_prompt: None,
-                    })
-                    .collect(),
-            },
+            crate::agent::events::ClientEvent::SessionListing(Ok(entries
+                .iter()
+                .map(|(id, title)| crate::agent::types::SessionListEntry {
+                    session_id: (*id).into(),
+                    summary: (*title).into(),
+                    last_modified_ms: 1,
+                    file_size_bytes: 1,
+                    cwd: None,
+                    git_branch: None,
+                    custom_title: Some((*title).into()),
+                    first_prompt: None,
+                })
+                .collect())),
         );
     }
     fn picker_rows(app: &mut App) -> Vec<String> {
@@ -755,7 +773,7 @@ mod tests {
         assert!(
             matches!(e.command,BridgeCommand::ResumeSessionAt {session_id,target_user_message_id,..} if session_id==session && target_user_message_id=="chosen-user")
         );
-        assert_eq!(e.request_id.as_deref(), app.pending_resume_at_operation_id());
+        assert_eq!(e.request_id.as_deref(), app.pending_resume_operation_id());
         assert!(e.request_id.is_some());
         assert!(rx.try_recv().is_err());
     }

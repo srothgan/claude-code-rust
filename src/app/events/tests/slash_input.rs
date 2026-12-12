@@ -146,6 +146,7 @@ fn clear_identity_replacement_rehydrates_commands_and_allows_reuse() {
         handle_client_event(
             &mut app,
             ClientEvent::SessionReplaced {
+                resume: None,
                 session_id: model::SessionId::new(replacement),
                 cwd,
                 current_model: test_current_model("opus"),
@@ -366,7 +367,7 @@ async fn active_turn_rules_still_block_app_and_session_commands_after_completion
             handle_client_event(&mut app,session_update(model::SessionUpdate::AgentMessageChunk(model::ContentChunk::new(model::ContentBlock::Text(model::TextContent::new("received active turn"))))));
             draft(&mut app,input);enter(&mut app);
             assert!(commands(&mut rx).is_empty());assert_eq!(app.input.text(),format!("{input} "));
-            assert_eq!(app.status,AppStatus::Running);assert!(!app.turn.cancel_requested);assert!(app.pending_user_messages.is_empty());
+            assert_eq!(app.status,AppStatus::Running);assert!(app.turn.interrupt.is_none());assert!(app.pending_user_messages.is_empty());
             handle_client_event(&mut app,super::turn_complete(None));
             assert!(canonical_messages_contain_text(&app,"received active turn"));
             assert!(commands(&mut rx).is_empty());assert_eq!(app.input.text(),format!("{input} "));

@@ -37,6 +37,7 @@ fn extract_app_error(err: &anyhow::Error) -> Option<AppError> {
 }
 
 struct StartConnectionParams {
+    resume_operation_id: Option<String>,
     event_tx: mpsc::Sender<ClientEvent>,
     cwd_raw: String,
     bridge_script: Option<std::path::PathBuf>,
@@ -86,8 +87,8 @@ pub fn attach_prestarted_bridge(app: &mut App, bridge: PrestartedBridge) {
 }
 
 pub(crate) use session_start::{
-    SessionStartReason, begin_resume_session, begin_resume_session_at, begin_rewind,
-    start_new_session, start_session_after_startup_picker,
+    SessionStartReason, begin_resume_session, begin_rewind, start_new_session,
+    start_session_after_startup_picker,
 };
 
 /// Four full UI drain batches absorb short bridge bursts while keeping retained
@@ -98,8 +99,9 @@ pub(crate) const CLIENT_EVENT_QUEUE_CAPACITY: usize = super::READY_EVENT_DRAIN_R
 ///
 /// `session_config` is the resolved [`Cli::resolve_session_config`], kept for every session.
 pub fn create_app(cli: &Cli, session_config: crate::agent::wire::SessionConfig) -> App {
-    let loaded_settings = match settings::load_global_settings() {
-        Ok(loaded) => loaded,
+    let path = settings::global_settings_path();
+    let settings = match path.as_deref().map(settings::load_from_path).transpose() {
+        Ok(settings) => settings.unwrap_or_default(),
         Err(err) => {
             tracing::warn!(
                 target: crate::logging::targets::APP_UPDATE,
@@ -108,13 +110,10 @@ pub fn create_app(cli: &Cli, session_config: crate::agent::wire::SessionConfig) 
                 outcome = "failure",
                 error_message = %err,
             );
-            settings::LoadedAppSettings {
-                path: settings::global_settings_path(),
-                settings: settings::AppSettings::default(),
-            }
+            settings::AppSettings::default()
         }
     };
-    let mut app = create_app_with_settings(cli, loaded_settings);
+    let mut app = create_app_with_settings(cli, settings::LoadedAppSettings { path, settings });
     app.startup = app.startup.with_session_config(session_config);
     app
 }
@@ -246,7 +245,13 @@ pub fn start_connection(app: &mut App) {
         return;
     }
 
+    let resume_operation_id =
+        app.startup.launch().resume_id().map(|_| uuid::Uuid::new_v4().to_string());
+    if let (Some(id), Some(operation)) = (app.startup.launch().resume_id(), &resume_operation_id) {
+        app.set_pending_session_resume(id.to_owned(), operation.clone());
+    }
     let params = StartConnectionParams {
+        resume_operation_id,
         event_tx: app.event_tx.clone(),
         cwd_raw: app.cwd_raw.clone(),
         bridge_script: app.startup.bridge_script().cloned(),
@@ -397,7 +402,6 @@ pub(crate) async fn dispatch_test_event(payload: serde_json::Value) -> ClientEve
         &tx,
         &connection,
         &mut connected,
-        false,
         serde_json::from_value(payload).expect("wire event"),
     )
     .await;

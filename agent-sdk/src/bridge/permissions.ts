@@ -5,156 +5,89 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { PermissionOutcome, PermissionOption } from "../types.js";
 
-type PermissionSuggestionsByScope = {
-  session: PermissionUpdate[];
-  persistent: PermissionUpdate[];
-};
-
-const SESSION_PERMISSION_DESTINATIONS = new Set(["session", "cliArg"]);
-const PERSISTENT_PERMISSION_DESTINATIONS = new Set([
-  "userSettings",
-  "projectSettings",
-  "localSettings",
-]);
-
 function formatPermissionRule(rule: PermissionRuleValue): string {
-  return rule.ruleContent === undefined ? rule.toolName : `${rule.toolName}(${rule.ruleContent})`;
+  return rule.ruleContent === undefined
+    ? `${rule.toolName} (all uses)`
+    : `${rule.toolName}(${rule.ruleContent})`;
 }
 
-export function formatPermissionUpdates(updates: PermissionUpdate[] | undefined): string {
-  if (!updates || updates.length === 0) {
-    return "<none>";
+function describeUpdate(update: PermissionUpdate): string {
+  const scope = `${update.destination} · ${update.type}`;
+  if (
+    update.type === "addRules" ||
+    update.type === "replaceRules" ||
+    update.type === "removeRules"
+  ) {
+    return `${scope} ${update.behavior} · ${update.rules.map(formatPermissionRule).join(", ")}`;
   }
-  return updates
-    .map((update) => {
-      if (
-        update.type === "addRules" ||
-        update.type === "replaceRules" ||
-        update.type === "removeRules"
-      ) {
-        const rules = update.rules.map((rule) => formatPermissionRule(rule)).join(", ");
-        return `${update.type}:${update.behavior}:${update.destination}=[${rules}]`;
-      }
-      if (update.type === "setMode") {
-        return `${update.type}:${update.mode}:${update.destination}`;
-      }
-      return `${update.type}:${update.destination}=[${update.directories.join(", ")}]`;
-    })
-    .join(" | ");
+  if (update.type === "setMode") return `${scope} · ${update.mode}`;
+  return `${scope} · ${update.directories.join(", ")}`;
 }
 
-function splitPermissionSuggestionsByScope(
+// Only the updates attached to a displayed grant can be returned to the SDK.
+export function permissionOffer(
+  toolName: string,
   suggestions: PermissionUpdate[] | undefined,
-): PermissionSuggestionsByScope {
-  if (!suggestions || suggestions.length === 0) {
-    return { session: [], persistent: [] };
-  }
-
-  const session: PermissionUpdate[] = [];
-  const persistent: PermissionUpdate[] = [];
-  for (const suggestion of suggestions) {
-    if (SESSION_PERMISSION_DESTINATIONS.has(suggestion.destination)) {
-      session.push(suggestion);
-      continue;
-    }
-    if (PERSISTENT_PERMISSION_DESTINATIONS.has(suggestion.destination)) {
-      persistent.push(suggestion);
-      continue;
-    }
-    session.push(suggestion);
-  }
-  return { session, persistent };
-}
-
-export function permissionOptionsFromSuggestions(
-  suggestions: PermissionUpdate[] | undefined,
-  suppressAlwaysAllowRule = false,
-  unchecked = false,
-): PermissionOption[] {
-  const scoped = splitPermissionSuggestionsByScope(suggestions);
-  const hasSessionScoped = scoped.session.length > 0;
-  const hasPersistentScoped = scoped.persistent.length > 0;
-
-  const options: PermissionOption[] = [
-    { option_id: "allow_once", name: "Allow once", kind: "allow_once" },
-  ];
-  if (!unchecked && hasSessionScoped) {
+  suppressAlwaysAllowRule: boolean,
+  unchecked: boolean,
+) {
+  const options: PermissionOption[] = [];
+  const grants = new Map<string, PermissionUpdate[]>();
+  function grant(id: string, name: string, updates: PermissionUpdate[]) {
+    grants.set(id, updates);
     options.push({
-      option_id: "allow_session",
-      name: "Allow for session",
-      kind: "allow_session",
+      option_id: id,
+      name,
+      kind: id,
+      ...(updates.length ? { description: updates.map(describeUpdate).join("\n") } : {}),
     });
   }
-  if (!unchecked && !suppressAlwaysAllowRule && (!hasSessionScoped || hasPersistentScoped)) {
-    options.push({
-      option_id: "allow_always",
-      name: "Always allow",
-      kind: "allow_always",
-    });
+
+  grant("allow_once", "Allow once", []);
+  if (!unchecked) {
+    const session: PermissionUpdate[] = [];
+    const persistent: PermissionUpdate[] = [];
+    for (const update of structuredClone(suggestions ?? [])) {
+      if (["userSettings", "projectSettings", "localSettings"].includes(update.destination)) {
+        persistent.push(update);
+      } else {
+        session.push(update);
+      }
+    }
+    if (session.length) grant("allow_session", "Allow for session", session);
+    if (!suppressAlwaysAllowRule && (persistent.length || !session.length)) {
+      if (!persistent.length) {
+        persistent.push({
+          type: "addRules",
+          rules: [{ toolName }],
+          behavior: "allow",
+          destination: "localSettings",
+        });
+      }
+      grant("allow_always", "Always allow", persistent);
+    }
   }
   options.push({ option_id: "reject_once", name: "Deny", kind: "reject_once" });
-  return options;
-}
 
-export function permissionResultFromOutcome(
-  outcome: PermissionOutcome,
-  toolCallId: string,
-  inputData: Record<string, unknown>,
-  suggestions?: PermissionUpdate[],
-  toolName?: string,
-): PermissionResult {
-  const scopedSuggestions = splitPermissionSuggestionsByScope(suggestions);
-
-  if (outcome.outcome === "selected") {
-    if (outcome.option_id === "allow_once") {
+  function result(
+    outcome: PermissionOutcome,
+    toolUseID: string,
+    updatedInput: Record<string, unknown>,
+  ): PermissionResult {
+    const updates = outcome.outcome === "selected" ? grants.get(outcome.option_id) : undefined;
+    if (!updates) {
       return {
-        behavior: "allow",
-        updatedInput: inputData,
-        toolUseID: toolCallId,
-      };
-    }
-    if (outcome.option_id === "allow_session") {
-      const sessionSuggestions = scopedSuggestions.session;
-      return {
-        behavior: "allow",
-        updatedInput: inputData,
-        ...(sessionSuggestions.length > 0 ? { updatedPermissions: sessionSuggestions } : {}),
-        toolUseID: toolCallId,
-      };
-    }
-    if (outcome.option_id === "allow_always") {
-      const persistentSuggestions = scopedSuggestions.persistent;
-      const fallbackSuggestions: PermissionUpdate[] | undefined =
-        persistentSuggestions.length > 0
-          ? persistentSuggestions
-          : toolName
-            ? [
-                {
-                  type: "addRules",
-                  rules: [{ toolName }],
-                  behavior: "allow",
-                  destination: "localSettings",
-                },
-              ]
-            : undefined;
-      return {
-        behavior: "allow",
-        updatedInput: inputData,
-        ...(fallbackSuggestions && fallbackSuggestions.length > 0
-          ? { updatedPermissions: fallbackSuggestions }
-          : {}),
-        toolUseID: toolCallId,
+        behavior: "deny",
+        message: outcome.outcome === "cancelled" ? "Permission cancelled" : "Permission denied",
+        toolUseID,
       };
     }
     return {
-      behavior: "deny",
-      message: "Permission denied",
-      toolUseID: toolCallId,
+      behavior: "allow",
+      updatedInput,
+      toolUseID,
+      ...(updates.length ? { updatedPermissions: updates } : {}),
     };
   }
-  return {
-    behavior: "deny",
-    message: "Permission cancelled",
-    toolUseID: toolCallId,
-  };
+  return { options, result };
 }

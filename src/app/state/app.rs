@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::prelude::*;
-
-pub(crate) struct PendingSessionResume {
-    session_id: String,
-    operation_id: Option<String>,
-}
+use crate::agent::events::SessionResume;
 
 #[allow(clippy::struct_excessive_bools)]
 pub struct App {
@@ -31,7 +27,7 @@ pub struct App {
     pub input: InputState,
     pub status: AppStatus,
     /// Authoritative source and request identity for an in-flight session resume.
-    pub(crate) pending_session_resume: Option<PendingSessionResume>,
+    pub(crate) pending_session_resume: Option<SessionResume>,
     /// Whether the synthetic session overview is eligible for chat transcript output.
     pub(crate) show_session_overview: bool,
     pub(crate) shutdown: ShutdownState,
@@ -184,12 +180,8 @@ impl App {
         self.shutdown.is_forced()
     }
 
-    pub(crate) fn set_pending_session_resume(
-        &mut self,
-        session_id: String,
-        operation_id: Option<String>,
-    ) {
-        self.pending_session_resume = Some(PendingSessionResume { session_id, operation_id });
+    pub(crate) fn set_pending_session_resume(&mut self, session_id: String, operation_id: String) {
+        self.pending_session_resume = Some(SessionResume { session_id, operation_id });
     }
 
     pub(crate) fn clear_pending_session_resume(&mut self) {
@@ -200,8 +192,8 @@ impl App {
         self.pending_session_resume.as_ref().map(|pending| pending.session_id.as_str())
     }
 
-    pub(crate) fn pending_resume_at_operation_id(&self) -> Option<&str> {
-        self.pending_session_resume.as_ref().and_then(|pending| pending.operation_id.as_deref())
+    pub(crate) fn pending_resume_operation_id(&self) -> Option<&str> {
+        self.pending_session_resume.as_ref().map(|pending| pending.operation_id.as_str())
     }
 
     #[must_use]

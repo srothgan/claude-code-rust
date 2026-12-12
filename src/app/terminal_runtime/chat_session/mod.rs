@@ -13,7 +13,7 @@ use crate::ui::rows::footer::serialize_footer_rows;
 use crate::ui::rows::inline_chat::LiveRowBoundaryKind;
 use crate::ui::rows::inline_chat::serialize_live_rows_at;
 use crate::ui::rows::inline_chat::{
-    LiveRowsCursor, MessageSpacing, SerializedLiveRows, message_history_ids, scrollback_cut_notice,
+    LiveRowsCursor, MessageSpacing, SerializedLiveRows, omitted_history_ids, scrollback_cut_notice,
 };
 use crate::ui::rows::input::{blocked_input_lines, build_btw_status_rows};
 use crate::ui::rows::live::inputs::LiveRowsInputs;
@@ -67,6 +67,7 @@ pub(super) enum ExcludedHistory {
 pub(super) struct ComposerCache {
     activity: crate::ui::rows::activity::ActivityRowsCache,
     hints: crate::ui::WrapMemo,
+    choice: crate::ui::WrapMemo,
 }
 
 struct ReplayPreparation {
@@ -84,20 +85,17 @@ struct ReplayPreparation {
     /// Ids of the rows left out of scrollback, confirmed with the replay so the live view
     /// treats them as committed.
     skipped_ids: Vec<HistoryOutputId>,
-    reading_rows: SerializedLiveRows,
     finished: bool,
     mutable_seen: bool,
-    reading: bool,
     source_revision: u64,
 }
 
 impl ReplayPreparation {
     fn new(app: &App) -> Self {
         let now = Instant::now();
-        let reading = app.chat_render.viewport.is_reading();
-        // Reading mode shows the whole conversation, so only scrollback replays are capped.
+        // Native scrollback is capped even when the reader is viewing earlier messages.
         let tail =
-            app.transcript.messages().len().checked_sub(1).filter(|_| !reading).map(|last| {
+            app.transcript.messages().len().checked_sub(1).map(|last| {
                 TailSearch::new(app, last, app.chat_render.scrollback_rows.rows(), now)
             });
         Self {
@@ -108,10 +106,8 @@ impl ReplayPreparation {
             measured_width: 0,
             trim_rows: 0,
             skipped_ids: Vec::new(),
-            reading_rows: SerializedLiveRows::new(Vec::new(), Vec::new()),
             finished: false,
             mutable_seen: false,
-            reading,
             source_revision: app.transcript.topology_revision(),
         }
     }
@@ -138,8 +134,7 @@ impl ReplayPreparation {
             return None;
         }
         self.trim_rows = start.trim_rows;
-        self.skipped_ids =
-            (0..start.message).flat_map(|idx| message_history_ids(app, idx)).collect();
+        self.skipped_ids = omitted_history_ids(&app.transcript.messages()[..start.message]);
         Some(scrollback_cut_notice(app, start.message, width))
     }
 
@@ -200,7 +195,7 @@ struct MeasuredMessage {
 }
 
 /// Measures messages from the newest backward until their committed rows reach the scrollback
-/// limit. Only that tail is laid out, so a replay costs the same however long the transcript is.
+/// limit. Layout is bounded by the tail. Collecting omitted IDs still visits earlier messages.
 struct TailSearch {
     row_cap: usize,
     /// The message being measured.
@@ -512,9 +507,8 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         // The recorded size is owned by the resize path. A live size that differs
         // from it fails the draw-start snapshot check and is replayed after reconcile.
         let recorded_size = app.chat_render.terminal_size();
-        let screen_size = (recorded_size.width, recorded_size.height);
-        let width = screen_size.0.max(1);
-        let terminal_height = screen_size.1.max(1);
+        let snapshot = TerminalSnapshot::new(recorded_size.width, recorded_size.height);
+        let width = snapshot.width;
 
         if app.shutdown_requested() {
             // Reading displays a copy of committed history in the live viewport.
@@ -525,12 +519,12 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
         let (base_excluded_ids, base_excluded) = self.base_history_excluded_ids();
         let reading_excluded_ids = BTreeSet::new();
-        let (serialization_excluded_ids, excluded) = if app.chat_render.viewport.is_reading() {
+        let reading = app.chat_render.viewport.is_reading();
+        let (serialization_excluded_ids, excluded) = if reading && self.history.is_synced() {
             (&reading_excluded_ids, ExcludedHistory::Nothing)
         } else {
             (base_excluded_ids.as_ref(), base_excluded)
         };
-        let snapshot = TerminalSnapshot::new(width, terminal_height);
         let observed_resize = Cell::new(None);
         let last_check = Cell::new(None::<Instant>);
         let io = self.terminal.io().clone();
@@ -557,6 +551,12 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }) else {
             return Ok(());
         };
+        // During replay the native rows are a bounded chunk. Only the reader needs
+        // a separate projection, using the same retained layout as after replay.
+        let needs_draw = self.needs_draw(app, &serialized_rows);
+        let reader = (needs_draw && reading && self.preparation.is_some()).then(|| {
+            self.live_rows(app, width, &reading_excluded_ids, ExcludedHistory::Nothing, &control)
+        });
         if control.cancelled() {
             self.preparation = None;
             self.history.mark_out_of_sync();
@@ -572,17 +572,10 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
         // Layout can yield without changing anything visible. Keep its continuation
         // independent of repainting so input and animations can still request a draw.
-        if !self.needs_draw(app, &serialized_rows) {
+        if !needs_draw {
             return Ok(());
         }
-        self.draw_incremental(
-            app,
-            screen_size,
-            width,
-            terminal_height,
-            &serialized_rows,
-            base_excluded_ids,
-        )
+        self.draw_incremental(app, snapshot, &serialized_rows, reader.as_deref(), base_excluded_ids)
     }
 
     fn prepare_rows(
@@ -608,16 +601,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
         if let Some(preparation) = &mut self.preparation {
             if preparation.finished {
-                return Some(Rc::new(preparation.reading_rows.clone()));
-            }
-            // Changing the source-window policy restarts the whole replay. A semantic
-            // block may already have emitted its title but still be preparing its body.
-            if preparation.reading != app.chat_render.viewport.is_reading() {
-                self.preparation = None;
-                self.terminal.cancel_replay();
-                self.history.mark_out_of_sync();
-                mark_chat_terminal_history_out_of_sync(app);
-                return None;
+                return Some(Rc::new(rows));
             }
             // Apply backpressure: finish inserting this chunk before preparing more history.
             if self.terminal.has_pending_history_rows() {
@@ -647,7 +631,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 preparation.mutable_seen |= has_mutable;
                 rows.append(next);
                 // The mutable suffix is rebuilt from canonical state on the following frame.
-                if has_mutable && !app.chat_render.viewport.is_reading() {
+                if has_mutable {
                     complete = true;
                     break;
                 }
@@ -658,9 +642,6 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 }
             }
             complete |= preparation.cursor.is_finished();
-            if app.chat_render.viewport.is_reading() {
-                preparation.reading_rows.append(rows.clone());
-            }
             tracing::debug!(
                 target: crate::logging::targets::APP_RENDER,
                 event_name = "inline_chat_layout_step",
@@ -718,42 +699,29 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
     fn draw_incremental(
         &mut self,
         app: &mut App,
-        screen_size: (u16, u16),
-        width: u16,
-        terminal_height: u16,
+        snapshot: TerminalSnapshot,
         serialized_rows: &SerializedLiveRows,
+        reader: Option<&SerializedLiveRows>,
         base_excluded_ids: Rc<BTreeSet<HistoryOutputId>>,
     ) -> anyhow::Result<()> {
+        let TerminalSnapshot { width, height: terminal_height } = snapshot;
         app.surface_dirty.chat.take_repaint();
-        let composer = stage_profile::time("composer", || {
+        let mut composer = stage_profile::time("composer", || {
             Self::build_composer_surface(app, &mut self.composer_cache, width)
         });
         let mut history_plan = stage_profile::time("history_plan", || {
             self.prepare_history_flush(serialized_rows, width, base_excluded_ids)
         });
-        // Reading chooses the visible source window independently of restoring
-        // terminal history. Confirmed and queued IDs still prevent duplicate inserts.
-        let layout_pending = self.preparation.as_ref().is_some_and(|preparation| {
-            !preparation.finished || preparation.reading != app.chat_render.viewport.is_reading()
-        });
-        if !layout_pending && app.chat_render.viewport.is_reading() {
-            history_plan.live_rows = self
-                .preparation
-                .as_ref()
-                .map_or(Cow::Borrowed(serialized_rows.rows()), |preparation| {
-                    Cow::Owned(preparation.reading_rows.rows().to_vec())
-                });
+        let viewport_rows = reader.unwrap_or(serialized_rows);
+        let reading = app.chat_render.viewport.is_reading();
+        let layout_pending = !reading && self.preparation.as_ref().is_some_and(|p| !p.finished);
+        let planned_rows = std::mem::take(&mut history_plan.live_rows);
+        let live_rows = if reading {
             history_plan.excluded_rows = 0;
-        }
-        // Owned separately so the plan can hand over its history action while rows are drawn.
-        let live_rows = std::mem::take(&mut history_plan.live_rows);
-        let live_rows = live_rows.as_ref();
-        let reading_rows = self
-            .preparation
-            .as_ref()
-            .filter(|preparation| preparation.finished && app.chat_render.viewport.is_reading());
-        let viewport_rows =
-            reading_rows.map_or(serialized_rows, |preparation| &preparation.reading_rows);
+            viewport_rows.rows()
+        } else {
+            planned_rows.as_ref()
+        };
         let (requested_layout_plan, layout_plan) = stage_profile::time("layout", || {
             if layout_pending {
                 let requested = MutableLayoutPlan::new(live_rows, &composer, terminal_height);
@@ -779,7 +747,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         let visible_live_row_count = visible_live_rows.len();
         let chat_frame = ChatDrawRequest {
             requested_inline_height: requested_layout_plan.viewport_height,
-            terminal: TerminalSnapshot::new(width, terminal_height),
+            terminal: snapshot,
         };
         let history_action = history_plan.take_action();
         self.queue_history_plan(history_action);
@@ -799,11 +767,6 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             return Ok(());
         };
         if !layout_pending {
-            let viewport_rows = self
-                .preparation
-                .as_ref()
-                .filter(|preparation| preparation.finished && app.chat_render.viewport.is_reading())
-                .map_or(serialized_rows, |preparation| &preparation.reading_rows);
             record_viewport_anchor(
                 app,
                 viewport_rows,
@@ -815,6 +778,13 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         let viewport_area = outcome.viewport_area;
         let (live_area, activity_area, hint_area, btw_area, editor_area, footer_area) =
             layout_plan.areas(viewport_area);
+        let complete = hint_area.width == width
+            && usize::from(hint_area.height) == layout_plan.hint_window.visible_len
+            && layout_plan.hint_window.visible_len >= composer.choice_rows;
+        crate::app::inline_interactions::stage_decision(
+            app,
+            composer.decision.take().filter(|_| complete),
+        );
         complete_draw(
             app,
             DrawCompletion {
@@ -826,9 +796,9 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 editor_area,
                 footer_area,
                 requested_inline_height: requested_layout_plan.viewport_height,
-                terminal_width: screen_size.0,
-                terminal_height: screen_size.1,
-                live_rows_total: serialized_rows.rows().len(),
+                terminal_width: width,
+                terminal_height,
+                live_rows_total: viewport_rows.rows().len(),
                 live_rows_mutable: live_rows_mutable_count,
                 live_rows_visible: visible_live_row_count,
                 live_rows_hidden_above: history_plan
@@ -984,22 +954,17 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         app: &mut App,
         outcome: &super::chat_terminal::ChatDrawOutcome,
     ) {
-        let preparation =
-            if outcome.flushed_history.replay_complete { self.preparation.take() } else { None };
-        if outcome.flushed_history.replay_complete
-            || !outcome.flushed_history.confirmed_ids.is_empty()
-        {
-            let mut ids = outcome.flushed_history.confirmed_ids.clone();
-            // Rows a capped replay left out count as committed, so live rows never show them.
-            if let Some(preparation) = &preparation {
-                ids.extend(preparation.skipped_ids.iter().cloned());
-            }
-            self.history.confirm(ids);
+        let flushed = &outcome.flushed_history;
+        if !flushed.replay_complete && flushed.confirmed_ids.is_empty() {
+            return;
         }
-        if let Some(preparation) = preparation
-            && preparation.mutable_seen
-            && !preparation.reading
-        {
+        let preparation = if flushed.replay_complete { self.preparation.take() } else { None };
+        let mutable_seen = preparation.as_ref().is_some_and(|p| p.mutable_seen);
+        // Only a completed replay commits omitted IDs. Reuse their buffer for the visible tail.
+        let mut ids = preparation.map_or_else(Vec::new, |p| p.skipped_ids);
+        ids.extend_from_slice(&flushed.confirmed_ids);
+        self.history.confirm(ids);
+        if mutable_seen {
             // Replay stops at the first mutable item. Now that the stable prefix
             // is committed, render the entire live suffix from canonical state.
             app.request_chat_repaint();
@@ -1041,7 +1006,32 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         if app.chat_render.viewport.is_reading() {
             hint_lines.push(crate::ui::rows::input::reading_hint_line(app));
         }
-        let hint_rows = cache.hints.wrap(hint_lines, width);
+        let mut hint_rows = cache.hints.wrap(hint_lines, width);
+        // Keep the entire selected answer in the mutable area even while the
+        // transcript is scrolled. A partial action or rule cannot authorize it.
+        let mut decision = crate::app::inline_interactions::focused_decision(app);
+        let mut choice_rows = 0;
+        if let Some(choice) = &decision {
+            let style = Style::default().fg(theme::RUST_ORANGE);
+            let lines = choice
+                .lines
+                .iter()
+                .flat_map(|text| text.lines())
+                .map(|line| Line::styled(line.to_owned(), style))
+                .collect();
+            let rows = cache.choice.wrap(lines, width);
+            if width < 2
+                || rows.is_empty()
+                || rows.len() > usize::from(app.chat_render.terminal_height)
+            {
+                decision = None;
+                hint_rows.push(Line::styled("Resize to review · Esc to cancel", style));
+                choice_rows = 1;
+            } else {
+                choice_rows = rows.len();
+                hint_rows.extend(rows);
+            }
+        }
         let btw_rows = build_btw_status_rows(app, width);
         let footer = serialize_footer_rows(app, width);
         let footer_rows = Vec::from(footer.rows);
@@ -1057,7 +1047,15 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             ComposerEditor::TextArea { desired_height }
         };
 
-        ComposerSurface { activity_rows, hint_rows, btw_rows, editor, footer_rows }
+        ComposerSurface {
+            decision,
+            choice_rows,
+            activity_rows,
+            hint_rows,
+            btw_rows,
+            editor,
+            footer_rows,
+        }
     }
 }
 
@@ -1092,6 +1090,7 @@ fn record_viewport_anchor(
 }
 
 fn mark_chat_terminal_history_out_of_sync(app: &mut App) {
+    app.chat_render.presentation = None;
     app.request_chat_purge_replay_rebuild(ChatPurgeReplayOptions::terminal_history_out_of_sync());
 }
 
@@ -1468,6 +1467,8 @@ pub(super) struct ComposerRowCounts {
 }
 
 struct ComposerSurface {
+    decision: Option<crate::app::inline_interactions::Decision>,
+    choice_rows: usize,
     activity_rows: Vec<Line<'static>>,
     hint_rows: Vec<Line<'static>>,
     btw_rows: Vec<Line<'static>>,
@@ -1590,8 +1591,10 @@ struct MutableLayoutPlan {
 impl MutableLayoutPlan {
     fn new(live_rows: &[Line<'static>], composer: &ComposerSurface, screen_height: u16) -> Self {
         let screen_height = screen_height.max(1);
-        let footer_window = RowWindow::tail(composer.footer_rows.len(), screen_height);
-        let editor_budget = screen_height.saturating_sub(footer_window.visible_len_u16());
+        let reserved = u16::try_from(composer.choice_rows).unwrap_or(u16::MAX).min(screen_height);
+        let remaining = screen_height - reserved;
+        let footer_window = RowWindow::tail(composer.footer_rows.len(), remaining);
+        let editor_budget = remaining.saturating_sub(footer_window.visible_len_u16());
         let editor_height = composer.editor.total_len_u16().min(editor_budget);
         let btw_budget = editor_budget.saturating_sub(editor_height);
         // BTW rows are already ordered by status priority; keep the active row on short screens.
@@ -1599,7 +1602,8 @@ impl MutableLayoutPlan {
             start: 0,
             visible_len: composer.btw_rows.len().min(usize::from(btw_budget)),
         };
-        let hint_budget = btw_budget.saturating_sub(btw_window.visible_len_u16());
+        let hint_budget =
+            btw_budget.saturating_sub(btw_window.visible_len_u16()).saturating_add(reserved);
         let hint_window = RowWindow::tail(composer.hint_rows.len(), hint_budget);
         let activity_budget = hint_budget.saturating_sub(hint_window.visible_len_u16());
         let activity_window = RowWindow {
@@ -1908,6 +1912,9 @@ fn preview_rows(rows: &[Line<'static>], limit: usize) -> String {
 }
 
 #[cfg(test)]
+pub(crate) use tests::present_interaction;
+
+#[cfg(test)]
 mod tests {
     type ChatTerminalSession = super::ChatTerminalSession;
     use super::{ComposerCache, ExcludedHistory, HistoryCommitState, MutableLayoutPlan};
@@ -2004,60 +2011,6 @@ mod tests {
         let text = fresh.rows().iter().map(line_text).collect::<Vec<_>>();
         assert_eq!(text.iter().filter(|row| row.contains("RETAINED")).count(), 1);
         assert!(!text.iter().any(|row| row.contains("REMOVED")));
-    }
-
-    #[test]
-    fn entering_reading_during_preparation_includes_the_already_visited_prefix() {
-        let mut app = App::test_default();
-        for text in ["FIRST", "LAST"] {
-            app.push_message_tracked(ChatMessage::new(
-                MessageRole::User,
-                vec![MessageBlock::Text(TextBlock::from_complete(text))],
-                None,
-            ));
-        }
-        let mut history = HistoryCommitState::default();
-        history.reset_for_replay();
-        let mut session = session_with_history(history);
-        let control = crate::ui::layout_control::LayoutControl::uninterrupted();
-        // An exhausted time slice stops preparation after the first item.
-        let sliced = crate::ui::layout_control::LayoutControl::with_budget(
-            &|| false,
-            std::time::Duration::ZERO,
-        );
-        let _ =
-            session.prepare_rows(&mut app, 80, &BTreeSet::new(), ExcludedHistory::Nothing, &sliced);
-        assert!(session.preparation.as_ref().is_some_and(|preparation| !preparation.finished));
-        app.chat_render.viewport.pause();
-        assert!(
-            session
-                .prepare_rows(&mut app, 80, &BTreeSet::new(), ExcludedHistory::Nothing, &control)
-                .is_none()
-        );
-        assert!(matches!(
-            app.surface_dirty.chat.take_rebuild(),
-            crate::app::ChatRebuildKind::PurgeReplay(_)
-        ));
-        let _ = session.prepare_rows(
-            &mut app,
-            80,
-            &BTreeSet::new(),
-            ExcludedHistory::Nothing,
-            &control,
-        );
-        while session.preparation.as_ref().is_some_and(|preparation| !preparation.finished) {
-            let _ = session.prepare_rows(
-                &mut app,
-                80,
-                &BTreeSet::new(),
-                ExcludedHistory::Nothing,
-                &control,
-            );
-        }
-        let rows = &session.preparation.as_ref().unwrap().reading_rows;
-        let text = rows.rows().iter().map(line_text).collect::<Vec<_>>();
-        assert_eq!(text.iter().filter(|row| row.contains("FIRST")).count(), 1);
-        assert_eq!(text.iter().filter(|row| row.contains("LAST")).count(), 1);
     }
 
     #[test]
@@ -2347,7 +2300,7 @@ mod tests {
         let original = app.input.lines().join("\n");
         let expanded = app.input.text();
         let cursor = app.input.cursor();
-        let paste = app.input.inline_pastes();
+        let paste = app.input.snapshot().inline_pastes();
         let start = original.find('[').unwrap();
         let end = original[start..].find(']').unwrap() + start + 1;
         let label = original[start..end].to_owned();
@@ -2358,15 +2311,15 @@ mod tests {
         assert_eq!(app.input.lines().join("\n"), original);
         assert_eq!(app.input.text(), expanded);
         assert_eq!(app.input.cursor(), cursor);
-        assert_eq!(app.input.images(), images);
-        assert_eq!(app.input.inline_pastes(), paste);
+        assert_eq!(app.input.snapshot().images(), images);
+        assert_eq!(app.input.snapshot().inline_pastes(), paste);
         app.input.set_cursor(0, 0);
         app.input.insert_str("é ");
         let changed = app.input.lines().join("\n");
         draw_composer_fixture(&mut app, 34, 24)
             .assert_tokens(&changed, &[&label, "[Image #1]", "[Image #2]"]);
-        assert_eq!(app.input.images(), images);
-        assert_eq!(app.input.inline_pastes(), paste);
+        assert_eq!(app.input.snapshot().images(), images);
+        assert_eq!(app.input.snapshot().inline_pastes(), paste);
     }
     #[test]
     fn composer_bounded_viewport_keeps_both_draft_ends_editable() {
@@ -2404,7 +2357,8 @@ mod tests {
         for cancel in [false, true] {
             let mut app = App::test_default();
             app.status = AppStatus::Running;
-            app.turn.cancel_requested = cancel;
+            app.turn.interrupt =
+                cancel.then_some(crate::app::state::Interrupt::Acknowledged { target: None });
             app.input.set_text("FIRST\nSECOND\nTHIRD");
             app.input.set_cursor(2, 5);
             let plain = draw_composer_fixture(&mut app, 80, 30);
@@ -2417,8 +2371,7 @@ mod tests {
             app.pending_user_messages
                 .try_push_sending(crate::app::PendingUserMessage::sending(
                     "queued".into(),
-                    "QUEUED_BODY".into(),
-                    vec![],
+                    crate::app::input::InputSnapshot::plain("QUEUED_BODY"),
                 ))
                 .unwrap();
             let combined = draw_composer_fixture(&mut app, 80, 30);
@@ -2457,11 +2410,12 @@ mod tests {
         app.status = AppStatus::Ready;
         app.session_runtime.prompt_suggestion = Some("Inspect retries".into());
         for cancel in [false, true] {
-            app.turn.cancel_requested = cancel;
+            app.turn.interrupt =
+                cancel.then_some(crate::app::state::Interrupt::Acknowledged { target: None });
             let v = draw_composer_fixture(&mut app, 80, 22);
             assert!(v.hints().contains("Inspect retries") && v.hints().contains("Tab"));
         }
-        app.turn.cancel_requested = false;
+        app.turn.clear_cancel_state();
         app.input.set_text("DRAFT");
         let v = draw_composer_fixture(&mut app, 80, 22);
         assert!(!v.hints().contains("Inspect retries"));
@@ -2497,8 +2451,7 @@ mod tests {
             app.pending_user_messages
                 .try_push_sending(crate::app::PendingUserMessage::sending(
                     id.into(),
-                    format!("{body}\nPRIVATE_SECOND"),
-                    vec![],
+                    crate::app::input::InputSnapshot::plain(&format!("{body}\nPRIVATE_SECOND")),
                 ))
                 .unwrap();
         }
@@ -2522,8 +2475,7 @@ mod tests {
         app.pending_user_messages
             .try_push_sending(crate::app::PendingUserMessage::sending(
                 "f".into(),
-                "FIG\nPRIVATE_SECOND".into(),
-                vec![],
+                crate::app::input::InputSnapshot::plain("FIG\nPRIVATE_SECOND"),
             ))
             .unwrap();
         let next = paint_composer_fixture(&mut app, &mut terminal, Rect::new(0, 0, 80, 22));

@@ -132,7 +132,8 @@ fn start_turn(app: &mut App, commands: &mut CommandReceiver, question: &str) -> 
     press(app, KeyCode::Enter);
     let mut prompts = 0;
     while let Ok(envelope) = commands.try_recv() {
-        if let BridgeCommand::Prompt { session_id, chunks, .. } = envelope.command {
+        if let BridgeCommand::Prompt { session_id, chunks, message_uuid, .. } = envelope.command {
+            crate::app::test_support::start_prompt(app, &message_uuid);
             assert_eq!(session_id, "session-1");
             assert_eq!(chunks[0].value, serde_json::json!(question));
             prompts += 1;
@@ -209,7 +210,7 @@ fn wait_and_compact(app: &mut App, owner: usize) {
     let mut response = request_permission(app, request);
     phase(app, model::AgentActivityPhase::Thinking);
     assert_thinking(app, owner, false);
-    press(app, KeyCode::Enter);
+    crate::app::test_support::confirm_interaction(app);
     assert!(matches!(
         response.try_recv().expect("real permission response").outcome,
         model::RequestPermissionOutcome::Selected(_)
@@ -370,7 +371,7 @@ fn thinking_follows_real_work_wait_compaction_completion_and_cancel_events() {
         press(&mut app, KeyCode::Esc);
         let mut cancelled = false;
         while let Ok(envelope) = commands.try_recv() {
-            if let BridgeCommand::CancelTurn { session_id } = envelope.command {
+            if let BridgeCommand::CancelTurn { session_id, .. } = envelope.command {
                 assert_eq!(session_id, "session-1");
                 cancelled = true;
             }

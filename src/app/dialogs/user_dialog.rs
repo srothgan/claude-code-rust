@@ -85,6 +85,7 @@ fn move_dialog_selection(app: &mut App, delta: i32) {
         }
     }
     if changed {
+        app.chat_render.presentation = None;
         app.sync_after_message_blocks_changed(mi);
         app.request_chat_mutable_rebuild();
     }
@@ -268,7 +269,7 @@ mod tests {
             },
         );
         assert_pending(&mut peer);
-        press(&mut app, KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         assert_dialog_answer(&mut peer, "peer-retry");
         assert_eq!(app.input.text(), "keep this draft");
         assert!(commands.try_recv().is_err());
@@ -289,6 +290,9 @@ mod tests {
             let mut receiver = admit_dialog(&mut app, dialog_request("choice"));
             press(&mut app, KeyCode::Tab);
             for key in keys {
+                if key == KeyCode::Enter {
+                    crate::app::terminal_runtime::present_interaction(&mut app);
+                }
                 press(&mut app, key);
             }
             if let Some(id) = selected {
@@ -346,7 +350,7 @@ mod tests {
         ));
         let mut receiver = admit_dialog(&mut app, dialog_request("revise"));
         press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         assert_dialog_answer(&mut receiver, "edit_prompt");
         assert_eq!(app.input.text(), "latest\nGr\u{fc}\u{df}e \u{1f680}");
         assert!(commands.try_recv().is_err(), "selecting edit must not submit or switch models");
@@ -394,10 +398,10 @@ mod tests {
         assert_eq!(dialog.payload.original_model, "claude-opus-4-8");
         assert_eq!(dialog.options[1].label, "Original alternate");
         press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         assert_dialog_answer(&mut original, "original-second");
         assert_pending(&mut peer);
-        press(&mut app, KeyCode::Enter);
+        crate::app::test_support::confirm_interaction(&mut app);
         assert_dialog_answer(&mut peer, "peer-first");
         assert!(commands.try_recv().is_err());
     }
@@ -471,6 +475,7 @@ mod tests {
             press(&mut app, KeyCode::Tab);
             assert_dialog_selection(&dialog_rows(&mut app, 24, true), Some("SECOND"));
             assert_pending(&mut receiver);
+            crate::app::terminal_runtime::present_interaction(&mut app);
             press(&mut app, if cancel { KeyCode::Esc } else { KeyCode::Enter });
             if cancel {
                 assert_eq!(

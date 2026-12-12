@@ -401,7 +401,11 @@ mod tests {
                 other => panic!("unexpected command {other:?}"),
             }
         }
-        uuid.expect("prompt")
+        let uuid = uuid.expect("prompt");
+        if !app.has_execution() {
+            crate::app::test_support::start_prompt(app, &uuid);
+        }
+        uuid
     }
 
     fn chunk(source: &str, uuid: &str, user: bool) -> model::SessionUpdate {
@@ -798,6 +802,7 @@ mod tests {
         crate::app::events::handle_client_event(
             &mut app,
             ClientEvent::SessionReplaced {
+                resume: None,
                 session_id: "session-1".into(),
                 cwd: dir.path().to_string_lossy().into_owned(),
                 current_model: model::CurrentModel::new("model", "model", "model")

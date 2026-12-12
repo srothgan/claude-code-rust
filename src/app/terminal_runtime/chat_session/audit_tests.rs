@@ -152,6 +152,261 @@ struct SessionFixture {
     app: App,
 }
 
+fn pending_choice(
+    f: &mut SessionFixture,
+    id: &str,
+    options: Vec<crate::agent::model::PermissionOption>,
+    display: Option<crate::agent::model::PermissionDisplay>,
+) -> tokio::sync::oneshot::Receiver<crate::agent::model::RequestPermissionResponse> {
+    use crate::agent::model;
+    use crate::app::test_support::{admit_tool, request_permission};
+    f.app.session_runtime.session_id = Some("session-1".into());
+    f.app.status = AppStatus::Running;
+    admit_tool(&mut f.app, model::ToolCall::new(id, id).status(model::ToolCallStatus::InProgress));
+    request_permission(
+        &mut f.app,
+        model::RequestPermissionRequest::new(
+            "session-1",
+            model::ToolCallUpdate::new(id, model::ToolCallUpdateFields::new()),
+            options,
+            display,
+        ),
+    )
+}
+
+#[test]
+fn permission_requires_fresh_input_after_change_failure_and_clipping() {
+    use crate::app::input::clock::EventTime;
+    use crate::app::test_support::{
+        EventClock, assert_pending, assert_permission_response, permission_options, press,
+    };
+    use crossterm::event::KeyCode;
+    let clock = EventClock::new();
+    let mut f = SessionFixture::new(48, 16);
+    for i in 0..24 {
+        f.message(&format!("Earlier message {i}"));
+    }
+    let mut options = permission_options("build");
+    options[1].description = Some(
+        "projectSettings · addRules allow · Bash(git status:*), Read(/owned/shared/**)".into(),
+    );
+    let mut request = pending_choice(&mut f, "build", options, None);
+    let early = clock.at(1);
+    clock.at(2);
+    f.settle();
+    {
+        let _delay = EventTime::enter(early, clock.at(3));
+        press(&mut f.app, KeyCode::Enter);
+    }
+    assert_pending(&mut request);
+    press(&mut f.app, KeyCode::Right);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut request);
+    f.resize(20, 2);
+    assert!(f.io.screen_rows().join("").contains("Resize"));
+    clock.at(4);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut request);
+    f.resize(48, 16);
+    f.io.fail_on(Some("draw-after"));
+    f.app.request_chat_repaint();
+    assert!(f.session.update(&mut f.app).is_err());
+    clock.at(5);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut request);
+    f.io.fail_on(None);
+    press(&mut f.app, KeyCode::PageUp);
+    f.settle();
+    redraw(&mut f);
+    f.settle();
+    assert_pending(&mut request);
+    assert!(f.app.chat_render.viewport.is_reading());
+    let rows = f.io.screen_rows().join(" ");
+    for part in ["projectSettings", "Bash(git", "Read(/owned/shared/**)", "build always"] {
+        assert!(rows.contains(part), "{part} missing from {rows}");
+    }
+    let fresh = clock.at(6);
+    clock.at(7);
+    f.app.request_chat_repaint();
+    f.settle();
+    let _delay = EventTime::enter(fresh, clock.at(8));
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut request, "build-always");
+}
+
+#[test]
+fn unchecked_permission_and_followup_question_need_separate_visible_answers() {
+    use crate::agent::model;
+    use crate::app::test_support::{
+        assert_pending, assert_permission_response, permission_options, press,
+    };
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(34, 15);
+    let mut options = permission_options("ask");
+    options.remove(1);
+    let display = model::PermissionDisplay {
+        default_to_no: true,
+        auto_mode_unchecked: Some(model::UncheckedAction {
+            tool_name: "AskUserQuestion".into(),
+            input: serde_json::json!({"question":"Deploy to staging?"}),
+        }),
+        ..Default::default()
+    };
+    let mut permission = pending_choice(&mut f, "ask", options, Some(display));
+    press(&mut f.app, KeyCode::Left);
+    f.settle();
+    let rows = f.io.screen_rows().join("").replace(' ', "");
+    for part in [
+        "Automaticreviewunavailable",
+        "Onlythiscall",
+        "AskUserQuestion",
+        "Deploytostaging?",
+        "askonce",
+    ] {
+        assert!(rows.contains(part), "{part} missing from {rows}");
+    }
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut permission, "ask-once");
+    let (response_tx, mut receiver) = tokio::sync::oneshot::channel();
+    crate::app::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::QuestionRequest {
+            session_id: "session-1".into(),
+            request: model::RequestQuestionRequest::new(
+                "session-1",
+                model::ToolCallUpdate::new("ask", model::ToolCallUpdateFields::new()),
+                model::QuestionPrompt::new(
+                    "Deploy?",
+                    "Target",
+                    false,
+                    vec![model::QuestionOption::new("yes", "Staging")],
+                ),
+                0,
+                1,
+            ),
+            response_tx,
+        },
+    );
+    press(&mut f.app, KeyCode::Char(' '));
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut receiver);
+    f.settle();
+    assert!(f.io.screen_rows().join(" ").contains("Deploy? · Staging"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_eq!(
+        receiver.try_recv().unwrap().outcome,
+        model::RequestQuestionOutcome::Answered(model::AnsweredQuestionOutcome::new(vec![
+            "yes".into()
+        ]))
+    );
+}
+
+#[test]
+fn replacement_permission_cannot_inherit_a_matching_answer_or_unflushed_frame() {
+    use crate::agent::model;
+    use crate::app::inline_interactions::finish_frame;
+    use crate::app::test_support::{
+        assert_pending, assert_permission_response, permission_options, press, request_permission,
+    };
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(80, 24);
+    let mut original = pending_choice(&mut f, "repeat", permission_options("repeat"), None);
+    f.settle();
+    crate::app::handle_client_event(
+        &mut f.app,
+        crate::agent::events::ClientEvent::InteractionCancelled {
+            session_id: "session-1".into(),
+            interaction_id: "repeat".into(),
+        },
+    );
+    assert!(matches!(original.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)));
+    let mut replacement = request_permission(
+        &mut f.app,
+        model::RequestPermissionRequest::new(
+            "session-1",
+            model::ToolCallUpdate::new("repeat", model::ToolCallUpdateFields::new()),
+            permission_options("repeat"),
+            None,
+        ),
+    );
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut replacement);
+    f.session.apply_rebuild(&mut f.app);
+    f.session.update(&mut f.app).unwrap();
+    assert!(f.io.screen_rows().join("").contains("repeat once"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut replacement);
+    finish_frame(&mut f.app, false);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut replacement);
+    f.settle();
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut replacement, "repeat-once");
+}
+
+#[test]
+fn escape_cancels_permission_without_an_explicit_deny() {
+    use crate::app::test_support::{permission_options, press};
+    let mut f = SessionFixture::new(40, 10);
+    let mut options = permission_options("first");
+    options.pop();
+    let mut request = pending_choice(&mut f, "first", options, None);
+    press(&mut f.app, crossterm::event::KeyCode::Esc);
+    assert_eq!(
+        request.try_recv().unwrap().outcome,
+        crate::agent::model::RequestPermissionOutcome::Cancelled
+    );
+}
+
+#[test]
+fn buffered_enters_cannot_confirm_successive_unpainted_requests() {
+    use crate::agent::model;
+    use crate::app::test_support::{
+        assert_pending, assert_permission_response, permission_options, press,
+    };
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(80, 24);
+    let mut requests =
+        ["first", "second"].map(|id| pending_choice(&mut f, id, permission_options(id), None));
+    let mut duplicate = crate::app::test_support::request_permission(
+        &mut f.app,
+        model::RequestPermissionRequest::new(
+            "session-1",
+            model::ToolCallUpdate::new("first", model::ToolCallUpdateFields::new()),
+            permission_options("duplicate"),
+            None,
+        ),
+    );
+    assert_permission_response(&mut duplicate, "duplicate-deny");
+    for _ in 0..2 {
+        press(&mut f.app, KeyCode::Enter);
+    }
+    for request in &mut requests {
+        assert_pending(request);
+    }
+    f.settle();
+    assert!(f.io.screen_rows().join("\n").contains("first once"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut requests[0], "first-once");
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut requests[1]);
+    f.settle();
+    assert!(f.io.screen_rows().join("\n").contains("second once"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut requests[1], "second-once");
+}
+
+pub(crate) fn present_interaction(app: &mut App) {
+    let mut session = SessionFixture::new(120, 50).session;
+    app.chat_render.terminal_width = 120;
+    app.chat_render.terminal_height = 50;
+    app.chat_render.line_wrap_disabled = true;
+    app.request_chat_repaint();
+    session.apply_rebuild(app);
+    session.update(app).unwrap();
+    crate::app::inline_interactions::finish_frame(app, true);
+}
+
 impl SessionFixture {
     fn new(width: u16, height: u16) -> Self {
         let io = TestIo::new(width, height);
@@ -185,6 +440,7 @@ impl SessionFixture {
             self.session
                 .update_with_budget(&mut self.app, Some(std::time::Duration::ZERO))
                 .unwrap();
+            crate::app::inline_interactions::finish_frame(&mut self.app, true);
             if !self.session.has_pending_work() && !self.app.surface_dirty.chat.repaint {
                 return;
             }
@@ -331,7 +587,7 @@ fn cooperative_read_preparation_keeps_input_usable_and_delivers_one_preview() {
             crate::app::finalize_pending_paste_event(&mut f.app);
             assert!(f.session.needs_draw(&f.app, &prepared));
             f.session
-                .draw_incremental(&mut f.app, (80, 20), 80, 20, &prepared, excluded.clone())
+                .draw_incremental(&mut f.app, super::TerminalSnapshot::new(80, 20), &prepared, None, excluded.clone())
                 .unwrap();
             assert_eq!(f.app.input.text(), "DRAFT_DURING_PREPARATION");
             let area = f.session.terminal.rendered_area();
@@ -346,7 +602,7 @@ fn cooperative_read_preparation_keeps_input_usable_and_delivers_one_preview() {
             assert!(f.session.has_pending_work());
             edited = true;
         } else if f.session.needs_draw(&f.app, &prepared) {
-            f.session.draw_incremental(&mut f.app, (80, 20), 80, 20, &prepared, excluded).unwrap();
+            f.session.draw_incremental(&mut f.app, super::TerminalSnapshot::new(80, 20), &prepared, None, excluded).unwrap();
         }
         if !f.session.has_pending_work() {
             break;
@@ -415,7 +671,7 @@ fn replay_backpressure_delivers_same_id_continuations_in_source_order() {
             let blocked = f.session.prepare_rows(&mut f.app, 80, &excluded, history, &control).unwrap();
             assert!(blocked.rows().is_empty());
         }
-        f.session.draw_incremental(&mut f.app, (80, 20), 80, 20, &rows, excluded).unwrap();
+        f.session.draw_incremental(&mut f.app, super::TerminalSnapshot::new(80, 20), &rows, None, excluded).unwrap();
         if !f.session.has_pending_work() {
             break;
         }
@@ -589,8 +845,7 @@ fn composed_regions_keep_queue_btw_draft_and_selected_live_tail_visible() {
     app.pending_user_messages
         .try_push_sending(crate::app::PendingUserMessage::sending(
             "q".into(),
-            "QUEUED_BODY".into(),
-            Vec::new(),
+            crate::app::input::InputSnapshot::plain("QUEUED_BODY"),
         ))
         .unwrap();
     app.btw.try_push("failed".into(), "FAILED_SIDE".into()).unwrap();
@@ -1143,10 +1398,32 @@ fn capped_replay_trims_the_top_of_a_message_larger_than_the_limit() {
 
 #[test]
 fn rows_left_out_by_a_capped_replay_stay_out_while_new_output_commits() {
-    let (mut f, _) = replayed_history(100, items);
+    let (mut f, _) = replayed_history(100, |f| {
+        for role in [MessageRole::User, MessageRole::System(None)] {
+            f.app.push_message_tracked(ChatMessage::new(
+                role,
+                vec![MessageBlock::Text(TextBlock::from_complete("OMITTED_CONTEXT"))],
+                None,
+            ));
+        }
+        let mut tool = crate::app::test_support::named_tool_call_info(
+            "old-tool",
+            "Bash",
+            crate::agent::model::ToolCallStatus::Completed,
+        );
+        tool.title = "OMITTED_COMMAND".into();
+        f.app.push_message_tracked(assistant_blocks_message(vec![
+            MessageBlock::ToolCall(Box::new(tool)),
+            MessageBlock::Text(TextBlock::from_complete("OMITTED_REPLY")),
+        ]));
+        items(f);
+    });
     f.message("AFTER_CUT");
     f.settle();
     let transcript = f.io.transcript();
+    assert_eq!(occurrences(&transcript, "OMITTED_CONTEXT"), 0);
+    assert_eq!(occurrences(&transcript, "OMITTED_COMMAND"), 0);
+    assert_eq!(occurrences(&transcript, "OMITTED_REPLY"), 0);
     assert_eq!(occurrences(&transcript, "ITEM_000"), 0);
     assert_eq!(occurrences(&transcript, "ITEM_199"), 1);
     assert_eq!(occurrences(&f.history(), "AFTER_CUT"), 1);
@@ -1177,8 +1454,7 @@ fn reading_mode_shows_the_conversation_a_capped_replay_left_out() {
     assert_eq!(occurrences(&f.live(), "ITEM_000"), 1, "{:?}", f.live());
 }
 
-#[test]
-fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_above() {
+fn long_connection() -> SessionFixture {
     use crate::agent::model::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
     let chunk = |text: String| ContentChunk::new(ContentBlock::Text(TextContent::new(text)));
     let history = (0..200)
@@ -1203,6 +1479,7 @@ fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_ab
     crate::app::events::handle_client_event(
         &mut f.app,
         crate::agent::events::ClientEvent::Connected {
+            resume:None,
             session_id,
             cwd,
             current_model,
@@ -1214,13 +1491,101 @@ fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_ab
             history_updates: history,
         },
     );
+    f
+}
+
+fn replay_step(f: &mut SessionFixture) {
+    f.session.apply_rebuild(&mut f.app);
+    f.session.update_with_budget(&mut f.app, Some(std::time::Duration::ZERO)).unwrap();
+    crate::app::inline_interactions::finish_frame(&mut f.app, true);
+}
+
+fn redraw(f: &mut SessionFixture) {
+    press_composer_key(
+        &mut f.app,
+        crossterm::event::KeyCode::Char('l'),
+        crossterm::event::KeyModifiers::CONTROL,
+    );
+}
+
+#[test]
+fn redraw_preserves_committed_history_live_reply_and_draft() {
+    let mut f = SessionFixture::new(80, 20);
+    items(&mut f);
+    f.message("LIVE_REPLY");
+    f.app.bind_active_turn_assistant(200);
+    f.app.status = AppStatus::Running;
+    f.app.input.set_text("EDITING");
+    f.app.input.set_cursor(0, 3);
     f.settle();
     let history = f.history();
+    for _ in 0..3 {
+        redraw(&mut f);
+        f.settle();
+        assert_eq!(occurrences(&f.history(), "ITEM_000"), 1);
+        assert_eq!(f.history(), history);
+        assert_eq!(occurrences(&f.live(), "LIVE_REPLY"), 1);
+        assert_eq!(f.app.input.cursor(), (0, 3));
+        assert_eq!(occurrences(&f.io.screen_rows(), "EDITING"), 1);
+    }
+    for n in 0..200 {
+        assert_eq!(occurrences(&history, &format!("ITEM_{n:03}")), 1);
+    }
+}
+
+#[test]
+fn reader_and_redraw_preserve_shell_and_capped_replay_at_each_stage() {
+    use crossterm::event::KeyCode;
+    for stage in 0..3 {
+        let mut f = long_connection();
+        replay_step(&mut f);
+        if stage == 1 {
+            for _ in 0..500 {
+                if occurrences(&f.history(), SCROLLBACK_CUT) > 0 {
+                    break;
+                }
+                replay_step(&mut f);
+            }
+            assert_eq!(occurrences(&f.history(), SCROLLBACK_CUT), 1);
+            assert!(f.session.has_pending_work());
+        } else if stage == 2 {
+            f.settle();
+        }
+        press_composer_key(&mut f.app, KeyCode::PageUp, crossterm::event::KeyModifiers::NONE);
+        replay_step(&mut f);
+        assert!(f.app.chat_render.viewport.is_reading());
+        assert!(!f.live().is_empty());
+        assert_eq!(occurrences(&f.history(), "SHELL_OUTPUT"), 1, "stage {stage}");
+        redraw(&mut f);
+        f.settle();
+        for _ in 0..100 {
+            if occurrences(&f.live(), "ASK_000") == 1 {
+                break;
+            }
+            f.press(KeyCode::PageUp);
+        }
+        assert_eq!(occurrences(&f.live(), "ASK_000"), 1);
+        f.follow();
+        assert!(!f.app.chat_render.viewport.is_reading());
+        assert_long_history(&f);
+    }
+}
+
+fn assert_long_history(f: &SessionFixture) {
+    let history = f.history();
     assert_eq!(history.first().map(String::as_str), Some("SHELL_OUTPUT"), "{history:?}");
+    assert_eq!(occurrences(&history, SCROLLBACK_CUT), 1);
     let start = history.iter().position(|row| row.contains(SCROLLBACK_CUT)).expect("cut notice");
     assert_eq!(history.len() - start, 100, "{history:?}");
     assert_eq!(occurrences(&history, "ANSWER_199"), 1);
     assert_eq!(occurrences(&history, "ASK_000"), 0);
+}
+
+#[test]
+fn connecting_into_a_long_session_caps_its_history_and_keeps_the_shell_output_above() {
+    let mut f = long_connection();
+    f.settle();
+    assert_long_history(&f);
 }
 
 #[test]

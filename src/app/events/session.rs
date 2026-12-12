@@ -100,15 +100,31 @@ pub(super) fn handle_connected_client_event(app: &mut App, event: ConnectedEvent
     );
 }
 
-pub(super) fn handle_sessions_listed_event(
+pub(super) fn handle_session_listing(
     app: &mut App,
-    sessions: Vec<crate::agent::types::SessionListEntry>,
+    result: Result<Vec<crate::agent::types::SessionListEntry>, String>,
 ) {
+    match result {
+        Ok(sessions) => {
+            app.session_picker.listing_error = None;
+            replace_recent_sessions(app, sessions);
+        }
+        Err(message) => app.session_picker.listing_error = Some(message),
+    }
+    app.startup.finish_session_listing();
+    if app.session_runtime.conn.is_none()
+        && app.startup.startup_picker_is_ready()
+        && let Some(slot) = take_connection_slot()
+    {
+        app.session_runtime.conn = Some(slot.conn);
+    }
+    maybe_open_startup_session_picker(app);
+}
+
+fn replace_recent_sessions(app: &mut App, sessions: Vec<crate::agent::types::SessionListEntry>) {
     let session_count = sessions.len();
-    let pending_title_change = app.config.pending_session_title_change.take();
     let selected_session_id = crate::app::dialogs::session_picker::selected_session(app)
         .map(|session| session.session_id.clone());
-    let had_pending_title_change = pending_title_change.is_some();
     app.recent_sessions = sessions
         .into_iter()
         .map(|entry| RecentSessionInfo {
@@ -122,56 +138,13 @@ pub(super) fn handle_sessions_listed_event(
             first_prompt: entry.first_prompt,
         })
         .collect();
-    let mut pending_title_change_resolved = false;
-    if let Some(pending_title_change) = pending_title_change {
-        let renamed_session_present = app
-            .recent_sessions
-            .iter()
-            .any(|session| session.session_id == pending_title_change.session_id);
-        pending_title_change_resolved = renamed_session_present;
-        if renamed_session_present {
-            if matches!(
-                pending_title_change.kind,
-                crate::app::config::PendingSessionTitleChangeKind::Rename { .. }
-            ) && app.config.session_rename_overlay().is_some()
-            {
-                app.config.clear_overlay();
-            }
-            app.config.last_error = None;
-            app.config.status_message = Some(match pending_title_change.kind {
-                crate::app::config::PendingSessionTitleChangeKind::Rename { requested_title } => {
-                    match requested_title {
-                        Some(title) => format!("Renamed session to {title}"),
-                        None => "Cleared session name".to_owned(),
-                    }
-                }
-                crate::app::config::PendingSessionTitleChangeKind::Generate => {
-                    "Generated session title".to_owned()
-                }
-            });
-        }
-    }
-    app.startup.mark_recent_sessions_loaded();
-    // The startup picker's bridge is ready once it reports history, before any session exists.
-    if app.session_runtime.conn.is_none()
-        && app.startup.startup_picker_is_ready()
-        && let Some(slot) = take_connection_slot()
-    {
-        app.session_runtime.conn = Some(slot.conn);
-    }
-    if app.recent_sessions.is_empty() && !app.startup.session_picker_requested() {
-        app.startup.complete_launch();
-    }
     crate::app::dialogs::session_picker::reconcile_selection(app, selected_session_id.as_deref());
-    maybe_open_startup_session_picker(app);
     tracing::info!(
         target: crate::logging::targets::APP_SESSION,
         event_name = "sessions_list_updated",
         message = "sessions list applied",
         outcome = "success",
         session_count,
-        had_pending_title_change,
-        pending_title_change_resolved,
     );
 }
 
@@ -362,39 +335,48 @@ fn startup_failure_message(reason: &str) -> &'static str {
     }
 }
 
-pub(super) fn handle_slash_command_error_event(app: &mut App, msg: &str) {
-    if let Some(pending) = app.config.pending_session_title_change.take() {
-        // A failed rename stays in its dialog, with the draft, when it is open.
-        if matches!(pending.kind, crate::app::config::PendingSessionTitleChangeKind::Rename { .. })
-            && app.config.session_rename_overlay().is_some()
-        {
-            app.config.set_overlay_error(msg);
-        } else {
-            app.config.last_error = Some(msg.to_owned());
-            app.config.status_message = None;
-        }
-        app.request_active_surface_repaint();
+pub(super) fn handle_session_title_result(
+    app: &mut App,
+    session_id: &str,
+    request_id: &str,
+    error: Option<String>,
+) {
+    use crate::app::config::PendingSessionTitleChangeKind::{Generate, Rename};
+    let Some(pending) = app
+        .config
+        .pending_session_title_change
+        .take_if(|pending| pending.session_id == session_id && pending.request_id == request_id)
+    else {
         return;
+    };
+    let dialog =
+        matches!(pending.kind, Rename { .. }) && app.config.session_rename_overlay().is_some();
+    if let Some(message) = error {
+        app.config.status_message = None;
+        if dialog {
+            app.config.set_overlay_error(message);
+        } else {
+            app.config.last_error = Some(message);
+        }
+    } else {
+        if dialog {
+            app.config.clear_overlay();
+        }
+        app.config.last_error = None;
+        app.config.status_message = Some(match pending.kind {
+            Rename { requested_title: Some(title) } => format!("Renamed session to {title}"),
+            Rename { requested_title: None } => "Cleared session name".to_owned(),
+            Generate => "Generated session title".to_owned(),
+        });
     }
-    super::notices::emit_system_notice(app, SystemSeverity::Error, msg);
-    clear_pending_command(app);
-    let resume_failed = app.pending_session_resume_id().is_some();
-    app.clear_pending_session_resume();
-    if resume_failed {
-        recover_failed_startup_pick(app);
-    }
+    app.request_active_surface_repaint();
 }
 
-/// A session chosen in the startup picker that fails to resume leaves the launch without a
-/// session. Start a new one, as cancelling the picker would.
-fn recover_failed_startup_pick(app: &mut App) {
-    if app.startup.session_picker_requested()
-        && app.startup.session_picker_resolved()
-        && !app.startup.launch_completed()
-        && app.startup.first_connected_at().is_none()
-        && app.session_runtime.session_id.is_none()
-    {
-        crate::app::dialogs::session_picker::start_first_session(app);
+pub(super) fn handle_slash_command_error_event(app: &mut App, msg: &str) {
+    super::notices::emit_system_notice(app, SystemSeverity::Error, msg);
+    // Resume and export report failures through their own request-scoped events.
+    if app.pending_session_resume.is_none() && app.history_export.is_none() {
+        clear_pending_command(app);
     }
 }
 
@@ -405,7 +387,7 @@ pub(super) fn handle_session_resume_failed_event(
     message: &str,
 ) {
     let matches_pending_operation = app.pending_session_resume_id() == Some(session_id)
-        && app.pending_resume_at_operation_id() == Some(operation_id);
+        && app.pending_resume_operation_id() == Some(operation_id);
     if !matches_pending_operation {
         tracing::debug!(
             target: crate::logging::targets::APP_SESSION,
@@ -421,11 +403,16 @@ pub(super) fn handle_session_resume_failed_event(
     super::notices::emit_system_notice(app, SystemSeverity::Error, message);
     clear_pending_command(app);
     app.clear_pending_session_resume();
-    recover_failed_startup_pick(app);
+    if app.session_runtime.session_id.is_none() && !app.startup.launch_completed() {
+        if let Some(slot) = take_connection_slot() {
+            app.session_runtime.conn = Some(slot.conn);
+        }
+        crate::app::dialogs::session_picker::recover_selection(app, message);
+    }
     tracing::warn!(
         target: crate::logging::targets::APP_SESSION,
         event_name = "session_resume_failed",
-        message = "session resume-at operation failed",
+        message = "session resume operation failed",
         outcome = "failure",
         session_id,
         operation_id,
@@ -766,14 +753,13 @@ pub(crate) fn maybe_open_startup_session_picker(app: &mut App) {
 
     app.startup.resolve_session_picker();
     let session_count = crate::app::dialogs::session_picker::picker_session_count(app);
-    if session_count == 0 {
+    if session_count == 0 && app.session_picker.listing_error.is_none() {
         push_system_message_with_severity(
             app,
             Some(SystemSeverity::Info),
             "No recent sessions found for this directory; continuing with a new session.",
         );
         crate::app::dialogs::session_picker::start_first_session(app);
-        super::super::view::set_chat_surface(app);
         return;
     }
 
@@ -835,8 +821,7 @@ mod tests {
             app.pending_user_messages
                 .try_push_sending(PendingUserMessage::sending(
                     "message-1".to_owned(),
-                    "pending input".to_owned(),
-                    Vec::new(),
+                    crate::app::input::InputSnapshot::plain("pending input"),
                 ))
                 .expect("pending input");
             app.input.set_text("draft");
@@ -862,9 +847,13 @@ mod tests {
             assert!(app.shutdown_requested());
             assert!(app.session_runtime.session_id.is_none());
             assert!(app.pending_user_messages.is_empty());
-            assert_eq!(app.input.text(), "pending input\ndraft");
-            assert_eq!(app.transcript.messages().len(), 1);
-            let crate::app::MessageBlock::Text(text) = &app.transcript.messages()[0].blocks[0]
+            assert_eq!(app.input.text(), "draft");
+            assert_eq!(
+                app.pending_user_messages.recovered.front().unwrap().text(),
+                "pending input"
+            );
+            let crate::app::MessageBlock::Text(text) =
+                &app.transcript.messages().last().unwrap().blocks[0]
             else {
                 panic!("error message")
             };

@@ -222,7 +222,7 @@ fn retained_permissions_deliver_the_selected_response_after_real_relocation() {
     assert_pending(&mut receivers[1]);
     press(&mut app, KeyCode::Right);
     assert_selected_control(&mut app, "target", "target always");
-    press(&mut app, KeyCode::Enter);
+    crate::app::test_support::confirm_interaction(&mut app);
     assert_permission_response(&mut receivers[0], "target-always");
     assert_pending(&mut receivers[1]);
     press(&mut app, KeyCode::Esc);
@@ -267,7 +267,7 @@ fn retained_user_dialog_delivers_its_selected_option_after_real_relocation() {
     assert_selected_control(&mut app, "target-dialog", "target-dialog second");
     assert_pending(&mut receivers[0]);
     assert_pending(&mut receivers[1]);
-    press(&mut app, KeyCode::Enter);
+    crate::app::test_support::confirm_interaction(&mut app);
     assert_eq!(
         receivers[0].try_recv().expect("original live dialog receiver").outcome,
         model::RequestUserDialogOutcome::Selected(model::SelectedUserDialogOutcome::new(

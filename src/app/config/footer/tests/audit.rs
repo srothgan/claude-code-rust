@@ -505,6 +505,7 @@ async fn startup_and_session_replacement_preserve_actual_footer_anchors_and_over
         crate::app::handle_client_event(
             &mut app,
             ClientEvent::Connected {
+                resume: None,
                 session_id: "session-1".into(),
                 cwd: directory.path().display().to_string(),
                 current_model: model::CurrentModel::new("opus", "Opus", "Opus"),
@@ -520,6 +521,7 @@ async fn startup_and_session_replacement_preserve_actual_footer_anchors_and_over
         crate::app::handle_client_event(
             &mut app,
             ClientEvent::SessionReplaced {
+                resume: None,
                 session_id: "session-2".into(),
                 cwd: directory.path().display().to_string(),
                 current_model: model::CurrentModel::new("sonnet", "Sonnet", "Sonnet"),

@@ -31,9 +31,11 @@ fn submit_lane(connection: &AgentConnection, control: bool, id: &str) -> anyhow:
 }
 
 fn assert_lane(envelope: &CommandEnvelope, control: bool, expected_id: &str) {
-    assert!(envelope.request_id.is_none());
+    assert_eq!(envelope.request_id.is_some(), control);
     match &envelope.command {
-        BridgeCommand::CancelTurn { session_id } if control => assert_eq!(session_id, expected_id),
+        BridgeCommand::CancelTurn { session_id, .. } if control => {
+            assert_eq!(session_id, expected_id);
+        }
         BridgeCommand::SetModel { session_id, model } if !control => {
             assert_eq!(session_id, expected_id);
             assert_eq!(model, "chosen-model");
@@ -293,7 +295,10 @@ async fn envelopes_survive_short_writes_and_become_visible_only_after_flush() {
         (
             CommandEnvelope {
                 request_id: Some("cancel-operation".into()),
-                command: BridgeCommand::CancelTurn { session_id: "other-session".into() },
+                command: BridgeCommand::CancelTurn {
+                    session_id: "other-session".into(),
+                    message_uuid: None,
+                },
             },
             json!({"request_id":"cancel-operation","command":"cancel_turn","session_id":"other-session"}),
         ),
@@ -336,14 +341,20 @@ async fn acknowledgement_scenarios(bridge: &mut BridgeClient) -> anyhow::Result<
         let mut writer = Box::pin(run_command_writer(ControlledSink(state.clone()), receiver));
         let mut first = Box::pin(bridge.send(CommandEnvelope {
             request_id: Some("first-ack".into()),
-            command: BridgeCommand::CancelTurn { session_id: "first-session".into() },
+            command: BridgeCommand::CancelTurn {
+                session_id: "first-session".into(),
+                message_uuid: None,
+            },
         }));
         require_pending(first.as_mut())?;
         require_pending(writer.as_mut())?;
         require_pending(first.as_mut())?;
         let mut queued = Box::pin(bridge.send(CommandEnvelope {
             request_id: Some("queued-ack".into()),
-            command: BridgeCommand::CancelTurn { session_id: "queued-session".into() },
+            command: BridgeCommand::CancelTurn {
+                session_id: "queued-session".into(),
+                message_uuid: None,
+            },
         }));
         require_pending(queued.as_mut())?;
         anyhow::ensure!(state.lock().unwrap().visible.is_empty(), "acknowledgement before flush");

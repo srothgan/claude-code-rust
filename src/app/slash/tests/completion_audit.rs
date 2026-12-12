@@ -88,7 +88,7 @@ fn resolved_submissions_preserve_text_and_parse_only_a_leading_command() {
     for input in ["", " \t\n", "hello world", "review /mode plan", "界 /docs commands"] {
         let resolved = ResolvedSubmission::resolve(input.into());
         assert!(matches!(&resolved, ResolvedSubmission::Prompt { text } if text == input));
-        assert_eq!(resolved.into_text(), input);
+        assert_eq!(resolved.text(), input);
     }
     for (input, name, args, command, class) in [
         (
@@ -144,7 +144,7 @@ fn resolved_submissions_preserve_text_and_parse_only_a_leading_command() {
         assert_eq!(actual_args, &args);
         assert_eq!(*actual_command, command);
         assert_eq!(*actual_class, class);
-        assert_eq!(resolved.into_text(), input);
+        assert_eq!(resolved.text(), input);
     }
 }
 

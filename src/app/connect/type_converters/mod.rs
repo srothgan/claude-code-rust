@@ -875,9 +875,9 @@ mod tests {
     }
 
     #[test]
-    fn mapped_permission_metadata_drives_the_actual_default_response() {
+    fn mapped_permission_metadata_selects_the_default_without_answering() {
         use crate::app::test_support::{
-            admit_tool, app_with_connection, assert_permission_response, press, request_permission,
+            admit_tool, app_with_connection, assert_pending, request_permission,
         };
         for (display, expected_display, expected_id) in [
             (serde_json::Value::Null, None, "permit-build"),
@@ -964,8 +964,10 @@ mod tests {
                     .status(model::ToolCallStatus::InProgress),
             );
             let mut receiver = request_permission(&mut app, request);
-            press(&mut app, crossterm::event::KeyCode::Enter);
-            assert_permission_response(&mut receiver, expected_id);
+            let pending =
+                app.tool_call("mapped-tool").unwrap().pending_permission.as_ref().unwrap();
+            assert_eq!(pending.options[pending.selected_index].option_id, expected_id);
+            assert_pending(&mut receiver);
             assert!(commands.try_recv().is_err());
         }
     }
