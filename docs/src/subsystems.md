@@ -8,6 +8,12 @@ The internal NDJSON contract joins Rust wire definitions in `src/agent/wire/` wi
 
 Session launch options have different lifetimes across a resume or a new conversation. [Startup tests](https://github.com/srothgan/claude-code-rust/blob/main/tests/cli_startup.rs) [Bridge launch configuration](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/launch_config.test.ts)
 
+## Inline approvals and answers
+
+The bridge resolves the grants offered for each permission request once. The option description and the SDK response use the same rules and destinations. With no suggestions, “Always allow” covers every use of that tool in `localSettings`. When automatic review is unavailable, the bridge offers approval for one call or denial.
+
+The chat terminal keeps the selected answer beside the composer while the transcript scrolls. Enter confirms only the current request and answer after the complete confirmation has reached the terminal. Keys captured before that frame cannot approve it. A changed answer, replacement, lost focus, resize or failed write requires a fresh presentation. If the details cannot fit, enlarge the terminal or use Escape to decline. An idle question can skip an empty answer, but a selection or note must have been shown before submission.
+
 ## MCP elicitation ownership
 
 A URL callback can settle while another request is waiting for input. Session and request identity determine which draft survives. [Queue and settlement tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/config/mcp/elicitation/tests/audit.rs)
