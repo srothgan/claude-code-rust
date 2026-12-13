@@ -15,6 +15,7 @@ Set WaitTimeout 90s
 Set Theme "GitHub Dark"
 
 Env TERM "xterm-256color"
+Env CLAUDE_RS_NO_SERVICE_STATUS_CHECK "1"
 
 Hide
 Type "clear && claude-rs --no-update-check --bridge-script /opt/claude-rs/agent-sdk/dist/bridge.js -C /workspace/claude-code-rust"

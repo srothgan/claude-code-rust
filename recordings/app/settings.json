@@ -1,0 +1,15 @@
+{
+  "presentation": {
+    "footer": [
+      {"id": "permissionMode", "side": "left", "visible": true},
+      {"color": "orange", "id": "model", "side": "left", "visible": true},
+      {"color": "yellow", "id": "effort", "side": "left", "visible": true},
+      {"id": "ultracode", "side": "left", "visible": false},
+      {"id": "fastMode", "side": "left", "visible": false},
+      {"color": "sky", "id": "directory", "side": "left", "visible": true},
+      {"color": "rose", "id": "gitBranch", "side": "left", "visible": true},
+      {"id": "runningSubagents", "side": "right", "visible": false},
+      {"color": "purple", "id": "contextRemaining", "side": "right", "visible": true}
+    ]
+  }
+}
