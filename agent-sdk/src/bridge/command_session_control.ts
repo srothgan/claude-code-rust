@@ -167,7 +167,7 @@ function handlePrompt(
   if (
     !session.input.enqueue(message, () => {
       session.deliveredPrompts ??= [];
-      session.deliveredPrompts.push(command.message_uuid);
+      session.deliveredPrompts.push({ uuid: command.message_uuid, state: "delivered" });
     })
   ) {
     writeEvent(

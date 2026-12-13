@@ -1596,13 +1596,36 @@ function emitUserMessageStartedForUuid(
   source: "command_lifecycle" | "stream_event" | "assistant" | "result",
 ): void {
   const prompts = session.deliveredPrompts;
-  const index = prompts?.indexOf(messageUuid) ?? -1;
-  if (index > 0) prompts?.splice(0, index);
+  const index = prompts?.findIndex((prompt) => prompt.uuid === messageUuid) ?? -1;
+  if (prompts && index >= 0) {
+    prompts[index].state = "started";
+    if (index > 0) prompts.splice(0, index);
+  }
   writeEvent({
     event: "user_message_started",
     session_id: session.sessionId,
     message_uuid: messageUuid,
     source,
+  });
+}
+
+function offerSendNow(session: SessionState, messageUuid: string): void {
+  if (!queuedSender(session)) {
+    bridgeLogger.debug({
+      target: LOG_TARGETS.BRIDGE_SDK,
+      eventName: "sdk_send_now_pending",
+      message: "SDK queued a prompt without an available Send now action",
+      outcome: session.sdkCapabilities ? "unavailable" : "awaiting_init",
+      sessionId: session.sessionId,
+      fields: { message_uuid: messageUuid },
+    });
+    return;
+  }
+  writeEvent({
+    event: "queued_send_status",
+    session_id: session.sessionId,
+    message_uuid: messageUuid,
+    status: "available",
   });
 }
 
@@ -1612,13 +1635,15 @@ function handleCommandLifecycleMessage(
 ): void {
   const state = trimmedStringField(message, "state");
   const commandUuid = trimmedStringField(message, "command_uuid");
-  if (state === "queued" && commandUuid && queuedSender(session)) {
-    writeEvent({
-      event: "queued_send_status",
-      session_id: session.sessionId,
-      message_uuid: commandUuid,
-      status: "available",
-    });
+  if ((state === "queued" || state === "cancelled") && commandUuid) {
+    const prompt = session.deliveredPrompts?.find((item) => item.uuid === commandUuid);
+    if (!prompt) return;
+    if (state === "cancelled") {
+      prompt.state = "cancelled";
+    } else if (prompt.state === "delivered") {
+      prompt.state = "queued";
+      offerSendNow(session, commandUuid);
+    }
     return;
   }
   if (state !== "started") {
@@ -1751,11 +1776,12 @@ export function handleResultMessage(session: SessionState, message: Record<strin
     const prompts = session.deliveredPrompts;
     const ids = userMessageUuids(message);
     // A previous execution can finish after a newer correlated start.
-    if (prompts?.length && ids.length && !ids.some((id) => prompts.includes(id))) return;
+    if (prompts?.length && ids.length && !prompts.some((prompt) => ids.includes(prompt.uuid)))
+      return;
     resetMainAgentActivity(session);
     emitUserMessageStarted(session, message, "result");
     const finished = prompts?.shift();
-    if (!ids.length && finished) emitUserMessageStartedForUuid(session, finished, "result");
+    if (!ids.length && finished) emitUserMessageStartedForUuid(session, finished.uuid, "result");
     void emitSessionTitle(session);
   }
   emitFastModeUpdateIfChanged(session, message.fast_mode_state, message.fast_mode_disabled_reason);
@@ -2100,6 +2126,7 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
     }
 
     if (subtype === "init") {
+      const firstInit = session.sdkCapabilities === undefined;
       session.sdkCapabilities = new Set(
         Array.isArray(msg.capabilities)
           ? msg.capabilities.filter((value): value is string => typeof value === "string")
@@ -2109,6 +2136,12 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
       const incomingSessionId =
         typeof msg.session_id === "string" ? msg.session_id : session.sessionId;
       updateSessionId(session, incomingSessionId);
+      // A slow first UserPromptSubmit hook can let follow-ups queue before system/init.
+      if (firstInit && previousSessionId === session.sessionId) {
+        for (const prompt of session.deliveredPrompts ?? []) {
+          if (prompt.state === "queued") offerSendNow(session, prompt.uuid);
+        }
+      }
       updateSessionPlugins(session, msg.plugins);
       if (session.connected) {
         void refreshUltracode(session);

@@ -199,7 +199,10 @@ export type SessionState = {
   deferredAuthRequired?: { detail?: string };
   input: AsyncQueue<SDKUserMessage>;
   /** In SDK handoff order. Starts can coalesce a prefix into the current execution. */
-  deliveredPrompts?: string[];
+  deliveredPrompts?: Array<{
+    uuid: string;
+    state: "delivered" | "queued" | "started" | "cancelled";
+  }>;
   connected: boolean;
   closing: boolean;
   connectEvent: ConnectEventKind;

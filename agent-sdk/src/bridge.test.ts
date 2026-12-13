@@ -5551,6 +5551,79 @@ test("query launch options preserve distinct fresh, resumed and forked identitie
   }
 });
 
+async function handOffPrompt(session: SessionState, message_uuid: string) {
+  await dispatchParsedPrompt({
+    command: "prompt",
+    session_id: session.sessionId,
+    message_uuid,
+    chunks: [{ kind: "text", value: message_uuid }],
+  });
+  const item = await nextPromptItem(session.input[Symbol.asyncIterator]());
+  assert.equal(item.value.uuid, message_uuid);
+}
+
+test("send now reconciles native queue confirmations across the first SDK init", async () => {
+  const lifecycle = (command_uuid: string, state = "queued") => ({
+    type: "command_lifecycle",
+    command_uuid,
+    state,
+  });
+  const a = lifecycle("A");
+  const b = lifecycle("B");
+  const init = { type: "system", subtype: "init", capabilities: ["interrupt_send_now_v1"] };
+  const reset = { type: "conversation_reset", new_conversation_id: "next" };
+  for (const [sequence, expected] of [
+    [
+      [init, a, b],
+      ["A", "B"],
+    ],
+    [
+      [a, init, b],
+      ["A", "B"],
+    ],
+    [
+      [a, b, init, init],
+      ["A", "B"],
+    ],
+    [[a, b, lifecycle("B", "started"), init], []],
+    [[a, b, lifecycle("A", "cancelled"), init], ["B"]],
+    [[a, b, reset, init], []],
+    [[a, b, { ...init, capabilities: [] }], []],
+    [[a, a, init], ["A"]],
+    [[a, b, { ...init, session_id: "replacement" }], []],
+  ] as const) {
+    await promptAdmissionFixture(async (session) => {
+      session.query = {
+        supportedCommands: async () => [],
+        supportedAgents: async () => [],
+        sendQueuedNow: async () => "stopped",
+      } as unknown as SessionState["query"];
+      for (const id of ["first", "A", "B"]) await handOffPrompt(session, id);
+      const emit = (frame: Record<string, unknown>) =>
+        handleSdkMessage(session, {
+          session_id: session.sessionId,
+          ...frame,
+        } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+      const events = await captureBridgeEventsAsync(async () => {
+        emit(lifecycle("first"));
+        emit(lifecycle("first", "started"));
+        for (const frame of sequence) emit(frame);
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+      assert.deepEqual(
+        events.filter((event) => event.event === "queued_send_status"),
+        expected.map((message_uuid) => ({
+          event: "queued_send_status",
+          session_id: session.sessionId,
+          status: "available",
+          message_uuid,
+        })),
+        JSON.stringify(sequence),
+      );
+    });
+  }
+});
+
 test("send now requires advertised native support and correlates only the guarded interrupt", async () => {
   for (const [mode, expected] of [
     ["missing", "unavailable"],
@@ -5589,6 +5662,7 @@ test("send now requires advertised native support and correlates only the guarde
         message_uuid = "queued-c",
         request_id = "operation";
       const event = { event: "queued_send_status", session_id, message_uuid };
+      await handOffPrompt(target, message_uuid);
       const scheduler = new BridgeCommandScheduler();
       const events = await captureBridgeEventsAsync(async () => {
         handleSdkMessage(target, {
