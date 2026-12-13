@@ -78,9 +78,10 @@ fn ack_mode(app: &mut App, mode: &str) {
         app,
         session_update(model::SessionUpdate::ModeStateUpdate(mode_state(mode))),
     );
+    crate::app::test_support::acknowledge_control(app);
 }
 
-fn ack_effort(app: &mut App, effort: &str) {
+fn observe_effort(app: &mut App, effort: &str) {
     handle_client_event(
         app,
         session_update(model::SessionUpdate::ConfigOptionUpdate(model::ConfigOptionUpdate {
@@ -90,10 +91,17 @@ fn ack_effort(app: &mut App, effort: &str) {
     );
 }
 
+fn ack_effort(app: &mut App, effort: &str) {
+    observe_effort(app, effort);
+    crate::app::test_support::acknowledge_control(app);
+}
+
 fn reject_pending_change(app: &mut App, message: &str) {
+    let request_id = Some(crate::app::test_support::command_request(app));
     handle_client_event(
         app,
         ClientEvent::SlashCommandError {
+            request_id,
             session_id: Some("test-session".to_owned()),
             message: message.to_owned(),
         },
@@ -142,10 +150,11 @@ async fn shift_arrows_and_shift_tab_cycle_modes_in_both_directions() {
             dispatch(&mut app, |app| shift(app, code)).await;
             assert_eq!(received(&mut commands).await, mode_request(target));
             assert_eq!(current_mode(&app), old);
-            assert_eq!(app.status, AppStatus::CommandPending);
+            assert_eq!(app.status(), AppStatus::CommandPending);
             mode_metadata(&mut app, target, &order);
+            crate::app::test_support::acknowledge_control(&mut app);
             assert_eq!(current_mode(&app), target);
-            assert_eq!(app.status, AppStatus::Ready);
+            assert_eq!(app.status(), AppStatus::Ready);
             assert_composer_intact(&app);
             assert!(commands.try_recv().is_err());
             old = target;
@@ -190,7 +199,7 @@ async fn managed_effort_blocks_shortcuts_until_policy_lifts_without_changing_mod
         if locked {
             dispatch(&mut app, |app| shift(app, KeyCode::Down)).await;
             assert!(commands.try_recv().is_err());
-            assert_eq!(app.status, AppStatus::Ready);
+            assert_eq!(app.status(), AppStatus::Ready);
         } else {
             assert_eq!(received(&mut commands).await, effort_request("max"));
         }
@@ -219,7 +228,7 @@ async fn shift_up_and_down_step_through_supported_effort_levels_and_stop_at_the_
             })
             .await;
             assert!(commands.try_recv().is_err());
-            assert_eq!(app.status, AppStatus::Ready);
+            assert_eq!(app.status(), AppStatus::Ready);
         }
     }
     for (key, target) in [(KeyCode::Up, "xhigh"), (KeyCode::Down, "medium")] {
@@ -409,10 +418,18 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
     let (mut app, mut commands) = session_app();
     app.input.set_text("start control turn");
     dispatch(&mut app, |app| crate::app::test_support::press(app, KeyCode::Enter)).await;
-    let request = received(&mut commands).await;
+    let BridgeCommand::Prompt { session_id, message_uuid, chunks, .. } =
+        received(&mut commands).await
+    else {
+        panic!("expected prompt");
+    };
+    assert_eq!(session_id, "test-session");
     assert!(
-        matches!(request,BridgeCommand::Prompt {session_id,chunks,..} if session_id=="test-session" && chunks.iter().any(|c|c.kind=="text" && c.value==serde_json::json!("start control turn")))
+        chunks
+            .iter()
+            .any(|c| c.kind == "text" && c.value == serde_json::json!("start control turn"))
     );
+    crate::app::test_support::start_prompt(&mut app, &message_uuid);
     assert_no_controls(&mut commands);
     app.input.set_text(DRAFT);
     app.input.set_cursor(0, 4);
@@ -423,7 +440,7 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
             model::AgentActivityPhase::Thinking,
         )),
     );
-    assert_eq!(app.status, AppStatus::Thinking);
+    assert_eq!(app.status(), AppStatus::Thinking);
     dispatch(&mut app, press_every_session_shortcut).await;
     assert_no_controls(&mut commands);
     assert_composer_intact(&app);
@@ -439,7 +456,7 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
             model::AgentActivityPhase::Working,
         )),
     );
-    assert_eq!(app.status, AppStatus::Running);
+    assert_eq!(app.status(), AppStatus::Running);
     let owner = app.active_turn_assistant_idx().unwrap();
     let id = app.transcript.messages()[owner].id;
     dispatch(&mut app, press_every_session_shortcut).await;
@@ -459,7 +476,7 @@ async fn session_shortcuts_do_nothing_during_a_turn() {
         matches!(&app.transcript.messages()[owner].blocks[0],MessageBlock::Text(t) if t.text=="control reply continued")
     );
     handle_client_event(&mut app, turn_complete(None));
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
     assert_no_controls(&mut commands);
     dispatch(&mut app, |app| shift(app, KeyCode::Right)).await;
     assert_eq!(received(&mut commands).await, mode_request("acceptEdits"));
@@ -552,12 +569,12 @@ async fn mode_rejection_and_pending_gate() {
     assert_eq!(received(&mut commands).await, mode_request("default"));
     assert!(commands.try_recv().is_err());
     assert_eq!(current_mode(&app), "plan");
-    ack_effort(&mut app, "high");
-    assert_eq!(app.status, AppStatus::CommandPending);
+    observe_effort(&mut app, "high");
+    assert_eq!(app.status(), AppStatus::CommandPending);
     dispatch(&mut app, press_every_session_shortcut).await;
     assert!(commands.try_recv().is_err());
     ack_mode(&mut app, "default");
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
     dispatch(&mut app, |app| shift(app, KeyCode::Right)).await;
     assert_eq!(received(&mut commands).await, mode_request("acceptEdits"));
     ack_mode(&mut app, "acceptEdits");
@@ -582,14 +599,14 @@ async fn effort_metadata_controls() {
         })
         .await;
         assert!(commands.try_recv().is_err());
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_composer_intact(&app);
         assert_eq!(
             app.session_effort(),
             if missing_current { None } else { Some(EffortLevel::High) }
         );
         if missing_current {
-            ack_effort(&mut app, "high");
+            observe_effort(&mut app, "high");
         } else {
             model_metadata(&mut app, effort_model(&[EffortLevel::High, EffortLevel::Max]));
         }
@@ -668,24 +685,13 @@ async fn session_control_send_failure_releases_pending_state_and_allows_retry() 
         drop(commands);
         let key = if mode { KeyCode::Right } else { KeyCode::Down };
         dispatch(&mut app, |app| shift(app, key)).await;
-        assert_eq!(app.status, AppStatus::CommandPending);
-        let event = tokio::time::timeout(Duration::from_secs(2), app.event_rx.recv())
-            .await
-            .expect("real send failure")
-            .expect("failure event");
-        let ClientEvent::SlashCommandError { session_id, message } = &event else {
-            panic!("expected send failure")
-        };
-        assert_eq!(session_id.as_deref(), Some("test-session"));
-        assert!(message.contains(if mode { "/mode" } else { "/effort" }));
-        assert!(message.contains("closed"));
-        let cause = message.clone();
-        handle_client_event(&mut app, event);
-        assert_eq!(app.status, AppStatus::Ready);
+        assert!(live_rows_contain_text(&mut app, if mode { "/mode" } else { "/effort" }));
+        assert!(live_rows_contain_text(&mut app, "closed"));
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_eq!(current_mode(&app), "default");
         assert_eq!(app.session_effort(), Some(EffortLevel::High));
         assert_composer_intact(&app);
-        assert!(canonical_messages_contain_text(&app, &cause));
+
         let (connection, mut commands) = crate::agent::client::AgentConnection::test_channel();
         app.session_runtime.conn = Some(Rc::new(connection));
         dispatch(&mut app, |app| shift(app, key)).await;
@@ -700,7 +706,7 @@ async fn session_control_send_failure_releases_pending_state_and_allows_retry() 
         } else {
             ack_effort(&mut app, "low");
         }
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_composer_intact(&app);
         assert!(commands.try_recv().is_err());
         dispatch(&mut app, |app| shift(app, if mode { KeyCode::Left } else { KeyCode::Up })).await;
@@ -714,5 +720,30 @@ async fn session_control_send_failure_releases_pending_state_and_allows_retry() 
             ack_effort(&mut app, "high");
         }
         assert_composer_intact(&app);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn shortcuts_obey_idle_admission_while_compacting_or_waiting_for_a_prompt() {
+    for compacting in [true, false] {
+        let (mut app, mut commands) = session_app();
+        if compacting {
+            handle_client_event(
+                &mut app,
+                session_update(model::SessionUpdate::CompactionUpdate(
+                    model::CompactionUpdate::Started,
+                )),
+            );
+        } else {
+            app.pending_user_messages
+                .try_push_sending(crate::app::PendingUserMessage::sending(
+                    "waiting".into(),
+                    crate::app::input::InputSnapshot::plain("next"),
+                ))
+                .unwrap();
+        }
+        assert_eq!(app.status(), AppStatus::Ready);
+        dispatch(&mut app, press_every_session_shortcut).await;
+        assert_no_controls(&mut commands);
     }
 }

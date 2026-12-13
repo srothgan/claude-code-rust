@@ -294,7 +294,7 @@ fn detached_launch_stays_frozen_after_exclusion_and_completion_owns_a_new_result
                 .meta(serde_json::json!({"claudeCode":{"toolName":"WebFetch"}})),
         ),
     );
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     let launch_id = HistoryOutputId::ToolCall("web".into());
     let initial = render(&mut app, 100, &BTreeSet::new());
     let launch = text(&region(&initial, &launch_id));
@@ -430,8 +430,8 @@ fn split_tables_and_literal_fences_preserve_independent_content_and_source_owner
         ))]));
         whole.bind_active_turn_assistant(1);
         for running in [true, false] {
-            app.status = if running { AppStatus::Running } else { AppStatus::Ready };
-            whole.status = app.status;
+            app.seed_status(if running { AppStatus::Running } else { AppStatus::Ready });
+            whole.seed_status(app.status());
             for width in [24, 80, 24] {
                 let rows = render(&mut app, width, &BTreeSet::new());
                 for id in &ids {
@@ -529,7 +529,7 @@ fn closed_markdown_prefix_commits_without_swallowing_an_independent_pipe_tail() 
             MessageBlock::Text(tail),
         ]));
         app.bind_active_turn_assistant(0);
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         for width in [40, 80] {
             let rows = render(&mut app, width, &BTreeSet::new());
             let own = text(&region(&rows, &prefix)).join("\n");

@@ -131,7 +131,7 @@ fn render_spacer(buffer: &mut Buffer, area: Rect) {
 }
 
 fn empty_message(app: &App) -> (&str, &str) {
-    if app.usage.in_flight {
+    if app.usage.pending.is_some() {
         ("Loading usage data", "Waiting for the current account's usage snapshot.")
     } else if let Some(error) = app.usage.last_error.as_deref() {
         ("Unable to load usage", error)
@@ -499,7 +499,7 @@ mod tests {
         let mut app = App::test_default();
         app.usage = UsageState {
             snapshot: None,
-            in_flight: false,
+            pending: None,
             last_error: None,
             last_attempted_source: None,
         };
@@ -518,7 +518,13 @@ mod tests {
         }))
         .expect("wire snapshot");
         let mut app = usage_app();
-        crate::app::usage::apply_structured_sdk_result(&mut app, Some(snapshot), None);
+        app.usage.pending = Some(crate::app::UsageRequest::Sdk("test".into()));
+        crate::app::usage::apply_structured_sdk_result(
+            &mut app,
+            "test".into(),
+            Some(snapshot),
+            None,
+        );
         for width in [80, 120] {
             let rows = render_usage_rows(&app, width, 40);
             let day =

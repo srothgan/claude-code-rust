@@ -124,7 +124,7 @@ pub(super) fn render_permission_lines(
     }
     lines.push(Line::from(spans));
     lines.push(Line::from(Span::styled(
-        "\u{2190}\u{2192} select  \u{2191}\u{2193} next  enter confirm  esc reject",
+        "\u{2190}\u{2192} select  enter confirm  esc reject",
         Style::default().fg(theme::DIM),
     )));
     lines

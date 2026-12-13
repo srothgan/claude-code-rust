@@ -85,7 +85,7 @@ fn local_folder_hold_apply_and_partial_result_keep_request_identity_and_confirme
             message: "stale error".to_owned(),
         },
     );
-    assert!(app.plugins.loading);
+    assert!(app.plugins.loading());
     let plugins = vec![crate::agent::types::SessionPlugin {
         name: "fixture".to_owned(),
         path: app.cwd_raw.clone(),
@@ -115,7 +115,7 @@ fn local_folder_hold_apply_and_partial_result_keep_request_identity_and_confirme
     );
     assert_eq!(app.plugins.active_tab, PluginsViewTab::Session);
     assert!(app.config.overlay.is_none());
-    assert!(!app.plugins.loading);
+    assert!(!app.plugins.loading());
     assert!(
         app.plugins
             .status_message
@@ -139,7 +139,7 @@ fn declining_a_local_folder_reload_preserves_the_draft_and_does_not_dispatch_an_
     );
     assert!(commands.try_recv().is_err());
     assert!(app.plugins.session_plugins.is_empty());
-    assert!(app.plugins.pending_reload.is_none());
+    assert!(app.plugins.pending_reload().is_none());
     assert_eq!(
         app.config.plugin_source_input_overlay().expect("retained input").draft,
         "folder with spaces"
@@ -212,10 +212,7 @@ fn retry_folder(
                 reconciliation_error: None,
             },
         );
-        assert_eq!(
-            app.plugins.pending_reload.as_ref().expect("retry still pending").request_id,
-            current
-        );
+        assert_eq!(app.plugins.pending_reload().expect("retry still pending").request_id, current);
         assert!(app.config.plugin_source_input_overlay().is_some());
     }
     let updated = session_plugins("corrected", "new-folder-corrected");
@@ -234,7 +231,7 @@ fn retry_folder(
     );
     assert_eq!(app.plugins.session_plugins, updated);
     assert!(app.plugins.installed.is_empty());
-    assert!(app.plugins.pending_reload.is_none());
+    assert!(app.plugins.pending_reload().is_none());
     assert!(app.config.overlay.is_none());
     assert_eq!(app.input.text(), "keep my chat draft");
     press(app, KeyCode::Enter);
@@ -262,7 +259,7 @@ fn folder_admission_failure_retains_editable_input_and_retries_on_a_restored_con
         );
         assert_eq!(app.plugins.session_plugins, confirmed);
         assert!(app.plugins.installed.is_empty());
-        assert!(app.plugins.pending_reload.is_none());
+        assert!(app.plugins.pending_reload().is_none());
         assert!(app.config.overlay_message.as_ref().is_some_and(|m| m.text.contains("retry")));
         let (connection, mut commands) = crate::agent::client::AgentConnection::test_channel();
         app.session_runtime.conn = Some(std::rc::Rc::new(connection));
@@ -535,14 +532,14 @@ fn persisted_actions_keep_disk_success_separate_from_correlated_runtime_outcomes
                     .is_some_and(|m| m.contains("Updated installed@disk"))
             );
             assert!(app.config.last_error.is_none());
-            assert!(app.plugins.pending_reload.is_none());
+            assert!(app.plugins.pending_reload().is_none());
             continue;
         }
         let mut request = runtime_request(&mut commands, false);
         for (session, id) in [("session-1", "wrong-id"), ("old-session", request.as_str())] {
             complete_runtime(&mut app, session, id);
             assert_eq!(
-                app.plugins.pending_reload.as_ref().expect("current operation").request_id,
+                app.plugins.pending_reload().expect("current operation").request_id,
                 request
             );
             assert!(
@@ -557,7 +554,7 @@ fn persisted_actions_keep_disk_success_separate_from_correlated_runtime_outcomes
             if outcome != "force" {
                 press(&mut app, if outcome == "cancel" { KeyCode::Enter } else { KeyCode::Esc });
                 assert!(commands.try_recv().is_err(), "cancellation must not force");
-                assert!(app.plugins.pending_reload.is_none());
+                assert!(app.plugins.pending_reload().is_none());
                 let feedback =
                     app.config.status_message.as_deref().expect("persisted change feedback");
                 assert!(
@@ -575,7 +572,7 @@ fn persisted_actions_keep_disk_success_separate_from_correlated_runtime_outcomes
             assert_ne!(forced, request);
             complete_runtime(&mut app, "session-1", &request);
             assert_eq!(
-                app.plugins.pending_reload.as_ref().expect("force still pending").request_id,
+                app.plugins.pending_reload().expect("force still pending").request_id,
                 forced
             );
             request = forced;
@@ -585,7 +582,7 @@ fn persisted_actions_keep_disk_success_separate_from_correlated_runtime_outcomes
                 retry_failed_runtime(&mut app, &mut commands, &request, &snapshot, &confirmed);
         }
         complete_runtime(&mut app, "session-1", &request);
-        assert!(app.plugins.pending_reload.is_none());
+        assert!(app.plugins.pending_reload().is_none());
         assert!(app.config.last_error.is_none());
         let completed_feedback = app.config.status_message.clone();
         assert!(completed_feedback.as_deref().is_some_and(|m| if outcome == "failed" {
@@ -626,9 +623,11 @@ fn deliver_persisted_snapshot(app: &mut App) -> PluginsInventorySnapshot {
         }],
     };
     let cwd_raw = app.cwd_raw.clone();
+    let request_id = app.plugins.begin_mutation().unwrap();
     handle_client_event(
         app,
         ClientEvent::PluginsCliActionSucceeded {
+            request_id,
             cwd_raw,
             result: PluginsCliActionSuccess {
                 snapshot: snapshot.clone(),
@@ -672,7 +671,7 @@ fn retry_failed_runtime(
     let retry = runtime_request(commands, false);
     assert_ne!(retry, request);
     complete_runtime(app, "session-1", request);
-    assert_eq!(app.plugins.pending_reload.as_ref().expect("retry still pending").request_id, retry);
+    assert_eq!(app.plugins.pending_reload().expect("retry still pending").request_id, retry);
     retry
 }
 
@@ -727,3 +726,26 @@ fn hold_persisted_runtime(app: &mut App, request: &str) {
 }
 
 mod persistent_audit;
+
+#[test]
+fn repeated_refresh_and_closing_settings_keep_the_original_reload_decision() {
+    let (mut app, mut commands) = app_with_connection();
+    app.trust.status = crate::app::dialogs::trust::TrustStatus::Trusted;
+    app.surface_mode = crate::app::SurfaceMode::Fullscreen(crate::app::FullscreenView::Config);
+    app.config.active_tab = crate::app::ConfigTab::Plugins;
+    app.plugins.active_tab = PluginsViewTab::Session;
+    press(&mut app, KeyCode::Char('r'));
+    let id = commands.try_recv().unwrap().request_id.unwrap();
+    press(&mut app, KeyCode::Char('r'));
+    assert!(commands.try_recv().is_err());
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.surface_mode, crate::app::SurfaceMode::Chat);
+    held_local_reload(&mut app, id);
+    assert!(app.config.confirmation_overlay().is_none());
+    crate::app::config::open_tab(&mut app, crate::app::ConfigTab::Plugins).unwrap();
+    assert!(app.config.confirmation_overlay().unwrap().body.contains("plugin:fixture:tools"));
+    press(&mut app, KeyCode::Esc);
+    assert!(app.plugins.pending_reload().is_none());
+    press(&mut app, KeyCode::Char('r'));
+    assert!(app.plugins.loading());
+}

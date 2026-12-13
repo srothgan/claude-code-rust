@@ -16,26 +16,25 @@ pub(crate) fn refresh_mcp_snapshot(app: &mut App) {
 
 pub(crate) fn request_mcp_snapshot(app: &mut App) {
     let Some(conn) = app.session_runtime.conn.as_ref() else {
-        app.mcp.in_flight = false;
         return;
     };
     let Some(ref sid) = app.session_runtime.session_id else {
-        app.mcp.in_flight = false;
         return;
     };
     let session_id = sid.to_string();
-    app.mcp.in_flight = true;
     app.mcp.last_error = None;
     match conn.get_mcp_snapshot(session_id.clone()) {
-        Ok(()) => tracing::debug!(
-            target: crate::logging::targets::APP_CONFIG,
-            event_name = "mcp_snapshot_requested",
-            message = "MCP snapshot requested",
-            outcome = "start",
-            session_id = %session_id,
-        ),
+        Ok(id) => {
+            app.mcp.request_snapshot(id);
+            tracing::debug!(
+                target: crate::logging::targets::APP_CONFIG,
+                event_name = "mcp_snapshot_requested",
+                message = "MCP snapshot requested",
+                outcome = "start",
+                session_id = %session_id,
+            );
+        }
         Err(err) => {
-            app.mcp.in_flight = false;
             app.mcp.last_error = Some(err.to_string());
             tracing::warn!(
                 target: crate::logging::targets::APP_CONFIG,
@@ -166,7 +165,7 @@ pub(crate) fn reconcile_removed_config_mcp_server_guards(
     };
     let mut guards = std::mem::take(&mut app.mcp.removed_config_servers);
     guards.retain(|removed_key, guard| {
-        if guard.expected_source != source {
+        if *guard != RemovedMcpServerGuard::ConfirmWith(source) {
             return true;
         }
 

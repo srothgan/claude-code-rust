@@ -187,7 +187,7 @@ pub(super) fn handle_overlay_paste(app: &mut App, text: &str) -> bool {
             true
         }
         Some(ConfigOverlayState::AddMarketplace(_) | ConfigOverlayState::LocalPluginFolder(_)) => {
-            if app.plugins.loading {
+            if app.plugins.loading() {
                 return true;
             }
             insert_text_str(app.config.plugin_source_input_overlay_mut(), text);

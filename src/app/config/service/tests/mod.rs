@@ -17,7 +17,7 @@ async fn acknowledged_spinner_tip_setting_only_controls_tips() {
         None,
     ));
     app.bind_active_turn_assistant(0);
-    app.status = crate::app::AppStatus::Running;
+    app.seed_status(crate::app::AppStatus::Running);
     let start = std::time::Instant::now();
     app.begin_turn_activity(start);
     let now = start;

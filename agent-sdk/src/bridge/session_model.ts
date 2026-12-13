@@ -7,13 +7,25 @@ import {
 import { SessionObservations } from "./session_observations.js";
 
 const observations = new SessionObservations();
+// Context summaries can report the runtime model as a side effect. A reset
+// retires that read without invalidating a session-scoped settings refresh.
+const contextModels = new SessionObservations();
+
+export function beginContextModelRead(session: SessionState): () => boolean {
+  return contextModels.begin(session);
+}
+
+export function invalidateContextModelRead(session: SessionState): void {
+  contextModels.begin(session);
+}
 
 export function observeSessionModel(session: SessionState, model: string): void {
-  observations.begin(session);
+  beginSessionModelRead(session);
   session.resolvedRuntimeModelId = model;
 }
 
 export function beginSessionModelRead(session: SessionState): () => boolean {
+  invalidateContextModelRead(session);
   return observations.begin(session);
 }
 
@@ -24,7 +36,7 @@ export async function refreshSessionModel(
   read?: AppliedSettingsRead,
 ): Promise<void> {
   const sessionId = session.sessionId;
-  const current = read?.current ?? observations.begin(session);
+  const current = read?.current ?? beginSessionModelRead(session);
   let model: string | undefined;
   let failure: unknown;
   try {

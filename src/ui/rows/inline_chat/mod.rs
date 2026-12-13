@@ -343,7 +343,7 @@ fn render_user_system_live_rows(
                 .timing
                 .timestamp
                 .is_none_or(|timestamp| !timestamp.observed)
-            || !matches!(app.status, AppStatus::Thinking | AppStatus::Running));
+            || !matches!(app.status(), AppStatus::Thinking | AppStatus::Running));
     let timestamp =
         crate::app::presentation::timestamp_label(app, &app.transcript.messages()[msg_idx]);
     let mut rendered = build_user_system_message_rows(
@@ -892,7 +892,7 @@ impl RenderedMessageRows {
 fn active_assistant_message_is_mutable(app: &App, msg_idx: usize) -> bool {
     app.active_turn_assistant_idx() == Some(msg_idx)
         && (app.turn.compaction.is_active()
-            || matches!(app.status, AppStatus::Thinking | AppStatus::Running))
+            || matches!(app.status(), AppStatus::Thinking | AppStatus::Running))
 }
 
 struct PendingAssistantTextRun {
@@ -2159,7 +2159,7 @@ mod tests {
             MessageBlock::Text(TextBlock::from_complete("Streaming tail")),
         ]));
         app.bind_active_turn_assistant(0);
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         let first = serialize_all_rows_with_boundaries(&mut app, 40);
         let stable = &first.rows()[..first.stable_row_count()];
         assert!(line_texts(stable).iter().any(|row| row == " \u{25cf} Stable prefix"));
@@ -2182,7 +2182,7 @@ mod tests {
                 .any(|row| row.contains('\u{25cf}') || row.contains("Stable prefix"))
         );
         assert!(line_texts(tail.rows()).iter().any(|row| row == "   Streaming tail"));
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         let complete = serialize_live_rows_now(&mut app, 40, &excluded);
         assert_eq!(complete.stable_row_count(), complete.rows().len());
         let padding = complete
@@ -2230,7 +2230,7 @@ mod tests {
     #[test]
     fn live_tool_titles_preserve_canonical_sources_across_discard_resize_and_history_exclusion() {
         let mut app = App::test_default();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         let command =
             format!("echo '**literal** _argument_'\n{}", "    large command tail\n".repeat(500));
         let read_title = format!("**Read report**\n{}", "discarded description\n".repeat(500));
@@ -2356,7 +2356,7 @@ mod tests {
         app.push_message_tracked(user_text_message("hello hello hello hello\n\nhow are you"));
         app.push_message_tracked(assistant_text_message("live reply"));
         app.bind_active_turn_assistant(1);
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
 
         for width in [80, 12, 80] {
             let serialized = serialize_all_rows_with_boundaries(&mut app, width);
@@ -2396,7 +2396,7 @@ mod tests {
             MessageBlock::Text(table),
         ]));
         app.bind_active_turn_assistant(0);
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         let initial = serialize_all_rows_with_boundaries(&mut app, 36);
         let committed = initial
             .segments()
@@ -2451,7 +2451,7 @@ mod tests {
         let mut app = App::test_default();
         app.push_message_tracked(message);
         app.bind_active_turn_assistant(0);
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         let excluded_ids = BTreeSet::from([
             HistoryOutputId::AssistantLabel(message_id),
             HistoryOutputId::ToolCall("done-tool".to_owned()),
@@ -2475,7 +2475,7 @@ mod tests {
         let mut app = App::test_default();
         app.push_message_tracked(assistant_blocks_message(vec![tool_call_block("done", false)]));
         app.bind_active_turn_assistant(0);
-        app.status = AppStatus::Thinking;
+        app.seed_status(AppStatus::Thinking);
         let serialized = serialize_all_rows_with_boundaries(&mut app, 120);
         let stable = &serialized.rows()[..serialized.stable_row_count()];
         assert!(line_texts(stable).iter().any(|row| row.contains("Child Tool")));
@@ -2494,7 +2494,7 @@ mod tests {
         assert_eq!(remaining.stable_row_count(), 0);
         assert!(line_texts(remaining.rows()).iter().any(|row| row.contains("Thinking…")));
         assert!(!line_texts(remaining.rows()).iter().any(|row| row.contains("Child Tool")));
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         assert!(
             serialize_live_rows_now(&mut app, 120, &excluded).rows().iter().all(|row| line_text(
                 row
@@ -2502,7 +2502,7 @@ mod tests {
             .trim()
             .is_empty())
         );
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         let completed = serialize_all_rows_with_boundaries(&mut app, 120);
         assert_eq!(completed.stable_row_count(), completed.rows().len());
         assert!(!line_texts(completed.rows()).iter().any(|row| row.contains("Thinking")));

@@ -24,6 +24,10 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     return true;
   }
 
+  discardBuffered(): void {
+    this.items.length = 0;
+  }
+
   withdraw(matches: (item: T) => boolean): boolean {
     const index = this.items.findIndex((item) => matches(item.value));
     if (index < 0) return false;

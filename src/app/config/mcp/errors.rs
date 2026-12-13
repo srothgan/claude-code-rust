@@ -7,7 +7,7 @@ pub(crate) fn handle_mcp_operation_error(
     error: &crate::agent::types::McpOperationError,
 ) {
     if error.operation == "set-servers"
-        && let Some(server_name) = app.mcp.pending_dynamic_config_removal.take()
+        && let Some(server_name) = app.mcp.finish_dynamic_removal()
     {
         apply_mcp_config_remove_failure(
             app,
@@ -18,7 +18,6 @@ pub(crate) fn handle_mcp_operation_error(
         return;
     }
 
-    app.mcp.in_flight = false;
     let formatted = format_mcp_operation_error(error);
     app.mcp.last_error = Some(formatted.clone());
     if app.config.overlay.is_some() {

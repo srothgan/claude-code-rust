@@ -77,7 +77,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &mut App) {
             scope_area,
         );
         let loading = app.config.pending_settings_request.is_some()
-            || app.status == crate::app::AppStatus::Connecting;
+            || app.status() == crate::app::AppStatus::Connecting;
         super::common::render_message(
             frame,
             body,

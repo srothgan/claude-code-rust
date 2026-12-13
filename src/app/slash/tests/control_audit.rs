@@ -39,14 +39,14 @@ fn update(app: &mut App, update: model::SessionUpdate) {
 }
 
 fn block_second_submission(app: &mut App, commands: &mut CommandReceiver) {
-    assert_eq!(app.status, AppStatus::CommandPending);
+    assert_eq!(app.status(), AppStatus::CommandPending);
     submit(app, "/remote keep this draft");
     assert_eq!(app.input.text(), "/remote keep this draft");
     no_command(commands);
 }
 
 async fn prove_reusable(app: &mut App, commands: &mut CommandReceiver) {
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
     submit(app, "/remote after acknowledgement");
     let BridgeCommand::Prompt { session_id, chunks, .. } = received(commands).await.command else {
         panic!("usable Prompt path")
@@ -108,7 +108,7 @@ fn managed_effort_explains_unavailable_choices_and_blocks_reset_and_explicit_lev
     for command in ["/effort reset", "/effort low"] {
         submit(&mut app, command);
         no_command(&mut commands);
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_original_controls(&app);
     }
 }
@@ -138,6 +138,7 @@ async fn follow_acknowledged_mode(app: &mut App, commands: &mut CommandReceiver)
     );
     assert_eq!(app.session_runtime.mode.as_ref().unwrap().current_mode_id, "plan");
     update(app, model::SessionUpdate::ModeStateUpdate(mode("acceptEdits", "Confirmed editing")));
+    crate::app::test_support::acknowledge_control(app);
     assert_eq!(app.session_runtime.mode.as_ref().unwrap().current_mode_name, "Confirmed editing");
 }
 
@@ -203,12 +204,13 @@ async fn session_controls_dispatch_before_ack_preserve_confirmed_values_and_rele
                     },
                 );
                 assert_eq!(
-                    app.status,
+                    app.status(),
                     AppStatus::CommandPending,
                     "unrelated telemetry must not acknowledge {input}"
                 );
                 assert_original_controls(&app);
                 update(&mut app, acknowledged);
+                crate::app::test_support::acknowledge_control(&mut app);
                 match input {
                     "/mode plan" => follow_acknowledged_mode(&mut app, &mut commands).await,
                     "/model sonnet" => assert_eq!(
@@ -265,7 +267,7 @@ async fn agent_selection_reset_and_unadvertised_names_wait_for_bridge_confirmati
                         value: json!("low"),
                     }),
                 );
-                assert_eq!(app.status, AppStatus::CommandPending);
+                assert_eq!(app.status(), AppStatus::CommandPending);
                 update(
                     &mut app,
                     model::SessionUpdate::ConfigOptionUpdate(model::ConfigOptionUpdate {
@@ -274,6 +276,7 @@ async fn agent_selection_reset_and_unadvertised_names_wait_for_bridge_confirmati
                     }),
                 );
                 assert_eq!(app.session_runtime.config_options.get("agent"), Some(&acknowledged));
+                crate::app::test_support::acknowledge_control(&mut app);
                 prove_reusable(&mut app, &mut commands).await;
             }
         })
@@ -311,7 +314,7 @@ async fn app_fast_collision_toggles_confirmed_state_only_after_the_matching_snap
                         },
                     },
                 );
-                assert_eq!(app.status, AppStatus::CommandPending);
+                assert_eq!(app.status(), AppStatus::CommandPending);
                 assert_eq!(app.session_runtime.fast_mode_state, initial);
                 update(
                     &mut app,
@@ -321,6 +324,7 @@ async fn app_fast_collision_toggles_confirmed_state_only_after_the_matching_snap
                     },
                 );
                 assert_eq!(app.session_runtime.fast_mode_state, confirmed);
+                crate::app::test_support::acknowledge_control(&mut app);
                 prove_reusable(&mut app, &mut commands).await;
             }
         })
@@ -343,23 +347,28 @@ async fn reload_blocks_second_submission_until_its_session_result_and_allows_reu
                 crate::app::handle_client_event(
                     &mut app,
                     ClientEvent::SkillsAndStylesReloaded {
+                        request_id: Some("reload".into()),
                         session_id: "foreign-session".into(),
                         skills: ReloadOutcome::Reloaded { names: vec![] },
                         output_styles: ReloadOutcome::Reloaded { names: vec![] },
                     },
                 );
-                assert_eq!(app.status, AppStatus::CommandPending);
+                assert_eq!(app.status(), AppStatus::CommandPending);
+                let request_id = Some(crate::app::test_support::command_request(&app));
                 let event = match outcome {
                     "success" => ClientEvent::SkillsAndStylesReloaded {
+                        request_id,
                         session_id: "control-session".into(),
                         skills: ReloadOutcome::Reloaded { names: vec!["skill-a".into()] },
                         output_styles: ReloadOutcome::Reloaded { names: vec!["style-b".into()] },
                     },
                     "failure" => ClientEvent::SlashCommandError {
+                        request_id,
                         session_id: Some("control-session".into()),
                         message: "fixture reload rejected".into(),
                     },
                     _ => ClientEvent::SkillsAndStylesReloadExpired {
+                        request_id,
                         session_id: "control-session".into(),
                         after_ms: 2000,
                     },
@@ -395,7 +404,7 @@ fn ultracode_status_distinguishes_snapshots_and_effort_without_dispatching_a_mut
         let (mut app, mut commands) = fixture();
         app.session_runtime.ultracode = snapshot;
         app.session_runtime.config_options.insert("effortLevel".into(), json!("xhigh"));
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         submit(&mut app, "/ultracode status");
         let message = app.transcript.messages().last().expect("status feedback");
         assert_eq!(message.role, MessageRole::System(Some(SystemSeverity::Info)));
@@ -411,7 +420,7 @@ fn ultracode_status_distinguishes_snapshots_and_effort_without_dispatching_a_mut
         for word in absent {
             assert!(!words.contains(word), "unexpected {word}: {}", text.text);
         }
-        assert_eq!(app.status, AppStatus::Running);
+        assert_eq!(app.status(), AppStatus::Running);
         assert_eq!(app.session_runtime.ultracode, snapshot);
         no_command(&mut commands);
     }
@@ -457,14 +466,15 @@ async fn ultracode_wire_acknowledgements_preserve_effort_and_drive_status_and_fo
         app.session_runtime.ultracode = off;
         let before = app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>();
         submit(&mut app, "/ultracode on");
-        assert_eq!(app.status, AppStatus::CommandPending);
+        assert_eq!(app.status(), AppStatus::CommandPending);
         assert_eq!(app.session_runtime.ultracode, off);
-        assert_eq!(serde_json::to_value(received(&mut commands).await).expect("wire command"), json!({"command":"set_ultracode","session_id":"control-session","enabled":true}));
+        assert_eq!(serde_json::to_value(received(&mut commands).await.command).expect("wire command"), json!({"command":"set_ultracode","session_id":"control-session","enabled":true}));
         block_second_submission(&mut app, &mut commands);
         let wire: crate::agent::wire::EventEnvelope = serde_json::from_value(json!({"event":"session_update","session_id":"control-session","update":{"type":"ultracode_update","ultracode":{"available":true,"requested":true,"effective":true}}})).expect("wire snapshot");
         let crate::agent::wire::BridgeEvent::SessionUpdate { session_id, update: crate::agent::types::SessionUpdate::UltracodeUpdate { ultracode } } = wire.event else { panic!("Ultracode wire event") };
         crate::app::handle_client_event(&mut app, ClientEvent::SessionUpdate { session_id, update: model::SessionUpdate::UltracodeUpdate { ultracode } });
-        assert_eq!(app.status, AppStatus::Ready);
+        crate::app::test_support::acknowledge_control(&mut app);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_eq!(app.session_runtime.ultracode, on);
         assert_eq!(app.transcript.messages().iter().map(|m| m.id).collect::<Vec<_>>(), before, "success must not create permanent transcript messages");
         let footer = footer_words(&app);
@@ -472,36 +482,48 @@ async fn ultracode_wire_acknowledgements_preserve_effort_and_drive_status_and_fo
         submit(&mut app, "/effort low");
         assert_eq!(received(&mut commands).await.command, BridgeCommand::SetEffort { session_id: "control-session".into(), effort: Some("low".into()) });
         update(&mut app, model::SessionUpdate::UltracodeUpdate { ultracode: on });
-        assert_eq!(app.status, AppStatus::CommandPending);
+        assert_eq!(app.status(), AppStatus::CommandPending);
         update(&mut app, model::SessionUpdate::ConfigOptionUpdate(model::ConfigOptionUpdate { option_id: "effortLevel".into(), value: json!("low") }));
+        crate::app::test_support::acknowledge_control(&mut app);
         submit(&mut app, "/ultracode status");
         assert!(status_text(&app).split(|c: char| !c.is_alphanumeric()).any(|word| word == "on") && status_text(&app).contains("low"));
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         submit(&mut app, "/ultracode off");
         no_command(&mut commands);
         assert_eq!(app.session_runtime.ultracode, on);
         assert_eq!(app.input.text(), "/ultracode off");
         submit(&mut app, "/ultracode status");
-        assert_eq!(app.status, AppStatus::Running);
-        app.status = AppStatus::Ready;
+        assert_eq!(app.status(), AppStatus::Running);
+        app.seed_status(AppStatus::Ready);
         submit(&mut app, "/ultracode off");
         assert_eq!(received(&mut commands).await.command, BridgeCommand::SetUltracode { session_id: "control-session".into(), enabled: false });
-        assert_eq!(app.status, AppStatus::CommandPending);
+        assert_eq!(app.status(), AppStatus::CommandPending);
         assert_eq!(app.session_runtime.ultracode, on);
         update(&mut app, model::SessionUpdate::UltracodeUpdate { ultracode: off });
-        assert_eq!(app.status, AppStatus::Ready);
+        crate::app::test_support::acknowledge_control(&mut app);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert!(!footer_words(&app).contains("Ultracode"));
         submit(&mut app, "/ultracode on");
         assert_eq!(received(&mut commands).await.command, BridgeCommand::SetUltracode { session_id: "control-session".into(), enabled: true });
-        crate::app::handle_client_event(&mut app, ClientEvent::SlashCommandError { session_id: Some("control-session".into()), message: "dynamic workflows disabled".into() });
-        assert_eq!(app.status, AppStatus::Ready);
+        let request_id = Some(crate::app::test_support::command_request(&app));
+        crate::app::handle_client_event(&mut app, ClientEvent::SlashCommandError {
+            request_id,
+            session_id: Some("control-session".into()),
+            message: "dynamic workflows disabled".into(),
+        });
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_eq!(app.session_runtime.ultracode, off);
         submit(&mut app, "/ultracode on");
         assert_eq!(received(&mut commands).await.command, BridgeCommand::SetUltracode { session_id: "control-session".into(), enabled: true });
         let unavailable = model::UltracodeState::new(false, true, false);
         update(&mut app, model::SessionUpdate::UltracodeUpdate { ultracode: unavailable });
-        crate::app::handle_client_event(&mut app, ClientEvent::SlashCommandError { session_id: Some("control-session".into()), message: "Ultracode unavailable; saved request remains inactive".into() });
-        assert_eq!(app.status, AppStatus::Ready);
+        let request_id = Some(crate::app::test_support::command_request(&app));
+        crate::app::handle_client_event(&mut app, ClientEvent::SlashCommandError {
+            request_id,
+            session_id: Some("control-session".into()),
+            message: "Ultracode unavailable; saved request remains inactive".into(),
+        });
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_eq!(app.session_runtime.ultracode, unavailable);
         assert!(app.transcript.messages().iter().flat_map(|m| &m.blocks).any(|b| matches!(b, MessageBlock::Notice(n) if n.severity == SystemSeverity::Error && n.text.text.contains("unavailable") && n.text.text.contains("inactive"))));
         assert!(!footer_words(&app).contains("Ultracode"));
@@ -522,15 +544,17 @@ fn rewind_submissions_use_the_session_owned_target_restore_mode_and_launch_setti
         ("/rewind chosen both", RewindRestoreMode::Both),
     ] {
         let (mut app, mut commands) = fixture();
-        app.sdk_inventory.rewind_targets_session_id = Some("control-session".into());
-        app.sdk_inventory.rewind_targets = vec![model::RewindTarget {
-            uuid: "chosen".into(),
-            first_text: "Chosen source".into(),
-            input_text: "Chosen source".into(),
-            index: 0,
-            previous_assistant_uuid: Some("other-assistant".into()),
-            resume_anchor_uuid: Some("other-anchor".into()),
-        }];
+        app.sdk_inventory.rewind = crate::app::state::RewindInventory::Loaded {
+            session: crate::app::state::RewindSource::Slash("control-session".into()),
+            targets: vec![model::RewindTarget {
+                uuid: "chosen".into(),
+                first_text: "Chosen source".into(),
+                input_text: "Chosen source".into(),
+                index: 0,
+                previous_assistant_uuid: Some("other-assistant".into()),
+                resume_anchor_uuid: Some("other-anchor".into()),
+            }],
+        };
         let cli = crate::Cli::try_parse_from([
             "claude-rs",
             "--model",

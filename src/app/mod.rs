@@ -23,6 +23,8 @@ pub(crate) mod session;
 pub(crate) mod settings;
 pub(crate) mod slash;
 mod state;
+#[cfg(test)]
+pub(crate) use state::{RewindInventory, RewindSource, UsageRequest};
 pub(crate) mod terminal_runtime;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -58,10 +60,10 @@ pub use state::{
     ChatMessage, ChatMessageId, ChatRenderState, CompactionState, ExtraUsage, HistoryOutputId,
     ImageAttachmentBlock, InlinePermission, InlineQuestion, LoginHint, McpState, MessageBlock,
     MessageBlockId, MessageRole, MessageUsage, ModeInfo, ModeState, NoticeBlock, NoticeDedupKey,
-    PasteSessionState, PendingCommandAck, PostExitAction, RateLimitIncidentKey, RecentSessionInfo,
-    ScrollbackRows, SelectionPoint, SessionPickerState, SessionUsageState, SessionUsageSummary,
-    ShutdownState, SubagentPermissionContext, SystemSeverity, TerminalSize, TerminalSizeChange,
-    TextBlock, TextBlockSpacing, ToolCallInfo, ToolCallScope, TurnNoticeLocation, TurnNoticeRef,
+    PasteSessionState, PostExitAction, RateLimitIncidentKey, RecentSessionInfo, ScrollbackRows,
+    SelectionPoint, SessionPickerState, SessionUsageState, SessionUsageSummary, ShutdownState,
+    SubagentPermissionContext, SystemSeverity, TerminalSize, TerminalSizeChange, TextBlock,
+    TextBlockSpacing, ToolCallInfo, ToolCallScope, TurnNoticeLocation, TurnNoticeRef,
     UpdatePromptAction, UpdatePromptState, UsageActivitySummary, UsageActivityWindow,
     UsageBehaviorAttribution, UsageNamedAttribution, UsageSnapshot, UsageSourceKind, UsageState,
     UsageWindow, UserDialogBlock, WelcomeBlock, hash_text_block_content,
@@ -606,7 +608,7 @@ fn frame_is_animating(app: &App, now: Instant) -> bool {
     !app.shutdown_requested()
         && !app.config.prefers_reduced_motion_effective()
         && (app.activity_presentation(now).is_some()
-            || matches!(app.status, AppStatus::Connecting | AppStatus::CommandPending)
+            || matches!(app.status(), AppStatus::Connecting | AppStatus::CommandPending)
             || app.btw.has_active()
             || crate::ui::ferris_hello_live(app, now)
             || app.transcript.messages().iter().flat_map(|message| &message.blocks).any(|block| {

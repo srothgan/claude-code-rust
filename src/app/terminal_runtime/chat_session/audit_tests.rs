@@ -161,7 +161,7 @@ fn pending_choice(
     use crate::agent::model;
     use crate::app::test_support::{admit_tool, request_permission};
     f.app.session_runtime.session_id = Some("session-1".into());
-    f.app.status = AppStatus::Running;
+    f.app.seed_status(AppStatus::Running);
     admit_tool(&mut f.app, model::ToolCall::new(id, id).status(model::ToolCallStatus::InProgress));
     request_permission(
         &mut f.app,
@@ -172,6 +172,37 @@ fn pending_choice(
             display,
         ),
     )
+}
+
+#[test]
+fn conversation_reset_drops_the_visible_permission_and_its_confirmation() {
+    use crate::app::test_support::{
+        assert_pending, assert_permission_response, deliver_update, permission_options, press,
+    };
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(92, 24);
+    let mut old = pending_choice(&mut f, "write", permission_options("write"), None);
+    f.settle();
+    assert!(f.live().join("").contains("write once"));
+    deliver_update(
+        &mut f.app,
+        crate::agent::model::SessionUpdate::ConversationReset {
+            new_conversation_id: "after-clear".into(),
+            trigger: Some("clear".into()),
+            timestamp: None,
+            user_message_uuid: None,
+        },
+    );
+    assert!(matches!(old.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)));
+    f.settle();
+    assert!(!f.io.screen_rows().join("").contains("write once"));
+    let mut fresh = pending_choice(&mut f, "write", permission_options("write"), None);
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut fresh);
+    f.settle();
+    assert!(f.live().join("").contains("write once"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut fresh, "write-once");
 }
 
 #[test]
@@ -204,6 +235,30 @@ fn permission_choices_appear_only_in_the_inline_controls() {
         assert_pending(&mut request);
         press(&mut f.app, KeyCode::Right);
     }
+}
+
+#[test]
+fn request_switch_hint_tracks_concurrent_permissions() {
+    use crate::app::test_support::{assert_permission_response, permission_options, press};
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(110, 30);
+    let mut first = pending_choice(&mut f, "first", permission_options("first"), None);
+    f.settle();
+    let screen = f.io.screen_rows().join("");
+    assert!(screen.contains("enter confirm") && !screen.contains("↑↓"), "{screen}");
+    let mut second = pending_choice(&mut f, "second", permission_options("second"), None);
+    f.settle();
+    let screen = f.io.screen_rows().join("");
+    assert!(screen.contains("↑↓ switch request"), "{screen}");
+    press(&mut f.app, KeyCode::Down);
+    f.settle();
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut second, "second-once");
+    f.settle();
+    let screen = f.io.screen_rows().join("");
+    assert!(screen.contains("first once") && !screen.contains("↑↓"), "{screen}");
+    press(&mut f.app, KeyCode::Enter);
+    assert_permission_response(&mut first, "first-once");
 }
 
 #[test]
@@ -567,7 +622,7 @@ fn failed_session_draw_restores_canonical_history_only_after_resize_recovery() {
             MessageBlock::Text(TextBlock::new("MUTABLE_TAIL".into())),
         ]));
         f.app.bind_active_turn_assistant(1);
-        f.app.status = AppStatus::Running;
+        f.app.seed_status(AppStatus::Running);
         f.io.take_operations();
         // A completed draw would record its live row count over this sentinel.
         f.app.chat_render.live_rows_visible = u16::MAX;
@@ -685,7 +740,7 @@ fn replay_completion_paints_the_live_suffix_without_another_event() {
     f.message("STABLE_PREFIX");
     f.message("LIVE_RESPONSE");
     f.app.bind_active_turn_assistant(1);
-    f.app.status = AppStatus::Running;
+    f.app.seed_status(AppStatus::Running);
     f.replay();
     f.settle();
     assert_eq!(occurrences(&f.io.transcript(), "STABLE_PREFIX"), 1);
@@ -772,7 +827,7 @@ fn stable_batches_keep_table_cells_and_exclude_confirmed_and_mutable_content() {
             MessageBlock::Text(TextBlock::new("LIVE_UNFINISHED".into())),
         ]));
         f.app.bind_active_turn_assistant(1);
-        f.app.status = AppStatus::Running;
+        f.app.seed_status(AppStatus::Running);
         f.settle();
         let history = f.history();
         assert_eq!(occurrences(&history, "ALREADY_COMMITTED"), 1);
@@ -817,7 +872,7 @@ fn completed_btw_exchange_stays_stable_across_streaming_and_replay() {
         )),
     ]));
     f.app.bind_active_turn_assistant(0);
-    f.app.status = AppStatus::Running;
+    f.app.seed_status(AppStatus::Running);
     f.settle();
     for text in ["BEFORE_CARD", "SIDE_QUESTION", "SIDE_ANSWER"] {
         assert_eq!(occurrences(&f.history(), text), 1);
@@ -862,7 +917,7 @@ fn active_turn_activity_is_visible_but_never_enters_committed_history() {
         MessageBlock::Text(TextBlock::new("ACTIVE_TAIL".into())),
     ]));
     f.app.bind_active_turn_assistant(0);
-    f.app.status = AppStatus::Running;
+    f.app.seed_status(AppStatus::Running);
     f.app.begin_turn_activity(std::time::Instant::now());
     crate::app::events::handle_client_event(
         &mut f.app,
@@ -911,7 +966,7 @@ fn composed_regions_keep_queue_btw_draft_and_selected_live_tail_visible() {
     app.btw.try_push("active".into(), "ACTIVE_SIDE".into()).unwrap();
     app.btw.take_next().unwrap();
     app.btw.try_push("waiting".into(), "WAITING_SIDE".into()).unwrap();
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     app.begin_turn_activity(std::time::Instant::now());
     let live = vec![Line::from("LIVE_FIRST"), Line::from("LIVE_MIDDLE"), Line::from("LIVE_LAST")];
     let mut observed = (false, false, false);
@@ -967,7 +1022,7 @@ fn composed_regions_keep_queue_btw_draft_and_selected_live_tail_visible() {
     f.session.terminal = ChatTerminal::with_io(19, f.io.clone());
     f.message("BOTTOM_FIRST\nBOTTOM_SECOND\nBOTTOM_THIRD");
     f.app.bind_active_turn_assistant(0);
-    f.app.status = AppStatus::Running;
+    f.app.seed_status(AppStatus::Running);
     f.app.input.set_text("BOTTOM_DRAFT");
     f.settle();
     for text in ["BOTTOM_FIRST", "BOTTOM_SECOND", "BOTTOM_THIRD"] {
@@ -1057,7 +1112,7 @@ fn reading_fixture() -> SessionFixture {
     f.message(&source);
     f.message("CURRENT_TAIL");
     f.app.bind_active_turn_assistant(1);
-    f.app.status = AppStatus::Running;
+    f.app.seed_status(AppStatus::Running);
     f.settle();
     f
 }
@@ -1194,7 +1249,7 @@ fn reading_retention_preserves_survivors_and_falls_back_to_available_history() {
             f.app.push_message_tracked(message);
         }
         f.app.bind_active_turn_assistant(3);
-        f.app.status = AppStatus::Running;
+        f.app.seed_status(AppStatus::Running);
         f.settle();
         if timestamps {
             assert!(f.io.transcript().iter().any(|row| row.contains("15:05")));
@@ -1247,9 +1302,8 @@ fn blocked_composer_keeps_narrow_drafts_and_restores_editing() {
             app.session_runtime.session_id = Some(model::SessionId::new("test-session"));
             app.input.set_text("UNSENT_DRAFT");
             app.input.set_cursor(0, 12);
-            app.status = AppStatus::CommandPending;
-            app.turn.pending_command_label = label.map(str::to_owned);
-            app.turn.pending_command_ack = Some(crate::app::PendingCommandAck::CurrentMode);
+            app.seed_control(label);
+
             let blocked = draw_composer_fixture(&mut app, width, 18);
             assert!(!blocked.backend.cursor_visible());
             assert_eq!(app.input.text(), "UNSENT_DRAFT");
@@ -1276,6 +1330,8 @@ fn blocked_composer_keeps_narrow_drafts_and_restores_editing() {
                     }),
                 },
             );
+            assert!(!draw_composer_fixture(&mut app, width, 18).backend.cursor_visible());
+            crate::app::test_support::acknowledge_control(&mut app);
             let restored = draw_composer_fixture(&mut app, width, 18);
             restored.assert_caret_after("UNSENT_DRAFT");
             app.input.textarea_insert_char('!');
@@ -1283,7 +1339,7 @@ fn blocked_composer_keeps_narrow_drafts_and_restores_editing() {
         }
         let mut app = App::test_default();
         app.input.set_text("ERROR_DRAFT");
-        app.status = AppStatus::Error;
+        app.seed_status(AppStatus::Error);
         let error = draw_composer_fixture(&mut app, width, 18);
         let body = error.region(error.editor);
         assert!(body.contains("error") && body.contains("ERROR_DRAFT"), "{body}");
@@ -1492,7 +1548,7 @@ fn capped_resize_replay_keeps_the_streaming_reply_live() {
     let (mut f, _) = replayed_history(100, items);
     f.message("STREAMING_REPLY");
     f.app.bind_active_turn_assistant(200);
-    f.app.status = AppStatus::Running;
+    f.app.seed_status(AppStatus::Running);
     f.settle();
     f.resize(60, 20);
     let history = f.history();
@@ -1536,7 +1592,7 @@ fn long_connection() -> SessionFixture {
     crate::app::events::handle_client_event(
         &mut f.app,
         crate::agent::events::ClientEvent::Connected {
-            resume:None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id,
             cwd,
             current_model,
@@ -1571,7 +1627,7 @@ fn redraw_preserves_committed_history_live_reply_and_draft() {
     items(&mut f);
     f.message("LIVE_REPLY");
     f.app.bind_active_turn_assistant(200);
-    f.app.status = AppStatus::Running;
+    f.app.seed_status(AppStatus::Running);
     f.app.input.set_text("EDITING");
     f.app.input.set_cursor(0, 3);
     f.settle();

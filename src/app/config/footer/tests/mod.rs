@@ -294,7 +294,7 @@ async fn config_can_edit_local_footer_preferences_after_auth_required_without_an
                     method_description: "Authenticate".into(),
                 },
             );
-            assert_eq!(app.status, crate::app::AppStatus::Ready);
+            assert_eq!(app.status(), crate::app::AppStatus::Ready);
             assert!(app.session_runtime.conn.is_some(), "the bridge exists");
             assert!(
                 app.session_runtime.session_id.is_none(),

@@ -272,7 +272,9 @@ fn installed_list_filters_other_projects_but_keeps_user_and_current_project_entr
 fn loading_and_settled_empty_inventory_have_distinct_content_with_working_close() {
     for loading in [true, false] {
         let mut app = app(ConfigTab::Plugins);
-        app.plugins.loading = loading;
+        if loading {
+            app.plugins.begin_inventory(false).unwrap();
+        }
         let b = draw(&mut app, 80, 24);
         let lines = list_rows(&b);
         let content = lines.join(" ");

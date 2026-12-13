@@ -40,7 +40,7 @@ fn update(app: &mut App, update: model::SessionUpdate) {
 #[tokio::test(flavor = "current_thread")]
 async fn opening_config_during_a_real_turn_keeps_streaming_and_completion_intact() {
     let mut h = fixture();
-    h.app.status = AppStatus::Ready;
+    h.app.seed_status(AppStatus::Ready);
     h.app.surface_mode = SurfaceMode::Chat;
     update(&mut h.app, model::SessionUpdate::AgentResponseStarted);
     update(&mut h.app, test_support::source_chunk("Before config. ", "reply", false));
@@ -56,7 +56,7 @@ async fn opening_config_during_a_real_turn_keeps_streaming_and_completion_intact
             terminal_reason: None,
         },
     );
-    assert_eq!(h.app.status, AppStatus::Ready);
+    assert_eq!(h.app.status(), AppStatus::Ready);
     assert_eq!(h.app.surface_mode, SurfaceMode::Fullscreen(crate::app::FullscreenView::Config));
     let transcript = test_support::transcript_region(&mut h.app, assistant);
     assert!(transcript.contains("Before config. While config is open."), "{transcript}");
@@ -70,7 +70,7 @@ async fn config_close_keys_preserve_the_chat_draft_and_only_explicit_submission_
     for close in [KeyCode::Enter, KeyCode::Esc] {
         let clock = test_support::EventClock::new();
         let mut h = fixture();
-        h.app.status = AppStatus::Ready;
+        h.app.seed_status(AppStatus::Ready);
         h.app.input.set_text("unfinished chat draft");
         open_settings(&mut h).await;
         press(&mut h.app, close);
@@ -95,7 +95,7 @@ async fn config_close_keys_preserve_the_chat_draft_and_only_explicit_submission_
 async fn config_routes_typing_and_paste_to_search_then_resumes_exact_chat_delivery() {
     let clock = test_support::EventClock::new();
     let mut h = fixture();
-    h.app.status = AppStatus::Ready;
+    h.app.seed_status(AppStatus::Ready);
     h.app.input.set_text("chat seed");
     open_settings(&mut h).await;
     paste(&mut h.app, "ignored in neutral config");
@@ -141,7 +141,7 @@ async fn reopening_config_refreshes_values_and_discards_stale_feedback_and_brows
                 let mut h = fixture();
                 h.app.trust.preferences_path = Some(h.scratch.path().join("trust.json"));
                 crate::app::dialogs::trust::accept(&mut h.app).unwrap();
-                h.app.status = AppStatus::Ready;
+                h.app.seed_status(AppStatus::Ready);
                 seed(&mut h.app, SettingsScope::User, "language", json!("German"));
                 open_settings(&mut h).await;
                 // Preserve the earlier Footer selection/filter/scroll regression through actual keys.
@@ -224,7 +224,7 @@ async fn reopening_config_refreshes_values_and_discards_stale_feedback_and_brows
 #[tokio::test(flavor = "current_thread")]
 async fn tab_wrap_help_sections_and_plugin_lists_keep_their_content_and_remembered_targets() {
     let mut h = fixture();
-    h.app.status = AppStatus::Ready;
+    h.app.seed_status(AppStatus::Ready);
     open_settings(&mut h).await;
     h.app.sdk_inventory.available_commands =
         vec![model::AvailableCommand::new("aaa-audit", "COMMAND_DESCRIPTION")];

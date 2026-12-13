@@ -267,6 +267,7 @@ mod tests {
             connection
                 .prompt_with_images_and_pastes(
                     "session-1".into(),
+                    None,
                     "image-contract".into(),
                     "literal source".into(),
                     images,

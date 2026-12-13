@@ -13,17 +13,13 @@ enum ClientEventFamily {
     Turn,
     Mcp,
     Session,
+    Install,
     Subagents,
+    PluginCli,
     Host,
 }
 
 pub fn handle_client_event(app: &mut App, event: ClientEvent) {
-    if let ClientEvent::Connected { resume, .. } | ClientEvent::SessionReplaced { resume, .. } =
-        &event
-        && resume.as_ref() != app.pending_session_resume.as_ref()
-    {
-        return;
-    }
     if is_stale_session_event(app, &event) {
         return;
     }
@@ -32,8 +28,10 @@ pub fn handle_client_event(app: &mut App, event: ClientEvent) {
     match client_event_family(&event) {
         ClientEventFamily::Turn => turn::handle(app, event),
         ClientEventFamily::Mcp => mcp::handle(app, event),
+        ClientEventFamily::Install => session::install(app, event),
         ClientEventFamily::Session => session::handle(app, event),
         ClientEventFamily::Subagents => crate::app::agents::apply_client_event(app, event),
+        ClientEventFamily::PluginCli => host::handle_plugin_cli(app, event),
         ClientEventFamily::Host => host::handle(app, event),
     }
 }
@@ -80,6 +78,7 @@ fn client_event_family(event: &ClientEvent) -> ClientEventFamily {
         | ClientEvent::TurnComplete { .. }
         | ClientEvent::TurnError { .. }
         | ClientEvent::TurnErrorClassified { .. }
+        | ClientEvent::ControlSettled { .. }
         | ClientEvent::SlashCommandError { .. } => ClientEventFamily::Turn,
         ClientEvent::McpElicitationRequest { .. }
         | ClientEvent::McpElicitationSettled { .. }
@@ -91,17 +90,18 @@ fn client_event_family(event: &ClientEvent) -> ClientEventFamily {
         | ClientEvent::McpConfigRemoveSucceeded { .. }
         | ClientEvent::McpConfigRemoveFailed { .. }
         | ClientEvent::McpSnapshotReceived { .. } => ClientEventFamily::Mcp,
+        ClientEvent::Connected { .. } | ClientEvent::SessionReplaced { .. } => {
+            ClientEventFamily::Install
+        }
         ClientEvent::SettingsResultReceived { .. }
-        | ClientEvent::Connected { .. }
         | ClientEvent::ConnectionFailed(_)
         | ClientEvent::AuthRequired { .. }
         | ClientEvent::SessionResumeFailed { .. }
-        | ClientEvent::SessionReplaced { .. }
         | ClientEvent::SessionTitleResult { .. }
         | ClientEvent::SessionListing(_)
         | ClientEvent::ServiceStatus { .. }
         | ClientEvent::AuthCompleted { .. }
-        | ClientEvent::LogoutCompleted
+        | ClientEvent::LogoutCompleted { .. }
         | ClientEvent::StatusSnapshotReceived { .. }
         | ClientEvent::ContextUsageReceived { .. }
         | ClientEvent::RewindTargetsReceived { .. }
@@ -122,12 +122,11 @@ fn client_event_family(event: &ClientEvent) -> ClientEventFamily {
         | ClientEvent::SkillsAndStylesReloaded { .. }
         | ClientEvent::SkillsAndStylesReloadExpired { .. }
         | ClientEvent::StructuredUsageReceived { .. }
-        | ClientEvent::UsageRefreshStarted { .. }
         | ClientEvent::UsageSnapshotReceived { .. }
-        | ClientEvent::UsageRefreshFailed { .. }
-        | ClientEvent::PluginsInventoryUpdated { .. }
+        | ClientEvent::UsageRefreshFailed { .. } => ClientEventFamily::Host,
+        ClientEvent::PluginsInventoryUpdated { .. }
         | ClientEvent::PluginsInventoryRefreshFailed { .. }
         | ClientEvent::PluginsCliActionSucceeded { .. }
-        | ClientEvent::PluginsCliActionFailed { .. } => ClientEventFamily::Host,
+        | ClientEvent::PluginsCliActionFailed { .. } => ClientEventFamily::PluginCli,
     }
 }

@@ -62,7 +62,7 @@ fn invalid_submissions_preserve_history_and_reject_before_dispatch_or_navigation
             let home = tempfile::tempdir().expect("settings home");
             let (mut app, mut rx) = app_with_connection();
             app.settings_home_override = Some(home.path().to_path_buf());
-            app.status = status;
+            app.seed_status(status);
             app.config.active_tab = ConfigTab::Help;
             app.config.settings.category = "memory".into();
             app.config.settings.query = "keep search".into();
@@ -90,8 +90,8 @@ fn invalid_submissions_preserve_history_and_reject_before_dispatch_or_navigation
             assert_eq!(app.config.active_tab, ConfigTab::Help, "{input}");
             assert_eq!(app.config.settings.category, "memory", "{input}");
             assert_eq!(app.config.settings.query, "keep search", "{input}");
-            assert_eq!(app.status, status, "{input}");
-            assert!(app.turn.pending_command_ack.is_none(), "{input}");
+            assert_eq!(app.status(), status, "{input}");
+            assert!(app.pending_command.is_none(), "{input}");
             assert!(!app.turn.compaction.is_active(), "{input}");
             assert!(app.pending_submit.is_none(), "{input}");
             assert_no_command(&mut rx);
@@ -136,7 +136,7 @@ fn local_view_submissions_own_sdk_collisions_and_reach_the_requested_destination
                 .collect::<Vec<_>>();
             assert_eq!(own.len(), 1, "one app-owned completion for {input}");
             assert_ne!(own[0].secondary.as_deref(), Some("SDK collision"));
-            app.status = status;
+            app.seed_status(status);
 
             submit(&mut app, input);
 
@@ -152,7 +152,7 @@ fn local_view_submissions_own_sdk_collisions_and_reach_the_requested_destination
                 assert_eq!(app.config.settings.focus, crate::app::config::SettingsFocus::Content);
             }
             assert_eq!(app.config.selected_scope, crate::agent::settings::SettingsScope::Local);
-            assert_eq!(app.status, status, "{input}");
+            assert_eq!(app.status(), status, "{input}");
             assert!(app.pending_submit.is_none());
             assert!(app.input.is_empty());
             while let Ok(envelope) = rx.try_recv() {
@@ -197,7 +197,7 @@ fn advertised_canonical_and_alias_submissions_deliver_exact_prompt_and_unknown_s
                 text.contains(input) && text.contains("not") && text.contains("supported"),
                 "{text}"
             );
-            assert_eq!(app.status, AppStatus::Ready);
+            assert_eq!(app.status(), AppStatus::Ready);
         } else {
             let BridgeCommand::Prompt { session_id, chunks, inline_pastes, .. } =
                 rx.try_recv().expect("forwarded prompt").command
@@ -228,14 +228,17 @@ fn session_commands_report_connection_causes_without_dispatch_or_pending_work() 
         for connected in [false, true] {
             let mut app = App::test_default();
             let mut rx = connected.then(|| attach_test_connection(&mut app));
-            app.sdk_inventory.rewind_targets = vec![model::RewindTarget {
-                uuid: "user-1".into(),
-                first_text: "prompt".into(),
-                input_text: "prompt".into(),
-                index: 0,
-                previous_assistant_uuid: None,
-                resume_anchor_uuid: None,
-            }];
+            app.sdk_inventory.rewind = crate::app::state::RewindInventory::Loaded {
+                session: crate::app::state::RewindSource::Slash("offline".into()),
+                targets: vec![model::RewindTarget {
+                    uuid: "user-1".into(),
+                    first_text: "prompt".into(),
+                    input_text: "prompt".into(),
+                    index: 0,
+                    previous_assistant_uuid: None,
+                    resume_anchor_uuid: None,
+                }],
+            };
 
             submit(&mut app, input);
 
@@ -246,8 +249,8 @@ fn session_commands_report_connection_causes_without_dispatch_or_pending_work() 
                 text.contains(if connected { "no active session" } else { "not connected" }),
                 "{text}"
             );
-            assert_eq!(app.status, AppStatus::Ready);
-            assert!(app.turn.pending_command_ack.is_none());
+            assert_eq!(app.status(), AppStatus::Ready);
+            assert!(app.pending_command.is_none());
             assert!(app.pending_submit.is_none());
             assert!(!app.turn.compaction.is_active());
             if let Some(rx) = rx.as_mut() {

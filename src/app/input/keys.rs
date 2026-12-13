@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#[cfg(test)]
+use crate::app::AppStatus;
 use crate::app::SystemSeverity;
 use crate::app::inline_interactions::{
     clear_inline_interaction_focus, focus_next_inline_interaction,
@@ -12,7 +14,7 @@ use crate::app::input::keymap::{
 use crate::app::input::paste_burst::CharAction;
 use crate::app::platform::clipboard_image::{ClipboardRead, encode_clipboard_image};
 use crate::app::state::AutocompleteKind;
-use crate::app::{App, AppStatus, FocusOwner};
+use crate::app::{App, FocusOwner};
 use crate::app::{
     dialogs::permissions, dialogs::questions, input::mention, session::subagent, slash,
 };
@@ -505,6 +507,8 @@ fn execute_slash_action(app: &mut App, action: AutocompleteAction) -> bool {
         AutocompleteAction::Confirm => {
             if app.slash.visible().is_some_and(|slash| !slash.candidates.is_empty()) {
                 slash::confirm_selection(app);
+            } else if app.sdk_inventory.rewind.error().is_some() {
+                slash::request_completion(app);
             }
         }
         AutocompleteAction::Cancel => slash::dismiss(app),
@@ -659,7 +663,9 @@ enum Step {
 /// Mode and effort shortcuts change the active session, so they act only
 /// from the focused composer while no turn or command is in flight.
 fn session_controls_ready(app: &App) -> bool {
-    app.status == AppStatus::Ready && app.focus_owner() == FocusOwner::Input
+    app.composer_access().can_submit()
+        && app.idle_command_allowed()
+        && app.focus_owner() == FocusOwner::Input
 }
 
 fn is_session_control_action(action: Option<KeyAction>) -> bool {
@@ -915,29 +921,13 @@ pub(in crate::app) fn handle_mention_key(app: &mut App, key: KeyEvent) -> KeyOut
 /// Handle keystrokes while slash autocomplete dropdown is active.
 fn handle_slash_key(app: &mut App, key: KeyEvent) -> KeyOutcome {
     match (key.code, key.modifiers) {
-        (KeyCode::Up, _) => {
-            if app.slash.visible().is_some_and(|slash| !slash.candidates.is_empty()) {
-                slash::move_up(app);
-            }
-            KeyOutcome::Handled(true)
-        }
-        (KeyCode::Down, _) => {
-            if app.slash.visible().is_some_and(|slash| !slash.candidates.is_empty()) {
-                slash::move_down(app);
-            }
-            KeyOutcome::Handled(true)
-        }
+        (KeyCode::Up, _) => execute_slash_action(app, AutocompleteAction::MovePrevious).into(),
+        (KeyCode::Down, _) => execute_slash_action(app, AutocompleteAction::MoveNext).into(),
         (KeyCode::Enter, KeyModifiers::NONE) => handle_submit(app).into(),
         (KeyCode::Tab, KeyModifiers::NONE) => {
-            if app.slash.visible().is_some_and(|slash| !slash.candidates.is_empty()) {
-                slash::confirm_selection(app);
-            }
-            KeyOutcome::Handled(true)
+            execute_slash_action(app, AutocompleteAction::Confirm).into()
         }
-        (KeyCode::Esc, _) => {
-            slash::dismiss(app);
-            KeyOutcome::Handled(true)
-        }
+        (KeyCode::Esc, _) => execute_slash_action(app, AutocompleteAction::Cancel).into(),
         (KeyCode::Backspace, _) => {
             let changed = delete_input_char_before(app);
             changed.into()
@@ -1076,7 +1066,7 @@ mod tests {
             for (count, (position, expected_text)) in positions.into_iter().zip(edited).enumerate()
             {
                 let (mut app, mut commands) = app_with_connection();
-                app.status = AppStatus::Ready;
+                app.seed_status(AppStatus::Ready);
                 app.input.set_text("\u{3b1}\u{3b2}\ncaf\u{e9}\n\u{732b}\u{5c3e}");
                 app.input.set_cursor(1, 2);
                 for _ in 0..=count {
@@ -1127,7 +1117,7 @@ mod tests {
             (None, "", (0, 0), "", (0, 0), None),
         ] {
             let (mut app, mut commands) = app_with_connection();
-            app.status = AppStatus::Ready;
+            app.seed_status(AppStatus::Ready);
             if let Some(text) = history {
                 app.push_message_tracked(user_message("older prompt"));
                 app.push_message_tracked(user_message(text));
@@ -1171,7 +1161,7 @@ mod tests {
             }
         }
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         press(&mut app, KeyCode::Up);
         assert_eq!(app.input.text(), "");
         assert_eq!(app.input.cursor(), (0, 0));
@@ -1262,7 +1252,7 @@ mod tests {
                     continue;
                 }
                 let (mut app, mut commands) = app_with_connection();
-                app.status = AppStatus::Ready;
+                app.seed_status(AppStatus::Ready);
                 app.input.set_text("\u{e9}  x\nz \u{5c3e}");
                 for (row, read) in [(0, red as fn() -> ClipboardRead), (1, blue)] {
                     app.input.set_cursor(row, 2);
@@ -1317,7 +1307,7 @@ mod tests {
         use crate::app::test_support::{app_with_connection, press};
         use crossterm::event::Event;
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         let first = format!("first-{}-end", "a".repeat(1001));
         let second = format!("second-{}-end", "b".repeat(1002));
         let fresh = format!("fresh-{}-end", "c".repeat(1003));

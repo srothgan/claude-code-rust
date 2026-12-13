@@ -85,7 +85,20 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
                 terminal_reason,
             );
         }
-        ClientEvent::SlashCommandError { session_id: _, message } => {
+        ClientEvent::ControlSettled { request_id, .. } => {
+            if matches!(&app.pending_command, Some(crate::app::state::PendingCommand::Control { request_id: id, .. }) if *id == request_id)
+            {
+                app.pending_command = None;
+            }
+        }
+        ClientEvent::SlashCommandError { request_id, message, .. } => {
+            if let Some(id) = request_id {
+                if !app.pending_command.as_ref().is_some_and(|command| command.matches_request(&id))
+                {
+                    return;
+                }
+                app.pending_command = None;
+            }
             session::handle_slash_command_error_event(app, &message);
         }
         _ => unreachable!("client event family routed a non-turn event to the turn handler"),

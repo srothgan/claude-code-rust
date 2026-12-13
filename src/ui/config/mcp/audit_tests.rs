@@ -174,6 +174,7 @@ fn snapshot(app: &mut App, servers: Vec<McpServerStatus>, error: Option<&str>) {
     crate::app::handle_client_event(
         app,
         ClientEvent::McpSnapshotReceived {
+            request_id: None,
             session_id: "mcp-session".into(),
             servers,
             auth_capabilities: model::McpAuthCapabilities::default(),
@@ -217,11 +218,23 @@ fn mcp_content_distinguishes_missing_session_loading_empty_failure_and_data() {
     row(&rows, "No active session");
     row(&rows, "Open or resume a session");
     app = session_app();
-    app.mcp.in_flight = true;
+    app.mcp.request_snapshot("outstanding".into());
     let rows = draw(&mut app, 120, 28, false);
     row(&rows, "Loading MCP status");
     row(&rows, "Waiting for the current session");
     snapshot(&mut app, vec![], None);
+    row(&draw(&mut app, 120, 28, false), "Loading MCP status");
+    crate::app::handle_client_event(
+        &mut app,
+        ClientEvent::McpSnapshotReceived {
+            request_id: Some("outstanding".into()),
+            session_id: "mcp-session".into(),
+            servers: Vec::new(),
+            auth_capabilities: model::McpAuthCapabilities::default(),
+            source: Some(crate::agent::types::McpSnapshotSource::McpStatus),
+            error: None,
+        },
+    );
     let rows = draw(&mut app, 120, 28, false);
     row(&rows, "No MCP servers");
     row(&rows, "did not report any MCP servers");

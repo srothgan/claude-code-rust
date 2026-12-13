@@ -9,7 +9,11 @@ async fn stale_startup_reply_cannot_turn_the_retry_into_a_replacement() {
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
     let mut connected = false;
     let mut app = crate::app::App::test_default();
-    app.set_pending_session_resume("source".into(), "retry".into());
+    app.seed_status(crate::app::AppStatus::Connecting);
+    app.set_pending_session_resume("source".into(), "retry".into(), false);
+    assert!(app.composer_access().can_edit());
+    assert!(!app.composer_access().can_submit());
+    app.input.set_text("draft during resume");
     for operation in ["first", "retry"] {
         let envelope = serde_json::from_value(serde_json::json!({
             "event": "connected",
@@ -30,13 +34,19 @@ async fn stale_startup_reply_cannot_turn_the_retry_into_a_replacement() {
         super::event_dispatch::handle_bridge_event(&tx, &connection, &mut connected, envelope)
             .await;
         let event = rx.try_recv().unwrap();
-        assert!(matches!(&event, ClientEvent::Connected { resume: Some(resume), .. }
-                if resume.session_id == "source" && resume.operation_id == operation));
+        assert!(
+            matches!(&event, ClientEvent::Connected { origin: crate::agent::events::SessionOrigin::Resume(resume), .. }
+                if resume.session_id == "source" && resume.operation_id == operation)
+        );
         crate::app::events::handle_client_event(&mut app, event);
         assert_eq!(app.startup.first_connected_at().is_some(), operation == "retry");
     }
     assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "fork");
-    assert!(app.pending_session_resume.is_none());
+    assert!(app.pending_session_resume().is_none());
+    assert_eq!(app.input.text(), "draft during resume");
+    assert!(app.composer_access().can_submit());
+    app.set_pending_session_resume("other".into(), "interactive".into(), false);
+    assert!(!app.composer_access().can_edit());
 }
 
 #[tokio::test]
@@ -135,7 +145,7 @@ async fn assert_dispatched_turn_error(
     let mut app = App::test_default();
     app.session_runtime.conn = Some(Rc::new(connection));
     app.session_runtime.session_id = Some(model::SessionId::new(session));
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     app.input.set_text("next draft");
     for text in ["unrelated completed answer", "active partial answer"] {
         app.push_message_tracked(ChatMessage::new(
@@ -174,7 +184,7 @@ async fn assert_dispatched_turn_error(
         app.session_runtime.session_id.as_ref().map(model::SessionId::as_str),
         Some(session)
     );
-    assert_eq!(app.status, if retry_allowed { AppStatus::Ready } else { AppStatus::Error });
+    assert_eq!(app.status(), if retry_allowed { AppStatus::Ready } else { AppStatus::Error });
     assert!(!app.shutdown_requested(), "{session}: must not request authentication shutdown");
     assert_eq!(app.exit_error, None);
     assert_eq!(app.active_turn_assistant_idx(), None);

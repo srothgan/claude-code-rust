@@ -218,7 +218,7 @@ fn chunk(request_id: Option<&str>, updates: Vec<SessionUpdate>, last: bool) -> H
 fn app_in(dir: &Path) -> App {
     let mut app = App::test_default();
     app.cwd_raw = dir.display().to_string();
-    app.session_runtime.session_title = Some("Fix the bug".to_owned());
+    app.apply_session_title(Some("Fix the bug".to_owned()));
     app
 }
 

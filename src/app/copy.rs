@@ -256,7 +256,7 @@ mod tests {
         use crate::agent::{events::ClientEvent, model};
         use crate::app::test_support::{app_with_connection, deliver_update, source_chunk};
         let (mut app, _commands) = app_with_connection();
-        app.status = crate::app::AppStatus::Ready;
+        app.seed_status(crate::app::AppStatus::Ready);
         app.input.set_text("unsent 雪 draft");
         for role in [MessageRole::User, MessageRole::System(Some(SystemSeverity::Info))] {
             app.push_message_tracked(ChatMessage::new(

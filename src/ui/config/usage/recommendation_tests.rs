@@ -45,7 +45,8 @@ fn recommendation_app() -> App {
     };
     let mut app = App::test_default();
     app.config.active_tab = crate::app::ConfigTab::Usage;
-    crate::app::usage::apply_structured_sdk_result(&mut app, snapshot, error);
+    app.usage.pending = Some(crate::app::UsageRequest::Sdk("test".into()));
+    crate::app::usage::apply_structured_sdk_result(&mut app, "test".into(), snapshot, error);
     app
 }
 
@@ -182,7 +183,13 @@ fn usage_navigation_reaches_recommendations_and_recovers_after_resize_or_refresh
         let replacement =
             serde_json::from_value(serde_json::json!({"five_hour":{"utilization":7}}))
                 .expect("replacement snapshot");
-        crate::app::usage::apply_structured_sdk_result(&mut app, Some(replacement), None);
+        app.usage.pending = Some(crate::app::UsageRequest::Sdk("test".into()));
+        crate::app::usage::apply_structured_sdk_result(
+            &mut app,
+            "test".into(),
+            Some(replacement),
+            None,
+        );
         let refreshed = render_usage_rows(&mut app, width, 12);
         assert!(refreshed.iter().any(|row| row.contains("5-hour") && row.contains("7% used")));
         assert!(!refreshed.iter().any(|row| row.contains("weekly workflow")));
@@ -197,7 +204,8 @@ fn usage_distinguishes_unavailable_recommendations_from_an_empty_result() {
         "activity_week":{"request_count":3,"session_count":1,"recommendations":[]}
     }))
     .expect("availability snapshot");
-    crate::app::usage::apply_structured_sdk_result(&mut app, Some(snapshot), None);
+    app.usage.pending = Some(crate::app::UsageRequest::Sdk("test".into()));
+    crate::app::usage::apply_structured_sdk_result(&mut app, "test".into(), Some(snapshot), None);
     let rows = render_usage_rows(&mut app, 100, 24);
     let day = rows.iter().position(|row| row.contains("Last 24 hours")).expect("day");
     let week = rows.iter().position(|row| row.contains("Last 7 days")).expect("week");

@@ -40,13 +40,13 @@ fn turn_complete(terminal_reason: Option<crate::agent::types::TerminalReason>) -
 #[test]
 fn autonomous_response_owns_fresh_text_and_preserves_an_existing_live_owner() {
     let mut app = make_test_app();
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(TextBlock::from_complete(
         "Already completed and inserted.",
     ))]));
     let finished_id = app.transcript.messages()[0].id;
     handle_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
-    assert_eq!(app.status, AppStatus::Running);
+    assert_eq!(app.status(), AppStatus::Running);
     assert_eq!(app.active_turn_assistant_idx(), Some(1));
     let active_id = app.transcript.messages()[1].id;
     assert!(app.turn.activity.is_some());
@@ -73,7 +73,7 @@ fn autonomous_response_owns_fresh_text_and_preserves_an_existing_live_owner() {
     };
     assert_eq!(reply.text, "The background task finished completely.");
     handle_client_event(&mut app, turn_complete(None));
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
     assert_eq!(app.active_turn_assistant_idx(), None);
     for phase in [model::AgentActivityPhase::Working, model::AgentActivityPhase::Thinking] {
         handle_client_event(
@@ -81,7 +81,7 @@ fn autonomous_response_owns_fresh_text_and_preserves_an_existing_live_owner() {
             session_update(model::SessionUpdate::AgentActivityUpdate(phase)),
         );
     }
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
     assert_eq!(app.active_turn_assistant_idx(), None);
     assert!(app.turn.activity.is_none());
     handle_client_event(
@@ -94,14 +94,14 @@ fn autonomous_response_owns_fresh_text_and_preserves_an_existing_live_owner() {
             terminal_reason: None,
         },
     );
-    assert_eq!(app.status, AppStatus::Error);
+    assert_eq!(app.status(), AppStatus::Error);
     handle_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
-    assert_eq!(app.status, AppStatus::Running);
+    assert_eq!(app.status(), AppStatus::Running);
     assert_eq!(app.active_turn_assistant_idx(), Some(app.transcript.messages().len() - 1));
 }
 
 fn slash_command_error(message: String) -> ClientEvent {
-    ClientEvent::SlashCommandError { session_id: None, message }
+    ClientEvent::SlashCommandError { request_id: None, session_id: None, message }
 }
 
 fn tool_call(id: &str, status: model::ToolCallStatus) -> ToolCallInfo {
@@ -509,7 +509,7 @@ fn turn_complete_after_cancelled_task_preserves_next_tool_scope() {
     handle_client_event(&mut app, session_update(model::SessionUpdate::ToolCall(task_tc)));
 
     // User cancels then TurnComplete finalizes the turn
-    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
+    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged);
     handle_client_event(&mut app, turn_complete(None));
 
     // Next turn: a normal main-agent Glob must get MainAgent scope, not Subagent
@@ -551,7 +551,7 @@ fn streaming_long_markdown_table_does_not_leave_raw_pipe_row_tail() {
         ))),
     );
 
-    assert!(matches!(app.status, AppStatus::Running));
+    assert!(matches!(app.status(), AppStatus::Running));
     let serialized = crate::ui::rows::inline_chat::serialize_live_rows_now(
         &mut app,
         180,
@@ -646,7 +646,7 @@ fn assert_no_session_overview_rows(app: &mut App) {
 
 fn connected_event(model_name: &str) -> ClientEvent {
     ClientEvent::Connected {
-        resume: None,
+        origin: crate::agent::events::SessionOrigin::Uncorrelated,
         session_id: model::SessionId::new("test-session"),
         cwd: "/test".into(),
         current_model: test_current_model(model_name),
@@ -868,7 +868,7 @@ fn resize_does_not_clear_active_assistant_ownership() {
 fn turn_complete_after_cancel_renders_interrupted_hint() {
     for cancelled in [true, false] {
         let mut app = make_test_app();
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         app.push_message_tracked(user_msg("build the feature"));
         app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(
             TextBlock::from_complete("partial answer"),
@@ -876,7 +876,7 @@ fn turn_complete_after_cancel_renders_interrupted_hint() {
         app.bind_active_turn_assistant(1);
         let history = message_snapshots(&app);
         if cancelled {
-            app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
+            app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged);
             assert!(app.turn.interrupt.is_some());
         }
 
@@ -920,7 +920,7 @@ fn startup_resume_history_renders_from_canonical_messages() {
     handle_client_event(
         &mut app,
         ClientEvent::Connected {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("startup-resume"),
             cwd: "/resumed".into(),
             current_model: test_current_model("new-model"),
@@ -948,7 +948,7 @@ fn startup_resume_history_renders_from_canonical_messages() {
     };
     assert_eq!(block.text, "startup user line\n\nsecond paragraph");
     assert_no_session_overview_rows(&mut app);
-    assert!(matches!(app.status, AppStatus::Ready));
+    assert!(matches!(app.status(), AppStatus::Ready));
     assert!(app.turn.interrupt.is_none());
 
     handle_client_event(
@@ -989,7 +989,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
         .collect();
         let event = if startup {
             ClientEvent::Connected {
-                resume: None,
+                origin: crate::agent::events::SessionOrigin::Uncorrelated,
                 session_id: model::SessionId::new("resumed"),
                 cwd: "/resumed".into(),
                 current_model: test_current_model("new-model"),
@@ -1002,7 +1002,7 @@ fn resume_history_preserves_user_message_boundaries_and_joins_only_same_source_c
             }
         } else {
             ClientEvent::SessionReplaced {
-                resume: None,
+                origin: crate::agent::events::SessionOrigin::Uncorrelated,
                 session_id: model::SessionId::new("resumed"),
                 cwd: "/resumed".into(),
                 current_model: test_current_model("new-model"),
@@ -1088,7 +1088,7 @@ fn startup_resume_history_allows_immediate_prompt_submit() {
     handle_client_event(
         &mut app,
         ClientEvent::Connected {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("startup-resume"),
             cwd: "/resumed".into(),
             current_model: test_current_model("new-model"),
@@ -1137,7 +1137,7 @@ fn resume_history_preserves_turn_order_between_user_and_assistant_messages() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("active-457"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1185,7 +1185,7 @@ fn resume_history_forces_open_tool_calls_to_failed() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("active-789"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1217,7 +1217,7 @@ fn resume_history_clears_active_turn_owner_after_loading() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("active-790"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1249,7 +1249,7 @@ fn resume_history_clears_foreground_tracking_and_retains_tool_relationships() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("active-791"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -1431,7 +1431,7 @@ fn turn_error_clears_manual_compaction_without_success_message() {
     );
 
     assert!(!app.turn.compaction.is_active());
-    assert!(matches!(app.status, AppStatus::Error));
+    assert!(matches!(app.status(), AppStatus::Error));
     assert_eq!(app.transcript.messages().len(), 2);
     assert!(matches!(app.transcript.messages()[0].role, MessageRole::User));
     let Some(ChatMessage { role: MessageRole::System(_), blocks, .. }) =
@@ -1450,7 +1450,7 @@ fn turn_error_log_levels(cancelled: bool) -> Vec<(String, String)> {
     let mut app = make_test_app();
     app.push_message_tracked(user_msg("hello"));
     if cancelled {
-        app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
+        app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged);
     }
     let records = crate::logging::test_capture::capture(|| {
         handle_client_event(
@@ -1501,7 +1501,7 @@ fn turn_cancel_keeps_manual_compaction_active_until_exit() {
     let mut app = make_test_app();
     app.turn.compaction.begin_manual();
 
-    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
+    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged);
 
     assert!(app.turn.compaction.is_active());
 }
@@ -1512,7 +1512,7 @@ fn turn_error_after_cancel_clears_compaction_without_success() {
     app.push_message_tracked(user_msg("/compact"));
     app.turn.compaction.begin_manual();
 
-    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
+    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged);
     handle_client_event(
         &mut app,
         ClientEvent::TurnError {
@@ -1547,7 +1547,7 @@ fn turn_error_plan_limit_shows_next_steps_guidance() {
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Ready));
+    assert!(matches!(app.status(), AppStatus::Ready));
     let Some(ChatMessage { role: MessageRole::System(_), blocks, .. }) =
         app.transcript.messages().last()
     else {
@@ -1576,7 +1576,7 @@ fn classified_turn_error_plan_limit_uses_guidance_without_text_matching() {
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Ready));
+    assert!(matches!(app.status(), AppStatus::Ready));
     let Some(ChatMessage { role: MessageRole::System(_), blocks, .. }) =
         app.transcript.messages().last()
     else {
@@ -1605,7 +1605,7 @@ fn classified_turn_error_auth_required_sets_exit_error_and_quits() {
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Error));
+    assert!(matches!(app.status(), AppStatus::Error));
     assert!(app.shutdown_requested());
     assert_eq!(app.exit_error, Some(crate::support::error::AppError::AuthRequired));
 }
@@ -1626,7 +1626,7 @@ fn classified_turn_error_model_unavailable_suggests_model_switch() {
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Error));
+    assert!(matches!(app.status(), AppStatus::Error));
     assert!(!app.shutdown_requested());
     assert_eq!(app.exit_error, None);
     let text = first_block_text(app.transcript.messages().last().expect("expected message"));
@@ -1650,7 +1650,7 @@ fn classified_turn_error_account_access_does_not_quit_for_login() {
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Error));
+    assert!(matches!(app.status(), AppStatus::Error));
     assert!(!app.shutdown_requested());
     assert_eq!(app.exit_error, None);
     let text = first_block_text(app.transcript.messages().last().expect("expected message"));
@@ -1674,7 +1674,7 @@ fn classified_turn_error_transient_service_suggests_retry() {
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Error));
+    assert!(matches!(app.status(), AppStatus::Error));
     assert!(!app.shutdown_requested());
     let text = first_block_text(app.transcript.messages().last().expect("expected message"));
     assert!(text.contains("temporarily overloaded or unavailable"));
@@ -1724,7 +1724,7 @@ fn turn_error_clears_foreground_tracking_without_misclassifying_the_next_tool() 
 #[test]
 fn auth_required_clears_active_turn_runtime_tracking() {
     let mut app = make_test_app();
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     app.session_runtime.session_id = Some(model::SessionId::new("session-auth"));
     app.session_runtime.current_model = Some(test_current_model("claude-old"));
     app.session_runtime.mode = Some(crate::app::ModeState {
@@ -1776,7 +1776,9 @@ fn logout_completed_clears_session_runtime_identity_caches() {
     });
     app.session_runtime.fast_mode_state = model::FastModeState::On;
 
-    handle_client_event(&mut app, ClientEvent::LogoutCompleted);
+    app.pending_command =
+        Some(crate::app::state::PendingCommand::Logout { request_id: "logout".into() });
+    handle_client_event(&mut app, ClientEvent::LogoutCompleted { request_id: "logout".into() });
 
     assert!(app.session_runtime.session_id.is_none());
     assert!(app.session_runtime.current_model.is_none());
@@ -1793,7 +1795,7 @@ fn fatal_event_sets_exit_error_and_quits() {
         ClientEvent::FatalError(crate::support::error::AppError::ConnectionFailed),
     );
 
-    assert!(matches!(app.status, AppStatus::Error));
+    assert!(matches!(app.status(), AppStatus::Error));
     assert!(app.shutdown_requested());
     assert_eq!(app.exit_error, Some(crate::support::error::AppError::ConnectionFailed));
 }
@@ -1805,7 +1807,7 @@ fn terminal_events_clear_active_turn_runtime_tracking() {
         ClientEvent::FatalError(crate::support::error::AppError::ConnectionFailed),
     ] {
         let mut app = make_test_app();
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         app.push_message_tracked(assistant_msg(vec![MessageBlock::ToolCall(Box::new(tool_call(
             "task-1",
             model::ToolCallStatus::InProgress,
@@ -1860,7 +1862,7 @@ fn compaction_boundaries_keep_manual_and_auto_compaction_active() {
 #[test]
 fn duplicate_compaction_updates_share_one_idempotent_lifecycle() {
     let mut app = make_test_app();
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
 
     for _ in 0..2 {
         handle_client_event(
@@ -1871,7 +1873,7 @@ fn duplicate_compaction_updates_share_one_idempotent_lifecycle() {
         );
     }
     assert!(app.turn.compaction.is_active());
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
     assert_eq!(app.active_turn_assistant_idx(), None);
     assert!(app.transcript.messages().is_empty());
 
@@ -1890,7 +1892,7 @@ fn duplicate_compaction_updates_share_one_idempotent_lifecycle() {
 
     assert!(!app.turn.compaction.is_active());
     assert!(app.transcript.messages().is_empty());
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
     assert_eq!(app.active_turn_assistant_idx(), None);
     assert!(app.turn.activity.is_none());
 }
@@ -2073,7 +2075,7 @@ fn rate_limit_warnings_do_not_duplicate_or_turn_into_failures() {
 #[test]
 fn plan_limit_failure_preserves_the_warning_and_reports_its_own_error() {
     let mut app = make_test_app();
-    app.status = AppStatus::Thinking;
+    app.seed_status(AppStatus::Thinking);
     app.push_message_tracked(user_msg("hello"));
     app.push_message_tracked(assistant_msg(vec![MessageBlock::Text(TextBlock::from_complete(
         "partial response",
@@ -2116,7 +2118,7 @@ fn plan_limit_failure_preserves_the_warning_and_reports_its_own_error() {
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Ready));
+    assert!(matches!(app.status(), AppStatus::Ready));
     let [MessageBlock::Text(partial), MessageBlock::Notice(warning), MessageBlock::Notice(failure)] =
         app.transcript.messages()[1].blocks.as_slice()
     else {
@@ -2151,7 +2153,7 @@ fn allowance_warnings_in_later_turns_keep_older_notices() {
         can_user_purchase_credits: None,
         has_chargeable_saved_payment_method: None,
     };
-    app.status = AppStatus::Thinking;
+    app.seed_status(AppStatus::Thinking);
     app.push_message_tracked(user_msg("first"));
     app.push_message_tracked(assistant_msg(vec![]));
     app.bind_active_turn_assistant(1);
@@ -2165,7 +2167,7 @@ fn allowance_warnings_in_later_turns_keep_older_notices() {
     };
     assert!(first_notice_text.contains("Approaching rate limit"));
 
-    app.status = AppStatus::Thinking;
+    app.seed_status(AppStatus::Thinking);
     app.push_message_tracked(user_msg("second"));
     app.push_message_tracked(assistant_msg(vec![]));
     app.bind_active_turn_assistant(3);
@@ -2209,7 +2211,7 @@ fn notices_after_turn_completion_or_session_reset_append_distinct_blocks() {
         turn_complete(None),
         connected_event("claude"),
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("replacement"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -2223,7 +2225,7 @@ fn notices_after_turn_completion_or_session_reset_append_distinct_blocks() {
         },
     ] {
         let mut app = make_test_app();
-        app.status = AppStatus::Thinking;
+        app.seed_status(AppStatus::Thinking);
         app.push_message_tracked(user_msg("hello"));
         // Standalone notices can arrive before an assistant response starts.
         handle_client_event(
@@ -2303,7 +2305,7 @@ fn turn_error_after_cancel_shows_interrupted_hint_instead_of_error_block() {
     let mut app = make_test_app();
     app.push_message_tracked(user_msg("build app"));
 
-    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged { target: None });
+    app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged);
     assert!(app.turn.interrupt.is_some());
 
     handle_client_event(
@@ -2318,7 +2320,7 @@ fn turn_error_after_cancel_shows_interrupted_hint_instead_of_error_block() {
     );
 
     assert!(app.turn.interrupt.is_none());
-    assert!(matches!(app.status, AppStatus::Ready));
+    assert!(matches!(app.status(), AppStatus::Ready));
 
     let Some(last) = app.transcript.messages().last() else {
         panic!("expected interruption hint message");
@@ -2629,7 +2631,7 @@ fn configured_undo_and_redo_restore_textarea_history() {
     ];
     for (undo, undo_modifiers, redo, redo_modifiers) in aliases {
         let mut app = make_test_app();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("hello world");
         handle_terminal_event(
             &mut app,
@@ -3003,7 +3005,7 @@ fn update_result_persists_across_session_resets_without_notice() {
     for event in [
         connected_event("claude-updated"),
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("replacement"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -3177,7 +3179,7 @@ fn control_keys_do_not_answer_pending_permissions() {
         (KeyEvent::new(KeyCode::Char('\u{19}'), KeyModifiers::NONE), true),
     ] {
         let mut app = make_test_app();
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         let (connection, mut commands) = crate::agent::client::AgentConnection::test_channel();
         app.session_runtime.conn = Some(std::rc::Rc::new(connection));
         let tool_id = "permission-control";
@@ -3287,7 +3289,7 @@ fn permission_ctrl_n_does_not_bypass_mention_focus() {
 #[test]
 fn second_esc_after_permission_rejection_requests_turn_cancel() {
     let (mut app, mut rx) = app_with_bridge_connection();
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     app.session_runtime.session_id = Some(model::SessionId::new("session-1"));
     let mut response_rx = attach_pending_permission(
         &mut app,
@@ -3323,7 +3325,7 @@ fn second_esc_after_permission_rejection_requests_turn_cancel() {
 #[test]
 fn connecting_state_allows_drafting_but_blocks_submission() {
     let mut app = make_test_app();
-    app.status = AppStatus::Connecting;
+    app.seed_status(AppStatus::Connecting);
     app.input.set_text("seed");
 
     handle_terminal_event(
@@ -3349,7 +3351,7 @@ fn quit_keys_request_shutdown_in_supported_statuses() {
         (AppStatus::Error, 'c'),
     ] {
         let mut app = make_test_app();
-        app.status = status;
+        app.seed_status(status);
         handle_terminal_event(
             &mut app,
             Event::Key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL)),
@@ -3361,7 +3363,7 @@ fn quit_keys_request_shutdown_in_supported_statuses() {
 #[test]
 fn fullscreen_ctrl_c_returns_to_chat_without_stopping_active_turn() {
     let mut app = make_test_app();
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     app.session_runtime.prompt_suggestion = Some("Write focused tests".to_owned());
     app.surface_mode = SurfaceMode::Fullscreen(FullscreenView::Config);
     app.terminal_lifecycle =
@@ -3373,7 +3375,7 @@ fn fullscreen_ctrl_c_returns_to_chat_without_stopping_active_turn() {
     );
 
     assert_eq!(app.surface_mode, SurfaceMode::Chat);
-    assert_eq!(app.status, AppStatus::Running);
+    assert_eq!(app.status(), AppStatus::Running);
     assert_eq!(app.session_runtime.prompt_suggestion.as_deref(), Some("Write focused tests"));
     assert!(!app.shutdown_requested());
     assert!(app.turn.interrupt.is_none());
@@ -3448,7 +3450,7 @@ fn terminal_event_outcome_carries_runtime_command() {
     #[cfg(unix)]
     {
         let mut app = make_test_app();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("edited draft");
         handle_terminal_event(
             &mut app,
@@ -3470,7 +3472,7 @@ fn terminal_event_outcome_carries_runtime_command() {
 #[test]
 fn error_state_blocks_input_shortcuts() {
     let mut app = make_test_app();
-    app.status = AppStatus::Error;
+    app.seed_status(AppStatus::Error);
     app.input.set_text("seed");
     app.pending_submit = None;
 
@@ -3498,7 +3500,7 @@ fn blocked_surfaces_ignore_paste_without_changing_the_draft() {
         (AppStatus::Ready, SurfaceMode::Chat, false),
     ] {
         let mut app = make_test_app();
-        app.status = status;
+        app.seed_status(status);
         app.surface_mode = surface;
         app.input.set_text("unfinished draft");
         handle_terminal_event(&mut app, Event::Paste("pasted payload".into()));
@@ -3548,7 +3550,7 @@ fn conpty_release_only_accent_survives_input_and_prompt_dispatch() {
     let mut app = make_test_app();
     let (connection, mut commands) = crate::agent::client::AgentConnection::test_channel();
     app.session_runtime.conn = Some(Rc::new(connection));
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     for (ch, kind) in [
         ('e', KeyEventKind::Press),
         ('e', KeyEventKind::Release),
@@ -3707,7 +3709,7 @@ fn api_retry_updates_single_warning_notice() {
         assert!(notice.text.text.contains("250ms"));
         assert!(!notice.text.text.contains("HTTP"));
         assert!(!notice.text.text.contains("2/4"));
-        assert_ne!(app.status, AppStatus::Error);
+        assert_ne!(app.status(), AppStatus::Error);
         assert!(commands.try_recv().is_err(), "retry must not submit another prompt");
     }
 }
@@ -3825,7 +3827,7 @@ fn conversation_reset_mounts_a_fresh_transcript_without_dropping_session_invento
             session_id: "test-session".to_owned(),
             kind: crate::app::config::PendingSessionTitleChangeKind::Generate,
         });
-    app.session_runtime.session_title = Some("Old conversation name".to_owned());
+    app.apply_session_title(Some("Old conversation name".to_owned()));
 
     handle_client_event(
         &mut app,
@@ -3865,8 +3867,8 @@ fn conversation_reset_mounts_a_fresh_transcript_without_dropping_session_invento
     assert!(app.config.pending_session_title_change.is_none());
     // A reset drops the shown name with the conversation; the bridge sends
     // the title the session reports after it.
-    assert_eq!(app.session_runtime.session_title, None);
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.active_session_custom_title(), None);
+    assert_eq!(app.status(), AppStatus::Ready);
 }
 
 #[test]
@@ -3881,6 +3883,31 @@ fn prompt_suggestion_tab_accepts_empty_input() {
 }
 
 #[test]
+fn sdk_idle_during_compaction_releases_only_sdk_activity() {
+    let mut app = make_test_app();
+    for update in [
+        model::SessionUpdate::RuntimeSessionStateUpdate(model::RuntimeSessionState::Running),
+        model::SessionUpdate::CompactionUpdate(model::CompactionUpdate::Started),
+        model::SessionUpdate::RuntimeSessionStateUpdate(model::RuntimeSessionState::Idle),
+    ] {
+        handle_client_event(&mut app, session_update(update));
+    }
+    assert!(app.turn.compaction.is_active());
+    assert!(!app.idle_command_allowed());
+    handle_client_event(
+        &mut app,
+        session_update(model::SessionUpdate::CompactionUpdate(model::CompactionUpdate::Finished {
+            result: model::CompactionResult::Success,
+            error_code: None,
+            error: None,
+        })),
+    );
+    assert!(app.idle_command_allowed());
+    assert_eq!(app.status(), AppStatus::Ready);
+    assert!(app.activity_presentation(std::time::Instant::now()).is_none());
+}
+
+#[test]
 fn runtime_session_state_updates_status_with_guards() {
     let mut app = make_test_app();
     handle_client_event(
@@ -3889,20 +3916,17 @@ fn runtime_session_state_updates_status_with_guards() {
             model::RuntimeSessionState::Running,
         )),
     );
-    assert_eq!(
-        app.session_runtime.runtime_session_state,
-        Some(model::RuntimeSessionState::Running)
-    );
-    assert!(matches!(app.status, AppStatus::Running));
+    assert!(app.activity_presentation(std::time::Instant::now()).is_some());
+    assert!(matches!(app.status(), AppStatus::Running));
 
-    app.status = AppStatus::Error;
+    app.seed_status(AppStatus::Error);
     handle_client_event(
         &mut app,
         session_update(model::SessionUpdate::RuntimeSessionStateUpdate(
             model::RuntimeSessionState::Idle,
         )),
     );
-    assert!(matches!(app.status, AppStatus::Error));
+    assert!(matches!(app.status(), AppStatus::Error));
 }
 
 #[test]
@@ -3963,7 +3987,7 @@ fn clearing_the_composer_discards_held_input_and_allows_a_fresh_prompt() {
     for (prefix, typed) in [("old draft ", "ab"), ("old draft ", "abc"), ("", "ab"), ("", "abc")] {
         let clock = EventClock::new();
         let (mut app, mut commands) = app_with_bridge_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text(prefix);
         for ch in typed.chars() {
             press(&mut app, KeyCode::Char(ch));
@@ -4264,4 +4288,29 @@ fn spaced_file_completion_distinguishes_literal_paths_from_selected_matches() {
         assert!(app.pending_submit.is_none());
         assert!(commands.try_recv().is_err());
     }
+}
+
+#[test]
+fn send_now_receipt_cannot_interrupt_a_later_sdk_only_execution() {
+    let mut app = make_test_app();
+    app.seed_status(AppStatus::Ready);
+    app.observe_runtime(model::RuntimeSessionState::Running);
+    app.pending_user_messages
+        .try_push_sending(crate::app::PendingUserMessage::sending(
+            "waiting".into(),
+            crate::app::input::InputSnapshot::plain("next"),
+        ))
+        .unwrap();
+    let request = uuid::Uuid::new_v4();
+    app.pending_user_messages.request_send_now(request, &app.turn);
+    app.observe_runtime(model::RuntimeSessionState::Idle);
+    app.observe_runtime(model::RuntimeSessionState::Running);
+    super::turn::handle_queued_send_status(
+        &mut app,
+        "waiting",
+        Some(&request.to_string()),
+        crate::agent::types::QueuedSendStatus::Stopped,
+    );
+    assert!(app.can_cancel_turn());
+    assert!(!app.is_cancelling());
 }

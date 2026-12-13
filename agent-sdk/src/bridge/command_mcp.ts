@@ -1,5 +1,5 @@
 import type { BridgeCommand } from "../types.js";
-import { slashError } from "./events.js";
+import { emitMcpOperationError, slashError, writeEvent } from "./events.js";
 import {
   handleMcpAuthenticateCommand,
   handleMcpClearAuthCommand,
@@ -28,7 +28,28 @@ type McpCommand = Extract<
 export async function handleMcpCommand(command: McpCommand, requestId?: string): Promise<void> {
   const session = sessionById(command.session_id);
   if (!session) {
-    slashError(command.session_id, `unknown session: ${command.session_id}`, requestId);
+    const message = `unknown session: ${command.session_id}`;
+    if (command.command === "mcp_status") {
+      writeEvent(
+        {
+          event: "mcp_snapshot",
+          session_id: command.session_id,
+          source: "mcp_status",
+          servers: [],
+          auth_capabilities: {
+            authenticate: false,
+            clear_auth: false,
+            submit_oauth_callback_url: false,
+          },
+          error: message,
+        },
+        requestId,
+      );
+    } else if (command.command === "mcp_set_servers") {
+      emitMcpOperationError(command.session_id, { operation: "set-servers", message }, requestId);
+    } else {
+      slashError(command.session_id, message, requestId);
+    }
     return;
   }
   switch (command.command) {

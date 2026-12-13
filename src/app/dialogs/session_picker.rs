@@ -3,10 +3,11 @@
 use crate::app::connect::{begin_resume_session, start_session_after_startup_picker};
 use crate::app::events::push_system_message_with_severity;
 use crate::app::view;
-use crate::app::{App, AppStatus, RecentSessionInfo, SessionPickerState, SystemSeverity};
+use crate::app::{App, RecentSessionInfo, SessionPickerState, SystemSeverity};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(crate) fn open(app: &mut App) {
+    app.sdk_inventory.clear_rewind_targets();
     app.session_picker = SessionPickerState {
         listing_error: app.session_picker.listing_error.take(),
         ..Default::default()
@@ -58,10 +59,10 @@ pub(crate) fn reconcile_selection(app: &mut App, previous_id: Option<&str>) {
     app.session_picker.scroll_offset = app.session_picker.scroll_offset.min(selected);
 
     if app
-        .session_picker
-        .turn_session_id
-        .as_ref()
-        .is_some_and(|id| !app.recent_sessions.iter().any(|session| &session.session_id == id))
+        .sdk_inventory
+        .rewind
+        .picker_session()
+        .is_some_and(|id| !app.recent_sessions.iter().any(|session| session.session_id == id))
     {
         close_turn_selection(app);
     }
@@ -89,7 +90,7 @@ pub(crate) fn start_first_session(app: &mut App) {
 }
 
 pub(crate) fn picker_turn_count(app: &App) -> usize {
-    app.sdk_inventory.rewind_targets.len()
+    app.sdk_inventory.rewind.targets().len()
 }
 
 fn edit_query(app: &mut App, edit: impl FnOnce(&mut String)) {
@@ -101,7 +102,7 @@ fn edit_query(app: &mut App, edit: impl FnOnce(&mut String)) {
 }
 
 pub(crate) fn paste_search(app: &mut App, text: &str) -> bool {
-    if startup_picker_is_loading(app) || app.session_picker.turn_session_id.is_some() {
+    if startup_picker_is_loading(app) || app.sdk_inventory.rewind.picker_session().is_some() {
         return false;
     }
     edit_query(app, |query| query.extend(text.chars().filter(|ch| !ch.is_control())));
@@ -118,7 +119,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    if app.session_picker.turn_session_id.is_some() {
+    if app.sdk_inventory.rewind.picker_session().is_some() {
         handle_turn_key(app, key);
         return;
     }
@@ -200,7 +201,7 @@ fn handle_turn_key(app: &mut App, key: KeyEvent) {
         close_turn_selection(app);
         return;
     }
-    if app.sdk_inventory.rewind_targets_in_flight {
+    if app.sdk_inventory.rewind.loading() {
         return;
     }
     let turn_count = picker_turn_count(app);
@@ -234,36 +235,23 @@ fn open_turn_selection(app: &mut App) {
         return;
     };
 
-    app.session_picker.turn_session_id = Some(session_id.clone());
     app.session_picker.reset_turn_navigation();
-    app.sdk_inventory.rewind_targets.clear();
-    app.sdk_inventory.rewind_targets_session_id = None;
-    app.sdk_inventory.rewind_targets_error = None;
-    app.sdk_inventory.rewind_targets_request_session_id =
-        Some(crate::agent::model::SessionId::new(session_id.clone()));
-    app.sdk_inventory.rewind_targets_in_flight = true;
-    if let Err(error) = conn.get_rewind_targets(session_id) {
-        close_turn_selection(app);
-        push_system_message_with_severity(
-            app,
-            Some(SystemSeverity::Error),
-            &format!("Failed to load session turns: {error}"),
-        );
-    }
+    app.sdk_inventory
+        .rewind
+        .request(&conn, crate::app::state::RewindSource::Picker(session_id.into()));
 }
 
 fn close_turn_selection(app: &mut App) {
-    app.session_picker.turn_session_id = None;
     app.session_picker.reset_turn_navigation();
     app.sdk_inventory.clear_rewind_targets();
 }
 
 fn activate_turn_selection(app: &mut App) {
-    let Some(session_id) = app.session_picker.turn_session_id.clone() else {
+    let Some(session_id) = app.sdk_inventory.rewind.picker_session().map(str::to_owned) else {
         return;
     };
     let Some(target) =
-        app.sdk_inventory.rewind_targets.get(app.session_picker.turn_selected).cloned()
+        app.sdk_inventory.rewind.targets().get(app.session_picker.turn_selected).cloned()
     else {
         return;
     };
@@ -281,11 +269,6 @@ fn resume_selection(app: &mut App, session_id: String, target: Option<String>) {
     let Some(conn) = app.session_runtime.conn.clone() else {
         return;
     };
-    let label = if target.is_some() {
-        "Forking before selected message...".to_owned()
-    } else {
-        format!("Resuming session {session_id}...")
-    };
     let action = if target.is_some() { "fork before selected message" } else { "resume session" };
     if let Err(error) = begin_resume_session(app, &conn, session_id, target) {
         let message = format!("Failed to {action}: {error}");
@@ -299,9 +282,6 @@ fn resume_selection(app: &mut App, session_id: String, target: Option<String>) {
     }
     app.session_picker.selection_error = None;
     app.startup.resolve_session_picker();
-    app.status = AppStatus::CommandPending;
-    app.turn.pending_command_label = Some(label);
-    app.turn.pending_command_ack = None;
     view::set_chat_surface(app);
 }
 
@@ -374,7 +354,7 @@ mod tests {
             assert!(!super::paste_search(&mut app, "ignored paste"));
             assert_eq!(app.session_picker.query, "First");
             assert_eq!(app.input.snapshot(), draft);
-            assert!(app.session_picker.turn_session_id.is_none());
+            assert!(app.sdk_inventory.rewind.picker_session().is_none());
             assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::SessionPicker));
             assert!(rx.try_recv().is_err());
             app.session_runtime.conn = Some(connection);
@@ -421,7 +401,7 @@ mod tests {
         expect_resume(&mut rx, "session-2");
         assert_eq!(app.pending_session_resume_id(), Some("session-2"));
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
-        assert!(matches!(app.status, AppStatus::CommandPending));
+        assert!(matches!(app.status(), AppStatus::CommandPending));
     }
 
     #[test]
@@ -432,8 +412,8 @@ mod tests {
 
         handle_key(&mut app, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
 
-        assert!(app.session_picker.turn_session_id.is_none());
-        assert!(!app.sdk_inventory.rewind_targets_in_flight);
+        assert!(app.sdk_inventory.rewind.picker_session().is_none());
+        assert!(!app.sdk_inventory.rewind.loading());
         assert!(rx.try_recv().is_err());
         assert_eq!(app.session_picker.query, " ");
     }
@@ -476,7 +456,7 @@ mod tests {
         }
         assert!(rx.try_recv().is_err());
         assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::SessionPicker));
-        assert!(app.session_picker.turn_session_id.is_none());
+        assert!(app.sdk_inventory.rewind.picker_session().is_none());
         handle_key(&mut app, KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(matches!(rx.try_recv().expect("resume after clearing search").command,
@@ -493,7 +473,7 @@ mod tests {
             assert!(!super::paste_search(&mut app, "ignored"));
             key(&mut app, back);
             deliver_targets(&mut app, "session-2", "STALE target");
-            assert!(app.session_picker.turn_session_id.is_none());
+            assert!(app.sdk_inventory.rewind.picker_session().is_none());
             assert_eq!(app.session_picker.query, "Second");
             assert_eq!(super::selected_session(&app).unwrap().session_id, "session-2");
             assert!(!picker_rows(&mut app).iter().any(|r| r.contains("STALE")));
@@ -504,7 +484,7 @@ mod tests {
             key(&mut app, KeyCode::Right);
             assert!(picker_rows(&mut app).iter().any(|r| r.contains("Fresh target")));
             key(&mut app, back);
-            assert!(app.session_picker.turn_session_id.is_some());
+            assert!(app.sdk_inventory.rewind.picker_session().is_some());
             key(&mut app, back);
             assert_eq!(super::selected_session(&app).unwrap().session_id, "session-2");
         }
@@ -613,9 +593,9 @@ mod tests {
         deliver_list(&mut app, &[("saved", "Saved session")]);
         for code in [KeyCode::Enter, KeyCode::Esc] {
             key(&mut app, code);
-            assert!(app.pending_session_resume.is_none());
+            assert!(app.pending_session_resume().is_none());
             assert!(!app.startup.launch_completed());
-            assert!(app.turn.pending_command_label.is_none());
+            assert!(app.displayed_pending_command_label().is_none());
             assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::SessionPicker));
             assert!(picker_rows(&mut app).iter().any(|row| row.contains("closed")));
         }
@@ -672,9 +652,11 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
     fn deliver_targets(app: &mut App, id: &str, text: &str) {
+        let request_id = crate::app::test_support::rewind_request(app);
         crate::app::events::handle_client_event(
             app,
             crate::agent::events::ClientEvent::RewindTargetsReceived {
+                request_id,
                 session_id: id.into(),
                 targets: vec![crate::agent::model::RewindTarget {
                     uuid: "chosen-user".into(),
@@ -741,11 +723,11 @@ mod tests {
         operation: &str,
     ) {
         assert_eq!(app.surface_mode, SurfaceMode::Chat);
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "session-1");
         assert_eq!(&app.input.snapshot(), draft);
-        assert!(app.pending_session_resume.is_none());
-        assert!(app.turn.pending_command_label.is_none());
+        assert!(app.pending_session_resume().is_none());
+        assert!(app.displayed_pending_command_label().is_none());
         assert!(app.transcript.messages().iter().any(|m| {
             m.blocks
                 .iter()
@@ -786,10 +768,12 @@ mod tests {
         key(&mut app, KeyCode::Right);
         assert_eq!(super::selected_session(&app).unwrap().session_id, "session-2");
         assert_eq!(app.session_picker.query, "Second");
-        assert!(app.session_picker.turn_session_id.is_none());
-        assert!(!app.sdk_inventory.rewind_targets_in_flight);
-        assert!(app.sdk_inventory.rewind_targets_request_session_id.is_none());
-        assert_error(&app, "load");
+        assert_eq!(app.sdk_inventory.rewind.picker_session(), Some("session-2"));
+        assert!(!app.sdk_inventory.rewind.loading());
+        assert!(picker_rows(&mut app).iter().any(|row| row.contains("closed")));
+        key(&mut app, KeyCode::Left);
+        assert!(app.sdk_inventory.rewind.picker_session().is_none());
+        assert_eq!(app.session_picker.query, "Second");
         let mut rx = attach(&mut app);
         request_history(&mut app, &mut rx, "session-2");
         deliver_targets(&mut app, "session-2", "Recovered target");
@@ -845,19 +829,21 @@ mod tests {
                 assert!(picker_rows(&mut app).iter().any(|r| r.contains("Inspected body")));
             }
             deliver_list(&mut app, &[("session-2", "Inspect"), ("session-3", "Remaining")]);
-            assert_eq!(app.session_picker.turn_session_id.as_deref(), Some("session-2"));
+            assert_eq!(app.sdk_inventory.rewind.picker_session(), Some("session-2"));
             if reading {
                 assert!(picker_rows(&mut app).iter().any(|r| r.contains("Inspected body")));
             }
             deliver_list(&mut app, &[("session-3", "Remaining")]);
-            assert!(app.session_picker.turn_session_id.is_none());
+            assert!(app.sdk_inventory.rewind.picker_session().is_none());
             assert_eq!(app.session_picker.query, "Inspect");
             assert_eq!(app.input.snapshot(), draft);
             assert!(super::selected_session(&app).is_none());
             deliver_targets(&mut app, "session-2", "STALE body");
+            let request_id = crate::app::test_support::rewind_request(&app);
             crate::app::events::handle_client_event(
                 &mut app,
                 crate::agent::events::ClientEvent::RewindTargetsReceived {
+                    request_id,
                     session_id: "session-2".into(),
                     targets: vec![],
                     error: Some("STALE failure".into()),

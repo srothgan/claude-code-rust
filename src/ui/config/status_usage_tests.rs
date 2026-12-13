@@ -106,11 +106,11 @@ fn usage_empty_loading_failure_and_received_empty_states_recover_truthfully() {
     };
     let idle = content(&mut app);
     assert!(idle.contains("No usage snapshot") && idle.contains("Press r"), "{idle}");
-    app.usage.in_flight = true;
+    app.usage.pending = Some(crate::app::UsageRequest::Host("new".into()));
     let loading = content(&mut app);
     assert!(loading.contains("Loading") && loading.contains("Waiting"), "{loading}");
     assert!(!loading.contains("No usage snapshot"));
-    app.usage.in_flight = false;
+    app.usage.pending = None;
     app.usage.last_error = Some("fixture account denied access".into());
     let failure = content(&mut app);
     assert!(failure.contains("Unable") && failure.contains("fixture account denied access"));
@@ -169,7 +169,13 @@ fn usage_precision_is_display_only_and_clears_on_refresh() {
         "seven_day_opus":{"utilization":22,"utilization_precise":123},
         "model_scoped":[{"display_name":"Fable","utilization":0,"utilization_precise":0}]
     });
-    apply_structured_sdk_result(&mut app, Some(serde_json::from_value(raw).unwrap()), None);
+    app.usage.pending = Some(crate::app::UsageRequest::Sdk("test".into()));
+    apply_structured_sdk_result(
+        &mut app,
+        "test".into(),
+        Some(serde_json::from_value(raw).unwrap()),
+        None,
+    );
     for width in [40, 100] {
         let buffer = shell(&mut app, width, 40);
         let rendered = rows(&buffer);
@@ -242,11 +248,11 @@ fn usage_windows_gauges_credit_relationship_and_failure_stay_in_their_regions() 
                 "fixture refresh connection refused"
             );
             app.usage.last_error = None;
-            app.usage.in_flight = true;
+            app.usage.pending = Some(crate::app::UsageRequest::Host("new".into()));
             let refreshing = rows(&shell(&mut app, width, 40));
             assert_eq!(card(&refreshing, "Extra credits"), "99.99 of 100.00 EUR used");
             assert!(!refreshing.iter().any(|row| row.contains("refused")));
-            app.usage.in_flight = false;
+            app.usage.pending = None;
         }
     }
 }

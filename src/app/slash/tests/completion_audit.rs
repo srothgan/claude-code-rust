@@ -185,7 +185,7 @@ fn ultracode_validation_preserves_existing_content_and_never_dispatches_invalid_
         );
         assert!(matches!(rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
         assert!(matches!(app.surface_mode, crate::app::SurfaceMode::Chat));
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
     }
     let app = App::test_default();
     assert!(values(&supported_command_candidates(&app)).contains("/ultracode"));
@@ -366,8 +366,10 @@ fn effort_choices_follow_supported_subsets_and_always_offer_reset() {
 fn rewind_menu_fetches_once_for_the_active_session_then_completes_the_matching_target() {
     use crate::agent::{events::ClientEvent, wire::BridgeCommand};
     let (mut app, mut rx) = crate::app::test_support::app_with_connection();
-    app.sdk_inventory.rewind_targets_session_id = Some(model::SessionId::new("old-session"));
-    app.sdk_inventory.rewind_targets = vec![target("stale-target", "STALE_ONLY")];
+    app.sdk_inventory.rewind = crate::app::state::RewindInventory::Loaded {
+        session: crate::app::state::RewindSource::Slash(model::SessionId::new("old-session")),
+        targets: vec![target("stale-target", "STALE_ONLY")],
+    };
     draft(&mut app, "/rewind ", 0, 8);
     for _ in 0..3 {
         sync_with_cursor(&mut app);
@@ -378,9 +380,11 @@ fn rewind_menu_fetches_once_for_the_active_session_then_completes_the_matching_t
     assert!(rx.try_recv().is_err(), "repeated synchronization must not duplicate the request");
     assert!(app.slash.visible().expect("loading menu").candidates.is_empty());
     assert!(menu_region(&app).iter().any(|r| r.contains("Loading") && r.contains("messages")));
+    let request_id = crate::app::test_support::rewind_request(&app);
     crate::app::handle_client_event(
         &mut app,
         ClientEvent::RewindTargetsReceived {
+            request_id,
             session_id: "old-session".into(),
             targets: vec![target("wrong-target", "WRONG_ONLY")],
             error: None,
@@ -390,9 +394,11 @@ fn rewind_menu_fetches_once_for_the_active_session_then_completes_the_matching_t
     assert!(
         menu_region(&app).iter().all(|r| !r.contains("WRONG_ONLY") && !r.contains("STALE_ONLY"))
     );
+    let request_id = crate::app::test_support::rewind_request(&app);
     crate::app::handle_client_event(
         &mut app,
         ClientEvent::RewindTargetsReceived {
+            request_id,
             session_id: "session-1".into(),
             targets: vec![target("current-target", "CURRENT_ONLY")],
             error: None,
@@ -435,9 +441,11 @@ fn rewind_menu_distinguishes_loading_empty_history_and_filtered_empty_results() 
             matches!(rx.try_recv().expect("request before response").command, BridgeCommand::GetRewindTargets { session_id } if session_id == "session-1")
         );
         if state != "loading" {
+            let request_id = crate::app::test_support::rewind_request(&app);
             crate::app::handle_client_event(
                 &mut app,
                 ClientEvent::RewindTargetsReceived {
+                    request_id,
                     session_id: "session-1".into(),
                     targets: if state == "filtered" {
                         vec![target("current-target", "CURRENT_ONLY")]

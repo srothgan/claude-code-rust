@@ -3,9 +3,9 @@ use crate::agent::model;
 use crate::agent::model::PermissionOptionKind;
 use crate::app::App;
 use crate::app::inline_interactions::{
-    clear_inline_interaction_focus, focus_next_inline_interaction, focused_interaction,
-    focused_interaction_dirty_idx, focused_interaction_is_active, get_focused_interaction_tc,
-    handle_interaction_focus_cycle, invalidate_if_changed, normalize_pending_interaction_queue,
+    clear_inline_interaction_focus, cycle_interaction_focus, focus_next_inline_interaction,
+    focused_interaction, focused_interaction_dirty_idx, focused_interaction_is_active,
+    get_focused_interaction_tc, invalidate_if_changed, normalize_pending_interaction_queue,
     pop_next_valid_interaction_id,
 };
 use crate::app::input::keymap::InteractionAction;
@@ -88,13 +88,25 @@ pub(in crate::app) fn execute_permission_action(
     }
 }
 
+impl App {
+    pub(crate) fn can_switch_permission_request(&self) -> bool {
+        self.pending_interaction_ids.len() > 1
+            && focused_permission(self).is_some_and(|permission| permission.focused)
+            && !focused_permission_is_plan_approval(self)
+    }
+}
+
 fn handle_permission_vertical_focus_cycle(app: &mut App, key: KeyEvent) -> Option<KeyOutcome> {
     if !matches!(key.code, KeyCode::Up | KeyCode::Down) || focused_permission_is_plan_approval(app)
     {
         return None;
     }
 
-    handle_interaction_focus_cycle(app, key, true, false).map(|_consumed| KeyOutcome::Handled(true))
+    let switch = app.can_switch_permission_request();
+    if switch {
+        cycle_interaction_focus(app, key.code == KeyCode::Down);
+    }
+    Some(KeyOutcome::Handled(switch))
 }
 
 fn move_permission_option_left(app: &mut App) {
@@ -362,7 +374,7 @@ mod tests {
             app_with_connection, assert_pending, assert_permission_response, press,
         };
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         app.push_message_tracked(ChatMessage::new(
             MessageRole::User,
             vec![MessageBlock::Text(crate::app::TextBlock::from_complete("preserved transcript"))],
@@ -415,7 +427,7 @@ mod tests {
             (false, vec![KeyCode::Esc], "first-deny"),
         ] {
             let (mut app, mut commands) = app_with_connection();
-            app.status = AppStatus::Running;
+            app.seed_status(AppStatus::Running);
             let mut first = admitted_permission(&mut app, "first", plan);
             let mut second = admitted_permission(&mut app, "second", false);
             app.input.set_text("keep draft");

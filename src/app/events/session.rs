@@ -2,103 +2,18 @@
 use super::super::connect::take_connection_slot;
 use super::super::connect::{SessionStartReason, start_new_session};
 use super::super::state::RecentSessionInfo;
-use super::super::{App, AppStatus, LoginHint, SystemSeverity};
+use super::super::{App, LoginHint, SystemSeverity};
 use super::push_system_message_with_severity;
-use super::session_reset::{ChatResetKind, load_resume_history, reset_for_new_session};
 use crate::agent::client::AgentConnection;
 use crate::agent::events::ServiceStatusSeverity;
 use crate::agent::model;
+#[cfg(test)]
+use crate::app::AppStatus;
 use crate::support::error::AppError;
 use std::rc::Rc;
 
 const TURN_ERROR_INPUT_LOCK_HINT: &str =
     "Input disabled after an error. Press Ctrl+Q to quit and try again.";
-
-pub(super) struct SessionReplacedEventData {
-    pub session_id: model::SessionId,
-    pub cwd: String,
-    pub current_model: model::CurrentModel,
-    pub available_models: Vec<model::AvailableModel>,
-    pub mode: Option<super::super::ModeState>,
-    pub fast_mode_state: model::FastModeState,
-    pub fast_mode_disabled_reason: Option<String>,
-    pub ultracode: Option<model::UltracodeState>,
-    pub history_updates: Vec<model::SessionUpdate>,
-    pub restored_input: Option<String>,
-}
-
-pub(super) struct ConnectedEventData {
-    pub session_id: model::SessionId,
-    pub cwd: String,
-    pub current_model: model::CurrentModel,
-    pub available_models: Vec<model::AvailableModel>,
-    pub mode: Option<super::super::ModeState>,
-    pub fast_mode_state: model::FastModeState,
-    pub fast_mode_disabled_reason: Option<String>,
-    pub ultracode: Option<model::UltracodeState>,
-    pub history_updates: Vec<model::SessionUpdate>,
-}
-
-pub(super) fn handle_connected_client_event(app: &mut App, event: ConnectedEventData) {
-    let ConnectedEventData {
-        session_id,
-        cwd,
-        current_model,
-        available_models,
-        mode,
-        fast_mode_state,
-        fast_mode_disabled_reason,
-        ultracode,
-        history_updates,
-    } = event;
-    let session_id_for_log = session_id.to_string();
-    let history_update_count = history_updates.len();
-    let available_model_count = available_models.len();
-    if let Some(slot) = take_connection_slot() {
-        app.session_runtime.conn = Some(slot.conn);
-    }
-    app.startup.mark_connected(crate::app::input_event_now());
-    apply_session_cwd(app, cwd);
-    reset_for_new_session(
-        app,
-        session_id,
-        current_model,
-        mode,
-        model::FastModeSnapshot::new(fast_mode_state, fast_mode_disabled_reason),
-        ChatResetKind::InitialConnection,
-    );
-    app.sdk_inventory.available_models = available_models;
-    app.session_runtime.ultracode = ultracode;
-    app.sync_welcome_snapshot();
-    if !history_updates.is_empty() {
-        load_resume_history(app, &history_updates);
-        // The loaded transcript goes through the capped replay; the shell output above
-        // the app stays in scrollback.
-        app.request_chat_history_replay_rebuild();
-    }
-    maybe_emit_fast_mode_disabled_notice(app, None);
-    clear_pending_command(app);
-    app.clear_pending_session_resume();
-    crate::app::input::file_index::restart(app);
-    app.rebuild_chat_focus_from_state();
-    crate::app::config::refresh_runtime_tabs_for_session_change(app);
-    maybe_open_startup_session_picker(app);
-    // A picker launch connects only after its choice, so its first connection completes it.
-    if !app.startup.session_picker_requested() || app.startup.session_picker_resolved() {
-        app.startup.complete_launch();
-    }
-    tracing::info!(
-        target: crate::logging::targets::APP_SESSION,
-        event_name = "session_connected",
-        message = "session connected and applied",
-        outcome = "success",
-        session_id = %session_id_for_log,
-        cwd = %app.cwd_raw,
-        current_model = ?app.session_runtime.current_model.as_ref().map(|model| model.resolved_id.clone()),
-        history_update_count,
-        available_model_count,
-    );
-}
 
 pub(super) fn handle_session_listing(
     app: &mut App,
@@ -138,6 +53,7 @@ fn replace_recent_sessions(app: &mut App, sessions: Vec<crate::agent::types::Ses
             first_prompt: entry.first_prompt,
         })
         .collect();
+    app.project_active_title();
     crate::app::dialogs::session_picker::reconcile_selection(app, selected_session_id.as_deref());
     tracing::info!(
         target: crate::logging::targets::APP_SESSION,
@@ -155,20 +71,11 @@ pub(super) fn handle_auth_required_event(
 ) {
     super::turn::recover_all_pending_user_messages(app);
     let method_name_for_log = method_name.clone();
-    clear_pending_command(app);
-    app.status = AppStatus::Ready;
-    app.clear_pending_session_resume();
+    app.availability = crate::app::state::Availability::Ready;
     app.session_runtime.login_hint = Some(LoginHint { method_name, method_description });
-    app.bump_session_scope_epoch();
     app.clear_session_runtime_identity();
-    super::compaction::reset(app);
-    app.turn.clear_cancel_state();
-    app.session_runtime.account_info = None;
-    app.mcp = super::super::McpState::default();
-    app.config.pending_session_title_change = None;
-    crate::app::usage::reset_for_session_change(app);
     app.finalize_session_runtime_artifacts(model::ToolCallStatus::Failed);
-    app.turn.reset_for_new_session();
+    app.turn = crate::app::state::TurnState::default();
     tracing::warn!(
         target: crate::logging::targets::APP_AUTH,
         event_name = "auth_required_detected",
@@ -180,19 +87,10 @@ pub(super) fn handle_auth_required_event(
 
 pub(super) fn handle_connection_failed_event(app: &mut App, msg: &str) {
     super::turn::recover_all_pending_user_messages(app);
-    app.bump_session_scope_epoch();
     app.clear_session_runtime_identity();
-    super::compaction::reset(app);
-    app.turn.clear_cancel_state();
-    app.session_runtime.account_info = None;
-    app.mcp = super::super::McpState::default();
-    app.config.pending_session_title_change = None;
-    crate::app::usage::reset_for_session_change(app);
-    app.clear_pending_session_resume();
     app.finalize_session_runtime_artifacts(model::ToolCallStatus::Failed);
-    app.pending_submit = None;
-    app.status = AppStatus::Error;
-    app.turn.reset_for_new_session();
+    app.availability = crate::app::state::Availability::Error;
+    app.turn = crate::app::state::TurnState::default();
     push_connection_error_message(app, msg);
     tracing::error!(
         target: crate::logging::targets::APP_SESSION,
@@ -374,10 +272,6 @@ pub(super) fn handle_session_title_result(
 
 pub(super) fn handle_slash_command_error_event(app: &mut App, msg: &str) {
     super::notices::emit_system_notice(app, SystemSeverity::Error, msg);
-    // Resume and export report failures through their own request-scoped events.
-    if app.pending_session_resume.is_none() && app.history_export.is_none() {
-        clear_pending_command(app);
-    }
 }
 
 pub(super) fn handle_session_resume_failed_event(
@@ -401,8 +295,7 @@ pub(super) fn handle_session_resume_failed_event(
     }
 
     super::notices::emit_system_notice(app, SystemSeverity::Error, message);
-    clear_pending_command(app);
-    app.clear_pending_session_resume();
+    app.pending_command = None;
     if app.session_runtime.session_id.is_none() && !app.startup.launch_completed() {
         if let Some(slot) = take_connection_slot() {
             app.session_runtime.conn = Some(slot.conn);
@@ -422,8 +315,6 @@ pub(super) fn handle_session_resume_failed_event(
 
 pub(super) fn handle_auth_completed_event(app: &mut App, conn: &Rc<AgentConnection>) {
     app.session_runtime.login_hint = None;
-    app.turn.pending_command_label = Some("Starting session...".to_owned());
-    app.turn.pending_command_ack = None;
     push_system_message_with_severity(
         app,
         Some(SystemSeverity::Info),
@@ -445,7 +336,7 @@ pub(super) fn handle_auth_completed_event(app: &mut App, conn: &Rc<AgentConnecti
             outcome = "failure",
             error_message = %e,
         );
-        clear_pending_command(app);
+        app.pending_command = None;
         push_system_message_with_severity(
             app,
             Some(SystemSeverity::Error),
@@ -457,12 +348,7 @@ pub(super) fn handle_auth_completed_event(app: &mut App, conn: &Rc<AgentConnecti
 pub(super) fn handle_logout_completed_event(app: &mut App) {
     // Clear the session and start a new one. The bridge now checks auth
     // during initialization and will fire AuthRequired immediately.
-    app.bump_session_scope_epoch();
     app.clear_session_runtime_identity();
-    app.session_runtime.account_info = None;
-    app.mcp = super::super::McpState::default();
-    app.config.pending_session_title_change = None;
-    crate::app::usage::reset_for_session_change(app);
     app.request_chat_visible_rebuild();
     tracing::info!(
         target: crate::logging::targets::APP_AUTH,
@@ -472,8 +358,6 @@ pub(super) fn handle_logout_completed_event(app: &mut App) {
     );
 
     if let Some(conn) = app.session_runtime.conn.clone() {
-        app.turn.pending_command_label = Some("Starting session...".to_owned());
-        app.turn.pending_command_ack = None;
         if let Err(e) = start_new_session(app, &conn, SessionStartReason::Logout) {
             tracing::error!(
                 target: crate::logging::targets::APP_AUTH,
@@ -482,7 +366,6 @@ pub(super) fn handle_logout_completed_event(app: &mut App) {
                 outcome = "failure",
                 error_message = %e,
             );
-            clear_pending_command(app);
             push_system_message_with_severity(
                 app,
                 Some(SystemSeverity::Error),
@@ -497,71 +380,12 @@ pub(super) fn handle_logout_completed_event(app: &mut App) {
             outcome = "blocked",
             reason = "missing_connection",
         );
-        clear_pending_command(app);
         push_system_message_with_severity(
             app,
             Some(SystemSeverity::Warning),
             "Logged out, but no connection available to start a new session.",
         );
     }
-}
-
-pub(super) fn handle_session_replaced_event(app: &mut App, event: SessionReplacedEventData) {
-    let SessionReplacedEventData {
-        session_id,
-        cwd,
-        current_model,
-        available_models,
-        mode,
-        fast_mode_state,
-        fast_mode_disabled_reason,
-        ultracode,
-        history_updates,
-        restored_input,
-    } = event;
-    let session_id_for_log = session_id.to_string();
-    let history_update_count = history_updates.len();
-    let available_model_count = available_models.len();
-    super::compaction::reset(app);
-    apply_session_cwd(app, cwd);
-    app.sdk_inventory.available_models = available_models;
-    reset_for_new_session(
-        app,
-        session_id,
-        current_model,
-        mode,
-        model::FastModeSnapshot::new(fast_mode_state, fast_mode_disabled_reason),
-        ChatResetKind::Replacement,
-    );
-    app.session_runtime.ultracode = ultracode;
-    app.sync_welcome_snapshot();
-    if !history_updates.is_empty() {
-        load_resume_history(app, &history_updates);
-    }
-    maybe_emit_fast_mode_disabled_notice(app, None);
-    clear_pending_command(app);
-    if let Some(restored_input) = restored_input.as_deref() {
-        app.input.set_text(restored_input);
-    }
-    app.clear_pending_session_resume();
-    crate::app::input::file_index::restart(app);
-    crate::app::config::refresh_runtime_tabs_for_session_change(app);
-    // After session replacement, terminal scrollback is stale. Rebuild from
-    // app.transcript.messages(), which was rebuilt only from bridge-reported session history.
-    app.request_chat_purge_replay_rebuild(crate::app::ChatPurgeReplayOptions::session_replacement());
-    app.startup.complete_launch();
-    tracing::info!(
-        target: crate::logging::targets::APP_SESSION,
-        event_name = "session_replaced",
-        message = "replacement session applied",
-        outcome = "success",
-        session_id = %session_id_for_log,
-        cwd = %app.cwd_raw,
-        current_model = ?app.session_runtime.current_model.as_ref().map(|model| model.resolved_id.clone()),
-        history_update_count,
-        available_model_count,
-        restored_input = restored_input.is_some(),
-    );
 }
 
 pub(crate) fn maybe_emit_fast_mode_disabled_notice(app: &mut App, previous_reason: Option<&str>) {
@@ -604,20 +428,6 @@ fn fast_mode_disabled_message(reason: &str) -> &'static str {
 }
 
 pub(super) fn handle_rewind_result_event(app: &mut App, result: &model::RewindResult) {
-    if app.session_runtime.session_id.as_ref().map(ToString::to_string).as_deref()
-        != Some(result.session_id.as_str())
-    {
-        tracing::debug!(
-            target: crate::logging::targets::APP_SESSION,
-            event_name = "rewind_result_dropped",
-            message = "rewind result dropped for a stale session",
-            outcome = "dropped",
-            session_id = %result.session_id,
-            reason = "stale_session",
-        );
-        return;
-    }
-
     let skipped_links =
         result.file_result.as_ref().and_then(|file_result| file_result.skipped_links);
     let severity = match result.status {
@@ -631,7 +441,6 @@ pub(super) fn handle_rewind_result_event(app: &mut App, result: &model::RewindRe
     };
     let message = rewind_result_message(result);
     super::notices::emit_system_notice(app, severity, &message);
-    clear_pending_command(app);
 }
 
 fn rewind_result_message(result: &model::RewindResult) -> String {
@@ -708,39 +517,17 @@ pub(super) fn handle_service_status_event(
 
 pub(super) fn handle_fatal_error_event(app: &mut App, error: AppError) {
     app.finalize_session_runtime_artifacts(model::ToolCallStatus::Failed);
-    app.turn.reset_for_new_session();
+    app.turn = crate::app::state::TurnState::default();
+    app.pending_command = None;
     app.exit_error = Some(error);
     app.request_shutdown();
-    app.status = AppStatus::Error;
+    app.availability = crate::app::state::Availability::Error;
     app.pending_submit = None;
-}
-
-/// Clear pending slash-command UI. Turn and session lifecycle handlers own non-command status.
-pub(super) fn clear_pending_command(app: &mut App) {
-    app.turn.pending_command_label = None;
-    app.turn.pending_command_ack = None;
-    if matches!(app.status, AppStatus::CommandPending) {
-        app.status = AppStatus::Ready;
-    }
 }
 
 fn push_connection_error_message(app: &mut App, error: &str) {
     let message = format!("Connection failed: {error}\n\n{TURN_ERROR_INPUT_LOCK_HINT}");
     push_system_message_with_severity(app, None, &message);
-}
-
-fn sync_welcome_cwd(app: &mut App) {
-    app.sync_welcome_snapshot();
-}
-
-pub(super) fn apply_session_cwd(app: &mut App, cwd_raw: String) {
-    app.cwd_raw = cwd_raw;
-    let home = app.settings_home_override.clone().or_else(dirs::home_dir);
-    app.cwd =
-        crate::app::platform::cwd::display(std::path::Path::new(&app.cwd_raw), home.as_deref());
-    app.sync_git_context();
-    sync_welcome_cwd(app);
-    app.reconcile_trust_state_from_preferences_and_cwd();
 }
 
 pub(crate) fn maybe_open_startup_session_picker(app: &mut App) {
@@ -842,7 +629,7 @@ mod tests {
                 &mut app,
                 crate::agent::events::ClientEvent::FatalError(AppError::BridgeSdkFailure),
             );
-            assert_eq!(app.status, AppStatus::Error);
+            assert_eq!(app.status(), AppStatus::Error);
             assert_eq!(app.exit_error, Some(AppError::BridgeSdkFailure));
             assert!(app.shutdown_requested());
             assert!(app.session_runtime.session_id.is_none());
@@ -955,6 +742,40 @@ mod tests {
     }
 
     #[test]
+    fn only_the_accepted_rewind_can_install_and_report_the_restored_session() {
+        use crate::agent::events::{ClientEvent, SessionOrigin};
+        use crate::app::test_support::*;
+        let (mut app, mut rx) = rewind_fixture();
+        begin_fixture_rewind(&mut app, &mut rx, "both");
+        let id = command_request(&app);
+        let dir = tempfile::tempdir().unwrap();
+        let replacement = |id: String| {
+            let mut event =
+                session_replacement("destination", dir.path(), vec![], Some("restored"));
+            let ClientEvent::SessionReplaced { origin, .. } = &mut event else { unreachable!() };
+            *origin = SessionOrigin::Command(id);
+            event
+        };
+        super::super::handle_client_event(&mut app, replacement("stale".into()));
+        assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "session-1");
+        super::super::handle_client_event(&mut app, replacement(id.clone()));
+        assert_eq!(app.input.text(), "restored");
+        let outcome = |request_id: String| {
+            let mut result = rewind_outcome(Some(2));
+            result.restore_mode = model::RewindRestoreMode::Both;
+            result.session_id = "destination".into();
+            ClientEvent::RewindResultReceived { request_id: Some(request_id), result }
+        };
+        super::super::handle_client_event(&mut app, outcome("stale".into()));
+        assert!(!app.composer_access().can_submit());
+        assert!(rewind_notices(&app).is_empty());
+        super::super::handle_client_event(&mut app, outcome(id.clone()));
+        super::super::handle_client_event(&mut app, outcome(id));
+        assert!(app.composer_access().can_submit());
+        assert_eq!(rewind_notices(&app).len(), 1);
+    }
+
+    #[test]
     fn rewind_outcomes_report_owned_totals_and_release_the_pending_command() {
         use crate::agent::events::ClientEvent;
         use crate::app::test_support::*;
@@ -964,16 +785,18 @@ mod tests {
             app.input.set_text("next unsent draft");
             let mut result = rewind_outcome(skipped);
             result.session_id = "stale-session".into();
+            let request_id = Some(crate::app::test_support::command_request(&app));
             super::super::handle_client_event(
                 &mut app,
-                ClientEvent::RewindResultReceived { result: result.clone() },
+                ClientEvent::RewindResultReceived { request_id, result: result.clone() },
             );
             assert!(!app.composer_access().can_submit());
             assert!(rewind_notices(&app).is_empty());
             result.session_id = "session-1".into();
+            let request_id = Some(crate::app::test_support::command_request(&app));
             super::super::handle_client_event(
                 &mut app,
-                ClientEvent::RewindResultReceived { result },
+                ClientEvent::RewindResultReceived { request_id, result },
             );
             let expected = if skipped.is_some_and(|v| v > 0) {
                 SystemSeverity::Warning
@@ -1069,14 +892,19 @@ mod tests {
         rx: &mut crate::agent::client::CommandReceiver,
         mode: &str,
     ) {
-        app.sdk_inventory.rewind_targets = vec![model::RewindTarget {
-            uuid: "target-user".into(),
-            first_text: "Target source".into(),
-            input_text: "Target source".into(),
-            index: 0,
-            previous_assistant_uuid: None,
-            resume_anchor_uuid: None,
-        }];
+        app.sdk_inventory.rewind = crate::app::state::RewindInventory::Loaded {
+            session: crate::app::state::RewindSource::Slash(
+                app.session_runtime.session_id.clone().unwrap(),
+            ),
+            targets: vec![model::RewindTarget {
+                uuid: "target-user".into(),
+                first_text: "Target source".into(),
+                input_text: "Target source".into(),
+                index: 0,
+                previous_assistant_uuid: None,
+                resume_anchor_uuid: None,
+            }],
+        };
         assert!(crate::app::slash::try_handle_submit(app, &format!("/rewind target-user {mode}")));
         let crate::agent::wire::BridgeCommand::Rewind {
             session_id,
@@ -1148,9 +976,10 @@ mod tests {
         result.status = model::RewindResultStatus::PartialFailure;
         result.session_id = "stale-session".into();
         result.message = Some("STALE partial failure".into());
+        let request_id = Some(crate::app::test_support::command_request(&app));
         super::super::handle_client_event(
             &mut app,
-            ClientEvent::RewindResultReceived { result: result.clone() },
+            ClientEvent::RewindResultReceived { request_id, result: result.clone() },
         );
         assert!(rewind_notices(&app).is_empty());
         assert!(!app.composer_access().can_submit());
@@ -1158,7 +987,11 @@ mod tests {
         result.message = Some(
             "Code was restored, but conversation commit failed: fixture commit refused".into(),
         );
-        super::super::handle_client_event(&mut app, ClientEvent::RewindResultReceived { result });
+        let request_id = Some(crate::app::test_support::command_request(&app));
+        super::super::handle_client_event(
+            &mut app,
+            ClientEvent::RewindResultReceived { request_id, result },
+        );
         assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "session-1");
         assert_eq!(app.input.snapshot(), draft);
         assert_eq!(

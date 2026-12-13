@@ -587,12 +587,13 @@ impl AgentConnection {
         text: String,
         images: Vec<crate::app::platform::clipboard_image::ImageAttachment>,
     ) -> anyhow::Result<()> {
-        self.prompt_with_images_and_pastes(session_id, message_uuid, text, images, Vec::new())
+        self.prompt_with_images_and_pastes(session_id, None, message_uuid, text, images, Vec::new())
     }
 
     pub fn prompt_with_images_and_pastes(
         &self,
         session_id: String,
+        conversation_id: Option<String>,
         message_uuid: String,
         text: String,
         images: Vec<crate::app::platform::clipboard_image::ImageAttachment>,
@@ -625,7 +626,13 @@ impl AgentConnection {
 
         self.send(CommandEnvelope {
             request_id: None,
-            command: BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes },
+            command: BridgeCommand::Prompt {
+                session_id,
+                conversation_id,
+                message_uuid,
+                chunks,
+                inline_pastes,
+            },
         })
     }
 
@@ -669,18 +676,12 @@ impl AgentConnection {
         })
     }
 
-    pub fn set_mode(&self, session_id: String, mode: String) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::SetMode { session_id, mode },
-        })
+    pub fn set_mode(&self, session_id: String, mode: String) -> anyhow::Result<String> {
+        self.request(BridgeCommand::SetMode { session_id, mode })
     }
 
-    pub fn set_ultracode(&self, session_id: String, enabled: bool) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::SetUltracode { session_id, enabled },
-        })
+    pub fn set_ultracode(&self, session_id: String, enabled: bool) -> anyhow::Result<String> {
+        self.request(BridgeCommand::SetUltracode { session_id, enabled })
     }
 
     pub fn refresh_ultracode(&self, session_id: String) -> anyhow::Result<()> {
@@ -690,32 +691,24 @@ impl AgentConnection {
         })
     }
 
-    pub fn set_effort(&self, session_id: String, effort: Option<String>) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::SetEffort { session_id, effort },
-        })
+    pub fn set_effort(&self, session_id: String, effort: Option<String>) -> anyhow::Result<String> {
+        self.request(BridgeCommand::SetEffort { session_id, effort })
     }
 
-    pub fn set_thinking(&self, session_id: String, enabled: Option<bool>) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::SetThinking { session_id, enabled },
-        })
+    pub fn set_thinking(
+        &self,
+        session_id: String,
+        enabled: Option<bool>,
+    ) -> anyhow::Result<String> {
+        self.request(BridgeCommand::SetThinking { session_id, enabled })
     }
 
-    pub fn set_agent(&self, session_id: String, agent: Option<String>) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::SetAgent { session_id, agent },
-        })
+    pub fn set_agent(&self, session_id: String, agent: Option<String>) -> anyhow::Result<String> {
+        self.request(BridgeCommand::SetAgent { session_id, agent })
     }
 
-    pub fn set_fast_mode(&self, session_id: String, enabled: bool) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::SetFastMode { session_id, enabled },
-        })
+    pub fn set_fast_mode(&self, session_id: String, enabled: bool) -> anyhow::Result<String> {
+        self.request(BridgeCommand::SetFastMode { session_id, enabled })
     }
 
     pub fn generate_session_title(
@@ -740,11 +733,8 @@ impl AgentConnection {
         Ok(request_id)
     }
 
-    pub fn set_model(&self, session_id: String, model: String) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::SetModel { session_id, model },
-        })
+    pub fn set_model(&self, session_id: String, model: String) -> anyhow::Result<String> {
+        self.request(BridgeCommand::SetModel { session_id, model })
     }
 
     pub fn inspect_settings(
@@ -778,18 +768,12 @@ impl AgentConnection {
         })
     }
 
-    pub fn get_context_usage(&self, session_id: String) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::GetContextUsage { session_id },
-        })
+    pub fn get_context_usage(&self, session_id: String) -> anyhow::Result<String> {
+        self.request(BridgeCommand::GetContextUsage { session_id })
     }
 
-    pub fn get_usage(&self, session_id: String) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::GetUsage { session_id },
-        })
+    pub fn get_usage(&self, session_id: String) -> anyhow::Result<String> {
+        self.request(BridgeCommand::GetUsage { session_id })
     }
 
     pub fn list_subagents(&self, session_id: String) -> anyhow::Result<()> {
@@ -825,11 +809,8 @@ impl AgentConnection {
         })
     }
 
-    pub fn get_rewind_targets(&self, session_id: String) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::GetRewindTargets { session_id },
-        })
+    pub fn get_rewind_targets(&self, session_id: String) -> anyhow::Result<String> {
+        self.request(BridgeCommand::GetRewindTargets { session_id })
     }
 
     /// Request the complete saved history for /export; chunks come back under `request_id`.
@@ -850,15 +831,12 @@ impl AgentConnection {
         target_user_message_id: String,
         restore_mode: crate::agent::types::RewindRestoreMode,
         launch_settings: SessionLaunchSettings,
-    ) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::Rewind {
-                session_id,
-                target_user_message_id,
-                restore_mode,
-                launch_settings,
-            },
+    ) -> anyhow::Result<String> {
+        self.request(BridgeCommand::Rewind {
+            session_id,
+            target_user_message_id,
+            restore_mode,
+            launch_settings,
         })
     }
 
@@ -875,18 +853,12 @@ impl AgentConnection {
         })
     }
 
-    pub fn reload_skills_and_styles(&self, session_id: String) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::ReloadSkillsAndStyles { session_id },
-        })
+    pub fn reload_skills_and_styles(&self, session_id: String) -> anyhow::Result<String> {
+        self.request(BridgeCommand::ReloadSkillsAndStyles { session_id })
     }
 
-    pub fn get_mcp_snapshot(&self, session_id: String) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::GetMcpSnapshot { session_id },
-        })
+    pub fn get_mcp_snapshot(&self, session_id: String) -> anyhow::Result<String> {
+        self.request(BridgeCommand::GetMcpSnapshot { session_id })
     }
 
     pub async fn respond_to_elicitation(
@@ -974,11 +946,8 @@ impl AgentConnection {
         &self,
         session_id: String,
         servers: std::collections::BTreeMap<String, crate::agent::types::McpServerConfig>,
-    ) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::McpSetServers { session_id, servers },
-        })
+    ) -> anyhow::Result<String> {
+        self.request(BridgeCommand::McpSetServers { session_id, servers })
     }
 
     pub fn authenticate_mcp_server(
@@ -1016,11 +985,8 @@ impl AgentConnection {
         previous_session_id: Option<String>,
         cwd: String,
         launch_settings: SessionLaunchSettings,
-    ) -> anyhow::Result<()> {
-        self.send(CommandEnvelope {
-            request_id: None,
-            command: BridgeCommand::NewSession { previous_session_id, cwd, launch_settings },
-        })
+    ) -> anyhow::Result<String> {
+        self.request(BridgeCommand::NewSession { previous_session_id, cwd, launch_settings })
     }
 
     /// Start the first session of a bridge that has none, such as after the startup picker.
@@ -1076,6 +1042,12 @@ impl AgentConnection {
                 launch_settings,
             },
         })
+    }
+
+    fn request(&self, command: BridgeCommand) -> anyhow::Result<String> {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        self.send(CommandEnvelope { request_id: Some(request_id.clone()), command })?;
+        Ok(request_id)
     }
 
     fn send(&self, envelope: CommandEnvelope) -> anyhow::Result<()> {

@@ -34,7 +34,7 @@ fn fixture(root: &Path) -> (App, crate::agent::client::CommandReceiver) {
     // A fresh child cwd prevents another test or checkout from making it canonicalizable.
     assert!(!Path::new("project-a").exists());
     app.cwd_raw = "project-a".into();
-    app.session_runtime.session_title = Some("Live title".into());
+    app.apply_session_title(Some("Live title".into()));
     app.recent_sessions = vec![crate::app::RecentSessionInfo {
         session_id: "session-1".into(),
         summary: "Listed summary".into(),
@@ -126,6 +126,62 @@ fn generate(description: &str) -> BridgeCommand {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn late_rename_result_cannot_change_status_after_clear_or_replacement() {
+    use crate::app::test_support::{deliver_update, session_replacement};
+    let Some(root) =
+        child("late_rename_result_cannot_change_status_after_clear_or_replacement").await
+    else {
+        return;
+    };
+    save(&root, "project-a");
+    for destination in [None, Some("session-1"), Some("destination")] {
+        let (mut app, mut commands) = fixture(&root);
+        key(&mut app, KeyCode::Char('r'));
+        draft(&mut app, "Obsolete name");
+        key(&mut app, KeyCode::Enter);
+        let command = commands.try_recv().unwrap();
+        assert_eq!(command.command, rename("Obsolete name"));
+        let session = if let Some(destination) = destination {
+            crate::app::handle_client_event(
+                &mut app,
+                session_replacement(destination, &root, vec![], None),
+            );
+            destination
+        } else {
+            deliver_update(
+                &mut app,
+                SessionUpdate::ConversationReset {
+                    new_conversation_id: "after-clear".into(),
+                    trigger: Some("clear".into()),
+                    timestamp: None,
+                    user_message_uuid: None,
+                },
+            );
+            "session-1"
+        };
+        assert_eq!(name(&mut app), "(unnamed session)");
+        assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), session);
+        crate::app::handle_client_event(
+            &mut app,
+            ClientEvent::SessionUpdate {
+                session_id: session.into(),
+                update: SessionUpdate::SessionTitleUpdate(Some("Current name".into())),
+            },
+        );
+        crate::app::handle_client_event(
+            &mut app,
+            ClientEvent::SessionTitleResult {
+                session_id: "session-1".into(),
+                request_id: command.request_id.unwrap(),
+                error: Some("Obsolete rename failed".into()),
+            },
+        );
+        assert_eq!(name(&mut app), "Current name");
+        assert!(!rendered(&mut app).iter().any(|row| row.contains("Obsolete")));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn rename_trims_named_or_empty_drafts_and_waits_for_acknowledgement() {
     let Some(root) =
         child("rename_trims_named_or_empty_drafts_and_waits_for_acknowledgement").await
@@ -177,7 +233,7 @@ async fn rename_trims_named_or_empty_drafts_and_waits_for_acknowledgement() {
         acknowledge(&mut app, retry.request_id.unwrap(), expected);
         assert!(app.config.overlay.is_none());
         assert!(app.config.pending_session_title_change.is_none());
-        assert_eq!(app.session_runtime.session_title.as_deref(), expected);
+        assert_eq!(app.active_session_custom_title(), expected);
         assert_eq!(app.recent_sessions[0].custom_title.as_deref(), expected);
         assert_eq!(name(&mut app), expected.unwrap_or("(unnamed session)"));
         assert!(app.transcript.messages().is_empty());
@@ -193,7 +249,7 @@ async fn listed_unicode_draft_is_editable_inside_the_title_and_cancel_is_reusabl
     };
     save(&root, "project-a");
     let (mut app, mut commands) = fixture(&root);
-    app.session_runtime.session_title = None;
+    app.session_runtime.activate_session("session-1".into());
     app.recent_sessions[0].custom_title = Some("🦀中é".into());
     key(&mut app, KeyCode::Char('r'));
     assert!(app.config.session_rename_confirmable());
@@ -350,12 +406,15 @@ async fn generation_uses_live_listed_summary_then_prompt_and_recovers_from_empty
         (None, None, " ", None, None),
     ] {
         let (mut app, mut commands) = fixture(&root);
-        app.session_runtime.session_title = live.map(Into::into);
+        app.session_runtime.activate_session("session-1".into());
+        if let Some(value) = live {
+            app.apply_session_title(Some(value.into()));
+        }
         app.recent_sessions[0].custom_title = listed.map(Into::into);
         app.recent_sessions[0].summary = summary.into();
         app.recent_sessions[0].first_prompt = prompt.map(Into::into);
         key(&mut app, KeyCode::Char('g'));
-        assert_eq!(app.session_runtime.session_title.as_deref(), live);
+        assert_eq!(app.active_session_custom_title(), live.or(listed));
         assert_eq!(app.recent_sessions[0].custom_title.as_deref(), listed);
         if let Some(expected) = expected {
             assert_eq!(commands.try_recv().unwrap().command, generate(expected));
@@ -380,7 +439,7 @@ async fn status_name_follows_live_precedence_and_explicit_clearing() {
     };
     let (mut app, _commands) = fixture(&root);
     assert_eq!(name(&mut app), "Live title", "live title must beat the distinct listed title");
-    app.session_runtime.session_title = None;
+    app.session_runtime.activate_session("session-1".into());
     assert_eq!(name(&mut app), "Listed title");
     crate::app::handle_client_event(
         &mut app,
@@ -414,7 +473,7 @@ async fn usage_tab_activation_manual_refresh_and_sdk_result_share_one_lifecycle(
             let (mut app, mut commands) = fixture(&root);
             key(&mut app, KeyCode::Tab);
             assert_eq!(app.config.active_tab, ConfigTab::Usage);
-            assert!(app.usage.in_flight);
+            assert!(app.usage.pending.is_some());
             assert_eq!(
                 commands.try_recv().unwrap().command,
                 BridgeCommand::GetUsage { session_id: "session-1".into() }
@@ -425,6 +484,10 @@ async fn usage_tab_activation_manual_refresh_and_sdk_result_share_one_lifecycle(
                 crate::app::handle_client_event(
                     app,
                     ClientEvent::StructuredUsageReceived {
+                        request_id: match &app.usage.pending {
+                            Some(crate::app::state::UsageRequest::Sdk(id)) => id.clone(),
+                            _ => panic!("expected SDK request"),
+                        },
                         session_id: "session-1".into(),
                         error: None,
                         snapshot: Some(
@@ -437,7 +500,7 @@ async fn usage_tab_activation_manual_refresh_and_sdk_result_share_one_lifecycle(
                 );
             };
             receive(&mut app, 27.0);
-            assert!(!app.usage.in_flight);
+            assert!(app.usage.pending.is_none());
             assert!(
                 rendered(&mut app)
                     .iter()
@@ -463,7 +526,7 @@ async fn usage_tab_activation_manual_refresh_and_sdk_result_share_one_lifecycle(
             key(&mut app, KeyCode::Char('r'));
             assert!(commands.try_recv().is_err());
             receive(&mut app, 63.0);
-            assert!(!app.usage.in_flight);
+            assert!(app.usage.pending.is_none());
             let rows = rendered(&mut app);
             let quota = rows.iter().find(|row| row.starts_with("5-hour")).unwrap();
             assert!(quota.contains("63% used") && !quota.contains("27%"));

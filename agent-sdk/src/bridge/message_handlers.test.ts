@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { registerHooks } from "node:module";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { PromptDelivery } from "./prompt_delivery.js";
 // This suite owns ingress/publication. Title/list APIs are controlled here so
 // result ingress cannot read a user's profile or outlive the captured writer.
 const sdkUrl = import.meta.resolve("@anthropic-ai/claude-agent-sdk");
@@ -1174,6 +1175,7 @@ test("stop admission refuses stale intent and a gated native stop keeps its disp
 function makeSession(): SessionState {
   return {
     sessionId: "session-1",
+    promptDelivery: new PromptDelivery(),
     cwd: scratch,
     availableModels: [],
     mode: null,

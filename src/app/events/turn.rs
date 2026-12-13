@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+#[cfg(test)]
+use crate::app::AppStatus;
 
 use super::super::{
-    App, AppStatus, ChatMessage, FocusTarget, InlinePermission, InlineQuestion, MessageBlock,
-    MessageRole, SubagentPermissionContext, SystemSeverity, TextBlock, ToolCallInfo, ToolCallScope,
+    App, ChatMessage, FocusTarget, InlinePermission, InlineQuestion, MessageBlock, MessageRole,
+    SubagentPermissionContext, SystemSeverity, TextBlock, ToolCallInfo, ToolCallScope,
     UserDialogBlock,
 };
 use super::compaction;
@@ -129,7 +131,7 @@ fn permission_initial_selected_index(request: &model::RequestPermissionRequest) 
 
 #[derive(Clone, Copy)]
 struct TurnExitState {
-    tail_assistant_idx: Option<usize>,
+    output_owner: Option<usize>,
     turn_was_active: bool,
     aborted: bool,
 }
@@ -540,20 +542,13 @@ fn begin_turn_exit(
     reason: Option<crate::agent::types::TerminalReason>,
 ) -> TurnExitState {
     use crate::agent::types::TerminalReason::{AbortedStreaming, AbortedTools};
-    if app.can_cancel_turn() && !app.has_execution() {
-        start_pending_on_output(app);
-    }
     let state = TurnExitState {
-        tail_assistant_idx: app
-            .transcript
-            .messages()
-            .iter()
-            .rposition(|m| matches!(m.role, MessageRole::Assistant)),
+        output_owner: app.active_turn_assistant_idx(),
         turn_was_active: app.can_cancel_turn(),
         aborted: matches!(reason, Some(AbortedStreaming | AbortedTools)),
     };
     if (state.turn_was_active || state.aborted)
-        && let Some(index) = app.active_turn_assistant_idx()
+        && let Some(index) = state.output_owner
     {
         app.transcript.messages_mut()[index].timing.finish();
     }
@@ -564,18 +559,21 @@ fn begin_turn_exit(
 
 fn finish_ready_turn_exit(app: &mut App, exit: TurnExitState, tool_status: model::ToolCallStatus) {
     app.finalize_turn_runtime_artifacts(tool_status);
-    app.status = AppStatus::Ready;
-    app.sdk_inventory.clear_rewind_targets();
+    if let Some(session_id) = &app.session_runtime.session_id {
+        app.sdk_inventory.rewind.invalidate_history(session_id);
+    }
     app.sync_git_context();
 
-    let removed_tail_assistant = remove_empty_tail_assistant(app, exit.tail_assistant_idx);
+    if let Some(index) = exit.output_owner
+        && !remove_empty_assistant(app, index)
+        && (exit.turn_was_active || exit.aborted)
+    {
+        app.request_chat_repaint();
+    }
     if exit.aborted && app.pending_user_messages.is_empty() {
         push_interrupted_hint(app);
     }
-    if removed_tail_assistant.is_none() && (exit.turn_was_active || exit.aborted) {
-        mark_turn_exit_assistant_layout_dirty(app, exit.tail_assistant_idx);
-    }
-    app.turn.reset_for_turn_exit();
+    app.finish_execution(crate::app::state::Availability::Ready);
 }
 
 pub(super) fn handle_turn_complete_event(
@@ -660,14 +658,14 @@ pub(super) fn handle_turn_error_event(
     // The composer may already contain the next unsent message. An error in
     // the active turn does not consume that draft or its paste/image atoms.
     app.pending_submit = None;
-    app.status = match error_class {
-        TurnErrorClass::PlanLimit => AppStatus::Ready,
-        _ => AppStatus::Error,
+    let outcome = match error_class {
+        TurnErrorClass::PlanLimit => crate::app::state::Availability::Ready,
+        _ => crate::app::state::Availability::Error,
     };
     // A failed reply owns its notice even when no assistant text arrived. Keep
     // that owner alive until the notice is attached, then release turn tracking.
     push_turn_error_message(app, msg, error_class);
-    app.turn.reset_for_turn_exit();
+    app.finish_execution(outcome);
     request_post_turn_resize_purge_replay_if_needed(app);
     crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::refresh_session_transcript_if_shown(app);
@@ -680,14 +678,12 @@ pub(super) fn handle_queued_send_status(
     status: crate::agent::types::QueuedSendStatus,
 ) {
     use crate::agent::types::QueuedSendStatus as Status;
-    if !app.pending_user_messages.apply_send_status(id, request, status) {
+    if !app.pending_user_messages.apply_send_status(id, request, status, &app.turn) {
         return;
     }
     match status {
         Status::Stopped if app.can_cancel_turn() => {
-            app.turn.interrupt = Some(crate::app::state::Interrupt::Acknowledged {
-                target: app.turn.execution_uuid.clone(),
-            });
+            app.record_interrupt(crate::app::state::Interrupt::Acknowledged);
         }
         Status::Unavailable | Status::Unknown => super::push_submission_feedback(
             app,
@@ -710,27 +706,12 @@ pub(super) fn handle_user_message_queued_event(app: &mut App, message_uuid: &str
     );
 }
 
-pub(super) fn start_pending_on_output(app: &mut App) {
-    if app.has_execution() || app.turn.compaction.is_active() {
-        return;
-    }
-    let first = app.pending_user_messages.iter().next().map(|m| m.uuid.clone());
-    if let Some(id) = first {
-        handle_user_message_started_event(
-            app,
-            &id,
-            crate::agent::types::UserMessageStartSource::StreamEvent,
-        );
-    }
-}
-
 pub(super) fn handle_user_message_started_event(
     app: &mut App,
     message_uuid: &str,
     source: crate::agent::types::UserMessageStartSource,
 ) {
-    let started = app.pending_user_messages.take_started_prefix(message_uuid);
-    if started.is_empty() {
+    let Some(message) = app.pending_user_messages.remove(message_uuid) else {
         tracing::debug!(
             target: crate::logging::targets::APP_INPUT,
             event_name = "user_message_start_ignored",
@@ -740,25 +721,25 @@ pub(super) fn handle_user_message_started_event(
             source = ?source,
         );
         return;
-    }
+    };
 
-    let coalesced_message_count = started.len();
-    for message in started {
-        let mut user = ChatMessage::new(
-            MessageRole::User,
-            vec![MessageBlock::Text(
-                TextBlock::from_complete(&message.text)
-                    .with_source_message_uuid(Some(&message.uuid)),
-            )],
-            None,
-        );
-        user.timing.timestamp = message.timestamp;
-        app.push_message_tracked(user);
+    // Consecutive starts in an SDK batch share one following reply. Keep any
+    // output already received, but do not leave empty rows between prompts.
+    if let Some(index) = app.active_turn_assistant_idx()
+        && !remove_empty_assistant(app, index)
+    {
+        app.transcript.messages_mut()[index].timing.finish();
     }
-    if app.turn.interrupt.as_ref().is_some_and(|i| !i.targets(message_uuid)) {
-        app.turn.clear_cancel_state();
-    }
-    app.turn.execution_uuid = Some(message_uuid.to_owned());
+    let mut user = ChatMessage::new(
+        MessageRole::User,
+        vec![MessageBlock::Text(
+            TextBlock::from_complete(&message.text).with_source_message_uuid(Some(&message.uuid)),
+        )],
+        None,
+    );
+    user.timing.timestamp = message.timestamp;
+    app.push_message_tracked(user);
+    app.turn.start_prompt(message.uuid, message.interrupt);
     app.start_assistant_response();
     tracing::info!(
         target: crate::logging::targets::APP_INPUT,
@@ -767,7 +748,6 @@ pub(super) fn handle_user_message_started_event(
         outcome = "started",
         message_uuid,
         source = ?source,
-        coalesced_message_count,
         pending_message_count = app.pending_user_messages.len(),
     );
 }
@@ -795,17 +775,9 @@ pub(super) fn handle_user_message_rejected_event(app: &mut App, message_uuid: &s
 }
 
 fn recover_unstarted(app: &mut App, message: crate::app::PendingUserMessage) {
-    if app.turn.interrupt.as_ref().is_some_and(|i| i.targets(&message.uuid)) {
-        app.turn.clear_cancel_state();
-    }
     app.recover_draft(message.draft);
-    if !app.has_execution()
-        && app.pending_user_messages.is_empty()
-        && !app.turn.compaction.is_active()
-        && app.can_cancel_turn()
-    {
-        app.status = AppStatus::Ready;
-        app.turn.reset_for_turn_exit();
+    if app.turn.is_awaiting(&message.uuid) {
+        app.finish_execution(crate::app::state::Availability::Ready);
     }
 }
 
@@ -816,17 +788,8 @@ pub(super) fn handle_turn_interrupt_receipt_event(
     error: Option<&str>,
     withdrawn: Option<&str>,
 ) {
-    use crate::app::state::Interrupt;
-    let Some(Interrupt::Requested { request_id, target }) = &app.turn.interrupt else {
-        return;
-    };
-    if request_id != id || *target != app.interrupt_target() {
-        return;
-    }
     if let Some(uuid) = withdrawn {
-        if target.as_deref() == Some(uuid)
-            && let Some(message) = app.pending_user_messages.remove(uuid)
-        {
+        if let Some(message) = app.pending_user_messages.take_withdrawn(uuid, id) {
             recover_unstarted(app, message);
             super::push_submission_feedback(
                 app,
@@ -834,18 +797,19 @@ pub(super) fn handle_turn_interrupt_receipt_event(
                 "Prompt withdrawn before SDK delivery. Use Up in an empty composer for saved drafts.",
             );
         }
-    } else if let Some(error) = error {
-        app.turn.clear_cancel_state();
+        return;
+    }
+    if !app.settle_interrupt(id, error.is_none()) {
+        return;
+    }
+    if let Some(error) = error {
         super::push_submission_feedback(
             app,
             SystemSeverity::Error,
             &format!("Interrupt failed. You can retry. {error}"),
         );
-    } else {
-        if let Some(ids) = still_queued {
-            app.pending_user_messages.reconcile_interrupt_survivors(ids);
-        }
-        app.turn.interrupt = Some(Interrupt::Acknowledged { target: target.clone() });
+    } else if let Some(ids) = still_queued {
+        app.pending_user_messages.reconcile_interrupt_survivors(ids);
     }
 }
 
@@ -976,32 +940,12 @@ fn push_interrupted_hint(app: &mut App) {
     app.enforce_history_retention_tracked();
 }
 
-fn remove_empty_tail_assistant(app: &mut App, idx: Option<usize>) -> Option<usize> {
-    let idx = idx?;
-    let should_remove = app
-        .transcript
+fn remove_empty_assistant(app: &mut App, idx: usize) -> bool {
+    app.transcript
         .messages()
         .get(idx)
-        .is_some_and(|msg| matches!(msg.role, MessageRole::Assistant) && msg.blocks.is_empty());
-    if !should_remove {
-        return None;
-    }
-    app.remove_message_tracked(idx)?;
-    Some(idx)
-}
-
-fn mark_turn_exit_assistant_layout_dirty(app: &mut App, idx: Option<usize>) {
-    let Some(idx) = idx else {
-        return;
-    };
-    if app
-        .transcript
-        .messages()
-        .get(idx)
-        .is_some_and(|msg| matches!(msg.role, MessageRole::Assistant))
-    {
-        app.request_chat_repaint();
-    }
+        .is_some_and(|msg| matches!(msg.role, MessageRole::Assistant) && msg.blocks.is_empty())
+        && app.remove_message_tracked(idx).is_some()
 }
 
 fn push_turn_error_message(app: &mut App, error: &str, class: TurnErrorClass) {
@@ -1091,7 +1035,9 @@ mod tests {
         let mut prompt = None;
         while let Ok(envelope) = rx.try_recv() {
             match envelope.command {
-                BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes } => {
+                BridgeCommand::Prompt {
+                    session_id, message_uuid, chunks, inline_pastes, ..
+                } => {
                     assert!(prompt.is_none(), "one user action sends one prompt");
                     assert_eq!(session_id, "session-1");
                     assert!(inline_pastes.is_empty());
@@ -1181,10 +1127,70 @@ mod tests {
     }
 
     #[test]
-    fn correlated_start_commits_each_message_in_the_coalesced_prefix_once() {
+    fn rejection_retires_only_the_explicit_prestart_interrupt_target() {
+        let (mut app, mut rx) = crate::app::test_support::app_with_connection();
+        let first = admit(&mut app, &mut rx, "first", &[]);
+        let second = admit(&mut app, &mut rx, "still queued", &[]);
+        reject(&mut app, &first);
+        assert_eq!(app.input.text(), "first");
+        assert_eq!(app.turn.interrupt_target(), None);
+        assert!(!app.can_cancel_turn());
+        started(&mut app, &second);
+        assert_eq!(app.turn.interrupt_target(), Some(second.as_str()));
+        assert_eq!(source_pairs(&app), [("still queued".into(), vec![second])]);
+    }
+
+    #[test]
+    fn autonomous_output_and_terminal_events_do_not_claim_waiting_prompts() {
+        use crate::agent::events::ClientEvent;
+        for output in ["none", "response", "text", "tool"] {
+            let (mut app, mut rx) = crate::app::test_support::app_with_connection();
+            let id = admit(&mut app, &mut rx, "waiting prompt", &[]);
+            let draft = app.pending_user_messages.iter().next().unwrap().draft.clone();
+            match output {
+                "response" => crate::app::test_support::deliver_update(
+                    &mut app,
+                    model::SessionUpdate::AgentResponseStarted,
+                ),
+                "text" => live_text(&mut app, "Task finished"),
+                "tool" => crate::app::test_support::admit_tool(
+                    &mut app,
+                    event_tool("background", "Background read", "Read", None),
+                ),
+                _ => {}
+            }
+            assert!(source_pairs(&app).is_empty());
+            if output != "none" {
+                assert_eq!(app.turn.interrupt_target(), None);
+            }
+            deliver(
+                &mut app,
+                ClientEvent::TurnComplete {
+                    session_id: "session-1".into(),
+                    queued_turn_count: Some(0),
+                    terminal_reason: None,
+                },
+            );
+            assert!(source_pairs(&app).is_empty());
+            assert_eq!(app.pending_user_messages.iter().next().unwrap().draft, draft);
+            started(&mut app, &id);
+            started(&mut app, &id);
+            live_text(&mut app, "Actual reply");
+            assert_eq!(source_pairs(&app), [("waiting prompt".into(), vec![id])]);
+            assert_eq!(
+                response_source(&app, app.active_turn_assistant_idx().unwrap()),
+                "Actual reply"
+            );
+            assert!(app.pending_user_messages.is_empty());
+        }
+    }
+
+    #[test]
+    fn correlated_starts_commit_only_named_messages_in_sdk_order_once() {
         use crate::agent::events::ClientEvent;
         let (mut app, mut rx) = crate::app::test_support::app_with_connection();
         let first = admit(&mut app, &mut rx, "original question", &[]);
+        started(&mut app, &first);
         live_text(&mut app, "Original reply");
         let original = app.active_turn_assistant_idx().unwrap();
         let sources =
@@ -1227,12 +1233,18 @@ mod tests {
         live_text(&mut app, " continues before queued start");
         assert_eq!(app.active_turn_assistant_idx(), Some(original));
         started(&mut app, &ids[1]);
+        assert_eq!(
+            app.pending_user_messages.iter().map(|m| &m.uuid).collect::<Vec<_>>(),
+            [&ids[0], &ids[2]]
+        );
+        assert_eq!(app.turn.interrupt_target(), Some(ids[1].as_str()));
+        started(&mut app, &ids[0]);
         let owner = app.active_turn_assistant_idx().unwrap();
         assert_ne!(owner, original);
         let expected = vec![
             ("original question".into(), vec![first]),
-            (sources[0].into(), vec![ids[0].clone()]),
             (sources[1].into(), vec![ids[1].clone()]),
+            (sources[0].into(), vec![ids[0].clone()]),
         ];
         assert_eq!(source_pairs(&app), expected);
         assert_eq!(
@@ -1277,7 +1289,7 @@ mod tests {
         deliver(
             app,
             crate::agent::events::ClientEvent::Connected {
-                resume: None,
+                origin: crate::agent::events::SessionOrigin::Uncorrelated,
                 session_id: "session-1".into(),
                 cwd: directory.to_string_lossy().into_owned(),
                 current_model: model::CurrentModel::new("model", "model", "model")
@@ -1306,7 +1318,8 @@ mod tests {
         for cause in ["rejection", "authentication", "connection"] {
             let directory = tempfile::tempdir().unwrap();
             let (mut app, mut rx) = crate::app::test_support::app_with_connection();
-            admit(&mut app, &mut rx, "main question", &[]);
+            let main = admit(&mut app, &mut rx, "main question", &[]);
+            started(&mut app, &main);
             live_text(&mut app, "Main response");
             let original = app.active_turn_assistant_idx().unwrap();
             let old = colored_image(10);
@@ -1442,7 +1455,7 @@ mod tests {
             (serde_json::json!({"name":"unrelated"}), "Parent title", true, false, ""),
         ] {
             let (mut app, mut commands) = app_with_connection();
-            app.status = AppStatus::Running;
+            app.seed_status(AppStatus::Running);
             if present {
                 admit_tool(
                     &mut app,
@@ -1523,7 +1536,7 @@ mod tests {
             admit_tool, app_with_connection, assert_permission_response, deliver_update,
         };
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         deliver_update(
             &mut app,
             model::SessionUpdate::AgentMessageChunk(model::ContentChunk::new(
@@ -1552,7 +1565,7 @@ mod tests {
                 terminal_reason: None,
             },
         );
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_eq!(
             indexed_tool_call(&app, "foreground").expect("foreground").status,
             model::ToolCallStatus::Completed
@@ -1589,7 +1602,8 @@ mod tests {
     #[test]
     fn recovered_tenth_image_preserves_cursor_editing_and_exact_attachment_order() {
         let (mut app, mut rx) = crate::app::test_support::app_with_connection();
-        admit(&mut app, &mut rx, "main question", &[]);
+        let main = admit(&mut app, &mut rx, "main question", &[]);
+        started(&mut app, &main);
         live_text(&mut app, "Working reply");
         let images: Vec<_> = (1..=10).map(colored_image).collect();
         let restored = "queued 界🦀 [Image #1] [Image #2] [Image #3] [Image #4] [Image #5] [Image #6] [Image #7] [Image #8] [Image #9] [Image #10] trailing";

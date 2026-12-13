@@ -26,10 +26,14 @@ Support commands such as `doctor`, CLI help, completions and manual generation t
 
 1. Startup resolves the working directory and launch arguments. The app handles trust, authentication and session selection before admitting an initial prompt.
 2. Rust saves a snapshot of the draft under a new message UUID. It expands attached pastes and sends images in document order before the text. The pending preview stays outside permanent scrollback.
-3. The bridge acknowledges admission to the SDK input queue. A correlated start commits the submitted messages through that UUID in order and assigns one assistant reply to the batch. The SDK supplies model output, tool activity and interaction requests.
+3. The bridge checks the prompt?s conversation ID against the latest SDK reset and acknowledges admission to the SDK input queue. Rust commits only the UUIDs the SDK identifies as started. Several starts can share one assistant reply. Output without a prompt ID can still be displayed while unnamed drafts remain recoverable. The SDK supplies model output, tool activity and interaction requests.
 4. The bridge converts those results into typed events. Rust applies them to the relevant session state; permission and question requests become interactive UI.
 5. Rendering projects the canonical transcript into terminal rows. Finished output enters terminal scrollback; the live reply, composer and footer remain in the active area.
 6. A permission answer or other interaction travels back through the command path. Completion, cancellation and failure are handled by their lifecycle owners, rather than inferred from displayed text.
+
+## State ownership
+
+Rust derives the composer's availability from connection and error state, the active command, and turn execution. A command owns its request ID and any data needed to finish it. Activity, compaction and cancellation can coexist with a command. Completing the command leaves those facts intact. [Session and conversation lifetimes](subsystems.md#conversation-and-session-changes) describe which operations survive a transition.
 
 ## Streaming and drawing
 

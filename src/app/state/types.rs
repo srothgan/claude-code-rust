@@ -23,17 +23,6 @@ pub struct LoginHint {
     pub method_description: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PendingCommandAck {
-    CurrentMode,
-    CurrentModel,
-    SkillsAndStylesReload,
-    HistoryExport,
-    FastMode,
-    Ultracode,
-    ConfigOption { option_id: String },
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UpdatePromptAction {
     #[default]
@@ -82,9 +71,7 @@ pub struct SessionPickerState {
     pub selected: usize,
     /// Scroll offset for when the list exceeds the visible area.
     pub scroll_offset: usize,
-    /// Session whose turns are being inspected for a resume-at fork.
-    pub turn_session_id: Option<String>,
-    /// Highlighted turn in `app.sdk_inventory.rewind_targets`.
+    /// Highlighted turn in `app.sdk_inventory.rewind.targets()`.
     pub turn_selected: usize,
     /// Scroll offset for the turn list.
     pub turn_scroll_offset: usize,
@@ -193,21 +180,31 @@ pub struct UsageSnapshot {
     pub activity: Option<UsageActivitySummary>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum UsageRequest {
+    Sdk(String),
+    Host(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct UsageState {
     pub snapshot: Option<UsageSnapshot>,
-    pub in_flight: bool,
+    pub(crate) pending: Option<UsageRequest>,
     pub last_error: Option<String>,
     pub last_attempted_source: Option<UsageSourceKind>,
 }
 
-// Keep the established context-usage names used by session consumers.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ContextRequest {
+    pub id: String,
+    pub refresh_again: bool,
+}
+
 #[allow(clippy::struct_field_names)]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SessionUsageState {
     pub context_usage_percent: Option<u8>,
-    pub context_usage_in_flight: bool,
-    pub context_usage_refresh_pending: bool,
+    pub(crate) pending: Option<ContextRequest>,
     pub context_usage_last_requested_at: Option<Instant>,
 }
 
@@ -215,13 +212,81 @@ pub struct SessionUsageState {
 pub struct McpState {
     pub servers: Vec<model::McpServerStatus>,
     pub auth_capabilities: model::McpAuthCapabilities,
-    pub in_flight: bool,
+    snapshot: Option<String>,
+    persisted_removals: std::collections::BTreeSet<uuid::Uuid>,
+    dynamic_removal: Option<DynamicRemoval>,
     pub last_error: Option<String>,
     pub claude_path: Option<std::path::PathBuf>,
     pub removed_config_servers:
         std::collections::BTreeMap<RemovedMcpServerKey, RemovedMcpServerGuard>,
-    pub pending_dynamic_config_removal: Option<String>,
     pub elicitations: crate::app::config::ElicitationQueue,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct DynamicRemoval {
+    request_id: String,
+    // A definite removal is published immediately. Its following snapshot
+    // still belongs to this request and reconciles the removal guard.
+    pending_server: Option<String>,
+}
+
+impl McpState {
+    pub(crate) fn loading(&self) -> bool {
+        self.snapshot.is_some()
+            || !self.persisted_removals.is_empty()
+            || self.dynamic_removal.is_some()
+    }
+
+    pub(crate) fn request_snapshot(&mut self, id: String) {
+        self.snapshot = Some(id);
+    }
+
+    pub(crate) fn finish_snapshot(&mut self, id: &str) -> bool {
+        self.snapshot.take_if(|pending| pending == id).is_some()
+    }
+
+    /// Only a reload admitted after the CLI write can confirm that change.
+    pub(crate) fn observe_reload_request(&mut self) {
+        for guard in self.removed_config_servers.values_mut() {
+            if *guard == RemovedMcpServerGuard::AwaitingReload {
+                *guard = RemovedMcpServerGuard::ConfirmWith(
+                    crate::agent::types::McpSnapshotSource::ReloadPlugins,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn begin_persisted_removal(&mut self) -> uuid::Uuid {
+        let id = uuid::Uuid::new_v4();
+        self.persisted_removals.insert(id);
+        id
+    }
+
+    pub(crate) fn finish_persisted_removal(&mut self, id: uuid::Uuid) -> bool {
+        self.persisted_removals.remove(&id)
+    }
+
+    pub(crate) fn begin_dynamic_removal(&mut self, request_id: String, server: String) {
+        self.dynamic_removal = Some(DynamicRemoval { request_id, pending_server: Some(server) });
+    }
+
+    pub(crate) fn dynamic_request(&self) -> Option<&str> {
+        self.dynamic_removal.as_ref().map(|op| op.request_id.as_str())
+    }
+
+    pub(crate) fn pending_dynamic_server(&self) -> Option<&str> {
+        self.dynamic_removal.as_ref()?.pending_server.as_deref()
+    }
+
+    pub(crate) fn report_dynamic_removal(&mut self) {
+        if let Some(op) = &mut self.dynamic_removal {
+            op.pending_server = None;
+        }
+    }
+
+    pub(crate) fn finish_dynamic_removal(&mut self) -> Option<String> {
+        self.dynamic_removal.take()?.pending_server
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -238,8 +303,9 @@ impl RemovedMcpServerKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RemovedMcpServerGuard {
-    pub expected_source: crate::agent::types::McpSnapshotSource,
+pub enum RemovedMcpServerGuard {
+    AwaitingReload,
+    ConfirmWith(crate::agent::types::McpSnapshotSource),
 }
 
 pub const DEFAULT_HISTORY_RETENTION_MAX_BYTES: usize = 64 * 1024 * 1024;

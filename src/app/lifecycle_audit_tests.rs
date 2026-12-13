@@ -14,7 +14,7 @@ struct ShutdownFixture {
 
 fn shutdown_fixture(kind: &str) -> ShutdownFixture {
     let (mut app, commands) = test_support::app_with_connection();
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     app.session_runtime.activate_session(model::SessionId::new("session-1"));
     let tools = [("shutdown-permission", "Write"), ("shutdown-question", "AskUserQuestion")].map(
         |(id, name)| {
@@ -183,7 +183,7 @@ fn refresh_motion_policy(
 }
 
 fn motion_rows(app: &mut App, id: &HistoryOutputId, now: Instant) -> Vec<String> {
-    match app.status {
+    match app.status() {
         AppStatus::Running => crate::ui::rows::activity::ActivityRowsCache::default()
             .rows(app, 120, now)
             .iter()
@@ -219,7 +219,7 @@ fn lifecycle_reduced_motion_preserves_status_and_reset_restores_animation() {
     {
         let (mut app, id) =
             test_support::welcome_lifecycle_app(base, status != AppStatus::Connecting, Some(false));
-        app.status = status;
+        app.seed_status(status);
         let (connection, mut commands) = crate::agent::client::AgentConnection::test_channel();
         app.session_runtime.conn = Some(std::rc::Rc::new(connection));
         app.session_runtime.activate_session(model::SessionId::new("sid-47"));
@@ -229,7 +229,7 @@ fn lifecycle_reduced_motion_preserves_status_and_reset_restores_animation() {
                 session::activity::testing::choices(&mut app)
             }
             AppStatus::CommandPending => {
-                app.turn.pending_command_label = Some("Apply garden preference".into());
+                app.seed_control(Some("Apply garden preference"));
                 "Apply garden preference"
             }
             _ => "8.6.4",

@@ -53,6 +53,8 @@ fn snapshot(
     handle_client_event(
         app,
         ClientEvent::McpSnapshotReceived {
+            request_id: (source == types::McpSnapshotSource::McpSetServers)
+                .then(|| app.mcp.dynamic_request().unwrap().to_owned()),
             session_id: session.into(),
             servers,
             source: Some(source),
@@ -65,6 +67,7 @@ fn result(app: &mut App, session: &str, removed: &[&str]) {
     handle_client_event(
         app,
         ClientEvent::McpSetServersResult {
+            request_id: app.mcp.dynamic_request().unwrap().to_owned(),
             session_id: session.into(),
             result: types::McpSetServersResult {
                 removed: removed.iter().map(|s| (*s).into()).collect(),
@@ -146,7 +149,7 @@ fn explicit_dynamic_source_removes_the_selected_target_and_preserves_rich_wire_c
     assert_eq!(serde_json::to_value(servers).unwrap(), rich);
     assert_eq!(names(&app), BTreeSet::from(["persisted", "target", "stdio", "http", "sse"]));
     result(&mut app, "old-session", &["target"]);
-    assert_eq!(app.mcp.pending_dynamic_config_removal.as_deref(), Some("target"));
+    assert_eq!(app.mcp.pending_dynamic_server(), Some("target"));
     result(&mut app, "mcp-audit", &["target"]);
     assert_eq!(names(&app), BTreeSet::from(["persisted", "stdio", "http", "sse"]));
     // A stale, ordinary status response cannot resurrect a removed dynamic owner.
@@ -187,7 +190,7 @@ fn ambiguous_dynamic_removal_waits_for_its_session_and_source_and_can_retry_fail
         request_dynamic_removal(&mut app, &mut rx);
         result(&mut app, "mcp-audit", &[]);
         assert_eq!(names(&app), BTreeSet::from(["target", "other"]));
-        assert_eq!(app.mcp.pending_dynamic_config_removal.as_deref(), Some("target"));
+        assert_eq!(app.mcp.pending_dynamic_server(), Some("target"));
         snapshot(&mut app, "old-session", types::McpSnapshotSource::McpSetServers, vec![], None);
         snapshot(
             &mut app,
@@ -196,49 +199,11 @@ fn ambiguous_dynamic_removal_waits_for_its_session_and_source_and_can_retry_fail
             vec![target.clone(), other.clone()],
             None,
         );
-        assert_eq!(app.mcp.pending_dynamic_config_removal.as_deref(), Some("target"));
-        match outcome {
-            "operation-error" => handle_client_event(
-                &mut app,
-                ClientEvent::McpOperationError {
-                    session_id: "mcp-audit".into(),
-                    error: types::McpOperationError {
-                        server_name: None,
-                        operation: "set-servers".into(),
-                        message: "fixture transport failure".into(),
-                    },
-                },
-            ),
-            "result-error" => handle_client_event(
-                &mut app,
-                ClientEvent::McpSetServersResult {
-                    session_id: "mcp-audit".into(),
-                    result: types::McpSetServersResult {
-                        errors: BTreeMap::from([(
-                            "target".into(),
-                            "fixture permission failure".into(),
-                        )]),
-                        ..Default::default()
-                    },
-                },
-            ),
-            _ => snapshot(
-                &mut app,
-                "mcp-audit",
-                types::McpSnapshotSource::McpSetServers,
-                if outcome == "absent" {
-                    vec![other.clone()]
-                } else if outcome == "persisted-owner" {
-                    vec![connected_mcp_server_status("target", "user", None), other.clone()]
-                } else {
-                    vec![target.clone(), other.clone()]
-                },
-                if outcome == "snapshot-error" { Some("fixture snapshot failure") } else { None },
-            ),
-        }
-        assert!(app.mcp.pending_dynamic_config_removal.is_none(), "{outcome}");
+        assert_eq!(app.mcp.pending_dynamic_server(), Some("target"));
+        settle_dynamic_removal(&mut app, outcome, &target, &other);
+        assert!(app.mcp.dynamic_request().is_none(), "{outcome}");
         assert!(app.mcp.removed_config_servers.is_empty());
-        assert!(!app.mcp.in_flight);
+        assert!(!app.mcp.loading());
         if outcome == "absent" {
             assert_eq!(names(&app), BTreeSet::from(["other"]));
             assert!(app.mcp.last_error.is_none());
@@ -295,7 +260,7 @@ fn unsupported_dynamic_siblings_prevent_any_destructive_command_or_snapshot_loss
         confirm(&mut app);
         assert!(commands(&mut rx).is_empty());
         assert_eq!(app.mcp.servers, original);
-        assert!(app.mcp.pending_dynamic_config_removal.is_none());
+        assert!(app.mcp.dynamic_request().is_none());
         assert!(app.mcp.removed_config_servers.is_empty());
         let error = app.config.overlay_message.as_ref().unwrap();
         assert_eq!(error.kind, OverlayMessageKind::Error);
@@ -479,6 +444,7 @@ fn inventory_and_snapshots_reconcile_plugin_owners_in_either_arrival_order() {
                 };
                 let inventory = if action_result {
                     ClientEvent::PluginsCliActionSucceeded {
+                        request_id: app.plugins.begin_mutation().unwrap(),
                         cwd_raw: app.cwd_raw.clone(),
                         result: PluginsCliActionSuccess {
                             snapshot,
@@ -488,16 +454,18 @@ fn inventory_and_snapshots_reconcile_plugin_owners_in_either_arrival_order() {
                     }
                 } else {
                     ClientEvent::PluginsInventoryUpdated {
+                        request_id: app.plugins.begin_inventory(false).unwrap(),
                         cwd_raw: app.cwd_raw.clone(),
                         snapshot,
                         claude_path: "unused-fixture-cli".into(),
                     }
                 };
                 let mcp = ClientEvent::McpSnapshotReceived {
+                    request_id: None,
                     session_id: "session-1".into(),
                     servers,
                     auth_capabilities: crate::agent::model::McpAuthCapabilities::default(),
-                    source: Some(crate::agent::types::McpSnapshotSource::ReloadPlugins),
+                    source: Some(crate::agent::types::McpSnapshotSource::McpStatus),
                     error: None,
                 };
                 if inventory_first {
@@ -584,9 +552,11 @@ fn manage_plugin_routes_to_the_matching_project_or_session_owner() {
             None,
         );
         let cwd_raw = app.cwd_raw.clone();
+        let request_id = app.plugins.begin_inventory(false).unwrap();
         handle_client_event(
             &mut app,
             ClientEvent::PluginsInventoryUpdated {
+                request_id,
                 cwd_raw,
                 snapshot: inventory,
                 claude_path: "fixture-only".into(),
@@ -610,4 +580,211 @@ fn manage_plugin_routes_to_the_matching_project_or_session_owner() {
         }
         assert!(commands(&mut rx).is_empty());
     }
+}
+
+#[test]
+fn only_the_current_snapshot_can_settle_a_refresh() {
+    let (_dir, mut app, mut rx) = connected();
+    let refresh = |app: &mut App, rx: &mut crate::agent::client::CommandReceiver| {
+        crate::app::config::refresh_mcp_snapshot(app);
+        let command = rx.try_recv().unwrap();
+        assert!(matches!(command.command, BridgeCommand::GetMcpSnapshot { .. }));
+        command.request_id.unwrap()
+    };
+    let first = refresh(&mut app, &mut rx);
+    let latest = refresh(&mut app, &mut rx);
+    let reply = |request_id, name: &str, error| ClientEvent::McpSnapshotReceived {
+        session_id: "mcp-audit".into(),
+        request_id: Some(request_id),
+        source: Some(types::McpSnapshotSource::McpStatus),
+        auth_capabilities: McpAuthCapabilities::default(),
+        servers: vec![connected_mcp_server_status(name, "user", None)],
+        error,
+    };
+    handle_client_event(&mut app, reply(first.clone(), "obsolete", Some("old error".into())));
+    assert!(app.mcp.loading());
+    assert!(app.mcp.servers.is_empty());
+    assert!(app.mcp.last_error.is_none());
+    handle_client_event(&mut app, reply(latest.clone(), "fresh", None));
+    handle_client_event(&mut app, reply(first, "obsolete", None));
+    handle_client_event(&mut app, reply(latest, "duplicate", None));
+    assert_eq!(names(&app), BTreeSet::from(["fresh"]));
+    assert!(!app.mcp.loading());
+}
+
+#[test]
+fn failed_plugin_reload_cannot_settle_an_mcp_refresh() {
+    let (_dir, mut app, mut rx) = connected();
+    key(&mut app, KeyCode::Char('r'));
+    let reload = rx.try_recv().unwrap();
+    assert!(matches!(reload.command, BridgeCommand::ReloadPlugins { .. }));
+    let refresh = rx.try_recv().unwrap();
+    handle_client_event(
+        &mut app,
+        ClientEvent::RuntimeReloadFailed {
+            session_id: "mcp-audit".into(),
+            request_id: reload.request_id,
+            message: "plugin failure".into(),
+        },
+    );
+    assert!(app.mcp.loading());
+    assert!(app.mcp.last_error.is_none());
+    handle_client_event(
+        &mut app,
+        ClientEvent::McpSnapshotReceived {
+            session_id: "mcp-audit".into(),
+            request_id: refresh.request_id,
+            source: Some(types::McpSnapshotSource::McpStatus),
+            servers: vec![],
+            auth_capabilities: McpAuthCapabilities::default(),
+            error: None,
+        },
+    );
+    assert!(!app.mcp.loading());
+}
+
+#[test]
+fn stale_removal_cannot_settle_a_retry_for_the_same_server() {
+    let (_dir, mut app, mut rx) = connected();
+    app.mcp.servers = vec![dynamic_http_mcp_server_status("target", "https://target.invalid")];
+    let request = |app: &mut App, rx: &mut crate::agent::client::CommandReceiver| {
+        crate::app::config::mcp::remove_mcp_server_from_config(
+            app,
+            "target",
+            crate::app::config::mcp::McpConfigScope::Dynamic,
+        );
+        rx.try_recv().unwrap().request_id.unwrap()
+    };
+    let old = request(&mut app, &mut rx);
+    let error = |id| ClientEvent::McpOperationError {
+        session_id: "mcp-audit".into(),
+        request_id: Some(id),
+        error: types::McpOperationError {
+            server_name: None,
+            operation: "set-servers".into(),
+            message: "failure".into(),
+        },
+    };
+    handle_client_event(&mut app, error(old.clone()));
+    let current = request(&mut app, &mut rx);
+    handle_client_event(&mut app, error(old.clone()));
+    handle_client_event(
+        &mut app,
+        ClientEvent::McpSetServersResult {
+            session_id: "mcp-audit".into(),
+            request_id: old.clone(),
+            result: types::McpSetServersResult {
+                removed: vec!["target".into()],
+                ..Default::default()
+            },
+        },
+    );
+    handle_client_event(
+        &mut app,
+        ClientEvent::McpSnapshotReceived {
+            session_id: "mcp-audit".into(),
+            request_id: Some(old),
+            source: Some(types::McpSnapshotSource::McpSetServers),
+            servers: vec![],
+            auth_capabilities: McpAuthCapabilities::default(),
+            error: None,
+        },
+    );
+    assert_eq!(names(&app), BTreeSet::from(["target"]));
+    assert!(app.mcp.last_error.is_none());
+    assert_eq!(app.mcp.dynamic_request(), Some(current.as_str()));
+}
+
+fn settle_dynamic_removal(
+    app: &mut App,
+    outcome: &str,
+    target: &McpServerStatus,
+    other: &McpServerStatus,
+) {
+    let request_id = app.mcp.dynamic_request().unwrap().to_owned();
+    match outcome {
+        "operation-error" => handle_client_event(
+            app,
+            ClientEvent::McpOperationError {
+                request_id: Some(request_id),
+                session_id: "mcp-audit".into(),
+                error: types::McpOperationError {
+                    server_name: None,
+                    operation: "set-servers".into(),
+                    message: "fixture transport failure".into(),
+                },
+            },
+        ),
+        "result-error" => handle_client_event(
+            app,
+            ClientEvent::McpSetServersResult {
+                request_id,
+                session_id: "mcp-audit".into(),
+                result: types::McpSetServersResult {
+                    errors: BTreeMap::from([(
+                        "target".into(),
+                        "fixture permission failure".into(),
+                    )]),
+                    ..Default::default()
+                },
+            },
+        ),
+        _ => snapshot(
+            app,
+            "mcp-audit",
+            types::McpSnapshotSource::McpSetServers,
+            if outcome == "absent" {
+                vec![other.clone()]
+            } else if outcome == "persisted-owner" {
+                vec![connected_mcp_server_status("target", "user", None), other.clone()]
+            } else {
+                vec![target.clone(), other.clone()]
+            },
+            if outcome == "snapshot-error" { Some("fixture snapshot failure") } else { None },
+        ),
+    }
+}
+
+#[test]
+fn reload_already_running_at_disk_removal_cannot_confirm_it() {
+    let (_dir, mut app, mut rx) = connected();
+    let reload = |app: &mut App, rx: &mut crate::agent::client::CommandReceiver| {
+        crate::app::session::runtime::request_runtime_reload(app);
+        rx.try_recv().unwrap().request_id.unwrap()
+    };
+    let old = reload(&mut app, &mut rx);
+    crate::app::config::apply_mcp_config_remove_success(
+        &mut app,
+        "target",
+        "user",
+        "fixture".into(),
+    );
+    let observe = |app: &mut App, request_id: String| {
+        handle_client_event(
+            app,
+            ClientEvent::McpSnapshotReceived {
+                session_id: "mcp-audit".into(),
+                request_id: Some(request_id.clone()),
+                source: Some(types::McpSnapshotSource::ReloadPlugins),
+                servers: vec![connected_mcp_server_status("target", "user", None)],
+                auth_capabilities: McpAuthCapabilities::default(),
+                error: None,
+            },
+        );
+        handle_client_event(
+            app,
+            ClientEvent::RuntimeReloadCompleted {
+                session_id: "mcp-audit".into(),
+                request_id: Some(request_id),
+                error_count: 0,
+                reconciliation_error: None,
+            },
+        );
+    };
+    observe(&mut app, old);
+    assert!(app.mcp.servers.is_empty());
+    let fresh = reload(&mut app, &mut rx);
+    observe(&mut app, fresh);
+    assert_eq!(names(&app), BTreeSet::from(["target"]));
+    assert!(app.mcp.last_error.is_some());
 }

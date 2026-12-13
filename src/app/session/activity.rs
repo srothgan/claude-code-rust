@@ -2,7 +2,6 @@
 
 use std::time::{Duration, Instant};
 
-use crate::agent::model::RuntimeSessionState;
 use crate::ui::{host_tips::HOST_TIPS, spinner_verbs::random_spinner_verb};
 
 use crate::app::{App, AppStatus};
@@ -122,14 +121,11 @@ impl App {
 
     /// One display decision shared by rendering and repaint scheduling.
     pub(crate) fn activity_presentation(&self, now: Instant) -> Option<ActivityPresentation> {
-        let label = if self.turn.interrupt.is_some() {
+        let label = if self.is_cancelling() {
             ActivityLabel::Cancelling
         } else {
             if !self.is_agent_turn_active()
-                || matches!(
-                    self.session_runtime.runtime_session_state,
-                    Some(RuntimeSessionState::Idle | RuntimeSessionState::RequiresAction)
-                )
+                || self.turn.sdk_activity_hidden()
                 || !self.pending_interaction_ids.is_empty()
                 || !self.mcp.elicitations.is_empty()
             {
@@ -147,7 +143,8 @@ impl App {
             heading: self
                 .active_turn_assistant_idx()
                 .map_or(ActivityHeading::Composer, ActivityHeading::Assistant),
-            thinking: label == ActivityLabel::Working && self.status == AppStatus::Thinking,
+            thinking: label == ActivityLabel::Working
+                && self.turn.execution_status() == AppStatus::Thinking,
             verb: activity.map_or("Working", |activity| activity.verb),
             tip: if label == ActivityLabel::Working && self.config.spinner_tips_enabled_effective()
             {

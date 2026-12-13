@@ -494,7 +494,7 @@ pub(super) mod test_support {
     pub(crate) fn interaction_app(tools: Vec<ToolCallInfo>) -> crate::app::App {
         use crate::app::{App, AppStatus, ChatMessage, MessageBlock, MessageRole};
         let mut app = App::test_default();
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         app.session_runtime.session_id = Some("interaction-render".into());
         let ids: Vec<_> = tools.iter().map(|tool| tool.id.clone()).collect();
         app.push_message_tracked(ChatMessage::new(

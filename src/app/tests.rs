@@ -125,7 +125,7 @@ fn next_tick_deadline_keeps_cadence_and_adopts_shorter_periods() {
 #[test]
 fn spinner_repaints_only_when_its_frame_advances() {
     let mut app = App::test_default();
-    app.status = AppStatus::Connecting;
+    app.seed_status(AppStatus::Connecting);
     let base = Instant::now();
 
     assert!(schedule_animation_frame(&mut app, base));
@@ -156,7 +156,7 @@ fn timer_flushed_typing_repaints_and_submits_the_complete_draft() {
     let (connection, mut commands) = crate::agent::client::AgentConnection::test_channel();
     app.session_runtime.conn = Some(std::rc::Rc::new(connection));
     app.session_runtime.activate_session(model::SessionId::new("session-1"));
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     let started = Instant::now();
     assert_eq!(
         app.paste.burst.on_char('g', started),
@@ -376,7 +376,7 @@ fn slow_followup_typing_preserves_distinct_and_equal_held_characters() {
     for (last, expected) in [('c', "\u{e9} abc|\u{5c3e}"), ('b', "\u{e9} abb|\u{5c3e}")] {
         let clock = EventClock::new();
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("\u{e9} |\u{5c3e}");
         app.input.set_cursor(0, 2);
         press(&mut app, KeyCode::Char('a'));
@@ -399,7 +399,7 @@ fn moving_the_cursor_places_held_typing_before_the_next_edit() {
     for typed in ["ab", "abc"] {
         let clock = EventClock::new();
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("\u{e9} |\u{5c3e}");
         app.input.set_cursor(0, 2);
         for ch in typed.chars() {
@@ -428,7 +428,7 @@ async fn a_form_transition_preserves_held_chat_source_without_typing_into_the_fo
     for typed in ["ab", "abc"] {
         let clock = EventClock::new();
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("\u{e9} |\u{5c3e}");
         app.input.set_cursor(0, 2);
         for ch in typed.chars() {
@@ -496,7 +496,7 @@ fn paste_chunks_cross_the_character_threshold_without_losing_source_or_surroundi
         (vec![first.clone(), second.clone()], format!("{first}{second}"), true),
     ] {
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("\u{e9} |\u{5c3e}");
         app.input.set_cursor(0, 2);
         for chunk in chunks {
@@ -530,7 +530,7 @@ fn timing_detected_unicode_pastes_cross_the_placeholder_boundary_without_losing_
     for (char_count, collapsed) in [(999, false), (1000, false), (1001, true)] {
         let clock = EventClock::new();
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         let suffix = format!(" EDGE_{char_count}");
         let prefix = "Unicode 界 🦀 ";
         let fixed_chars = prefix.chars().count() + suffix.chars().count();
@@ -570,7 +570,7 @@ fn paste_continuation_and_deleted_atoms_cannot_capture_an_independent_paste() {
     let replacement = format!("NEW{}LAST", "b".repeat(1000));
     for continuation in [true, false] {
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("\u{e9} |\u{5c3e}");
         app.input.set_cursor(0, 2);
         events::handle_terminal_event(&mut app, Event::Paste(first.clone()));
@@ -607,7 +607,7 @@ fn suppressed_enter_and_followup_keys_reach_the_eventual_prompt_once() {
     use super::test_support::{EventClock, press};
     let clock = EventClock::new();
     let (mut app, mut commands) = app_with_connection();
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     app.input.set_text("prefix |suffix");
     app.input.set_cursor(0, 7);
     for (i, ch) in "abcd".chars().enumerate() {
@@ -637,7 +637,7 @@ fn held_typing_counts_as_a_draft_when_left_arrow_is_routed() {
     for (typed, expected) in [("ab", "aXb"), ("abc", "abXc")] {
         let clock = EventClock::new();
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         for ch in typed.chars() {
             press(&mut app, KeyCode::Char(ch));
         }
@@ -657,7 +657,7 @@ fn clearing_a_completed_burst_allows_immediate_submission_without_old_enter_supp
     use super::test_support::{EventClock, press};
     let clock = EventClock::new();
     let (mut app, mut commands) = app_with_connection();
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     for ch in "abc".chars() {
         press(&mut app, KeyCode::Char(ch));
     }

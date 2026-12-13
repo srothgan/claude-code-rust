@@ -453,6 +453,7 @@ export function parseCommandEnvelope(line: string): {
         return {
           command: "prompt",
           session_id: expectString(raw, "session_id", "prompt"),
+          conversation_id: optionalString(raw, "conversation_id", "prompt"),
           message_uuid: expectString(raw, "message_uuid", "prompt"),
           chunks: parsePromptChunks(raw, "prompt"),
           ...(Array.isArray(raw.inline_pastes)

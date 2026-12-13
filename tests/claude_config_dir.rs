@@ -200,14 +200,10 @@ async fn config_commands_inspect_only_the_selected_profile() {
     for (_, selector, _, path) in f.files() {
         let output = f.selected(&["config", "path", "--which", selector]).await;
         let expected = if selector == "project-settings" || selector == "local-settings" {
-            {
-                let root = if cfg!(windows) {
-                    f.project.clone()
-                } else {
-                    f.project.canonicalize().unwrap()
-                };
-                root.join(path.strip_prefix(&f.project).unwrap())
-            }
+            let root = f.project.canonicalize().unwrap();
+            #[cfg(windows)]
+            let root = Path::new(root.to_str().unwrap().trim_start_matches(r"\\?\"));
+            root.join(path.strip_prefix(&f.project).unwrap())
         } else {
             path
         };

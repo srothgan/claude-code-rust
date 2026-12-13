@@ -105,7 +105,7 @@ fn service_warning_and_error_preserve_drafts_and_deliver_severity_before_usable_
             ClientEvent::ServiceStatus { severity, message: cause.into() },
         );
         assert_eq!(app.input.text(), "user draft survives service status");
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         let index = app
             .transcript
             .messages()
@@ -162,7 +162,7 @@ async fn begin_pending(app: &mut App, commands: &mut CommandReceiver, kind: &str
         }
         _ => unreachable!(),
     }
-    assert_eq!(app.status, AppStatus::CommandPending);
+    assert_eq!(app.status(), AppStatus::CommandPending);
     no_command(commands);
 }
 
@@ -188,11 +188,16 @@ async fn idle_and_pending_slash_errors_show_the_cause_and_release_only_the_faile
                         message: cause.clone(),
                     }
                 } else {
-                    ClientEvent::SlashCommandError { session_id: None, message: cause.clone() }
+                    ClientEvent::SlashCommandError {
+                        request_id: (kind != "idle")
+                            .then(|| crate::app::test_support::command_request(&app)),
+                        session_id: None,
+                        message: cause.clone(),
+                    }
                 };
                 handle_client_event(&mut app, event);
-                assert_eq!(app.status, AppStatus::Ready);
-                assert!(app.pending_session_resume.is_none());
+                assert_eq!(app.status(), AppStatus::Ready);
+                assert!(app.pending_session_resume().is_none());
                 assert_eq!(app.input.text(), "recoverable draft");
                 error_notice(&mut app, &cause, None);
                 prompt(&mut app, &mut commands, "recoverable draft");
@@ -228,18 +233,19 @@ fn active_slash_errors_stay_on_the_current_running_or_thinking_response_and_do_n
             );
         }
         let expected_status = if thinking { AppStatus::Thinking } else { AppStatus::Running };
-        assert_eq!(app.status, expected_status);
+        assert_eq!(app.status(), expected_status);
         let owner_index = app.active_turn_assistant_idx().expect("admitted response owner");
         let owner = app.transcript.messages()[owner_index].id;
         app.input.set_text("next draft");
         handle_client_event(
             &mut app,
             ClientEvent::SlashCommandError {
+                request_id: None,
                 session_id: Some("test-session".into()),
                 message: "fixture side command failed".into(),
             },
         );
-        assert_eq!(app.status, expected_status);
+        assert_eq!(app.status(), expected_status);
         assert_eq!(app.input.text(), "next draft");
         error_notice(&mut app, "fixture side command failed", Some(owner));
         handle_client_event(
@@ -267,7 +273,7 @@ fn active_slash_errors_stay_on_the_current_running_or_thinking_response_and_do_n
             if thinking { " continued response" } else { "streaming answer continued response" }
         );
         handle_client_event(&mut app, turn_complete(None));
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         prompt(&mut app, &mut commands, "next draft");
     }
 }
@@ -375,17 +381,19 @@ async fn reload_feedback_associates_each_half_count_cause_and_uncertainty_with_i
             {
                 let (mut app, mut commands) = app_with_bridge_connection();
                 begin_pending(&mut app, &mut commands, "reload").await;
+                let request_id = Some(crate::app::test_support::command_request(&app));
                 let before =
                     app.transcript.messages().iter().map(|message| message.id).collect::<Vec<_>>();
                 handle_client_event(
                     &mut app,
                     ClientEvent::SkillsAndStylesReloaded {
+                        request_id,
                         session_id: "test-session".into(),
                         skills,
                         output_styles: styles,
                     },
                 );
-                assert_eq!(app.status, AppStatus::Ready);
+                assert_eq!(app.status(), AppStatus::Ready);
                 let result_notices = app
                     .transcript
                     .messages()

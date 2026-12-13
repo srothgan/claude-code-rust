@@ -25,7 +25,7 @@ export async function dispatchCancelTurnCommand(
       writeEvent({ ...event, withdrawn: message_uuid }, deps.requestId);
       return;
     }
-    if (session.deliveredPrompts?.[0]?.uuid !== message_uuid) {
+    if (!session.promptDelivery.canInterrupt(message_uuid)) {
       writeEvent({ ...event, error: "The targeted prompt is no longer active." }, deps.requestId);
       return;
     }

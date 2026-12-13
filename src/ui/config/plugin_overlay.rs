@@ -105,7 +105,7 @@ pub(super) fn render_plugin_source_overlay(frame: &mut Frame, area: Rect, app: &
         OverlayChrome {
             title: if local { "Load local folder" } else { "Add Marketplace" },
             subtitle: None,
-            help: Some(if local && app.plugins.loading {
+            help: Some(if local && app.plugins.loading() {
                 "Loading folder..."
             } else if local {
                 "Enter load | Esc cancel"

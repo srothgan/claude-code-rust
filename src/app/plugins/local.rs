@@ -3,7 +3,7 @@
 use super::prelude::*;
 
 pub(super) fn open_folder_input(app: &mut App) {
-    if app.plugins.loading {
+    if app.plugins.loading() {
         return;
     }
     if app.session_runtime.session_id.is_none() {
@@ -34,7 +34,6 @@ pub(super) fn load_folder(app: &mut App) {
     }
     match crate::app::session::runtime::request_plugin_folders(app, vec![folder], false) {
         crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {
-            app.plugins.loading = true;
             app.plugins.clear_feedback();
             app.config.set_overlay_info("Loading local folder...");
         }
@@ -53,9 +52,10 @@ pub(crate) fn apply_plugin_inventory(
 }
 
 pub(crate) fn reload_matches(app: &App, request_id: Option<&str>) -> bool {
-    match &app.plugins.pending_reload {
+    match app.plugins.pending_reload() {
         Some(operation) => {
-            Some(operation.request_id.as_str()) == request_id
+            operation.confirmation.is_none()
+                && Some(operation.request_id.as_str()) == request_id
                 && app
                     .session_runtime
                     .session_id
@@ -75,29 +75,41 @@ pub(crate) fn hold_reload(
     if !reload_matches(app, request_id) {
         return;
     }
-    if let Some(operation) = app.plugins.pending_reload.as_mut() {
-        operation.held = true;
+    if let Some(operation) = app.plugins.pending_reload_mut() {
+        operation.confirmation = Some(Box::new(super::types::ReloadConfirmation {
+            impact: cache_impact.clone(),
+            error_count,
+        }));
     }
-    super::actions::apply_runtime_reload_held(app, cache_impact);
+    present_held_reload(app);
+}
+
+pub(crate) fn present_held_reload(app: &mut App) {
+    if app.surface_mode != crate::app::SurfaceMode::Fullscreen(crate::app::FullscreenView::Config) {
+        return;
+    }
+    let Some(confirmation) =
+        app.plugins.pending_reload().and_then(|op| op.confirmation.as_deref()).cloned()
+    else {
+        return;
+    };
+    let error_count = confirmation.error_count;
+    super::actions::apply_runtime_reload_held(app, &confirmation.impact);
     if error_count > 0 {
         app.config.set_overlay_error(format!(
             "Held reload reported {error_count} component error(s). No attachment was applied."
         ));
     }
-    app.mcp.in_flight = false;
 }
 
 pub(crate) fn fail_reload(app: &mut App, request_id: Option<&str>, message: &str) {
     if !reload_matches(app, request_id) {
         return;
     }
+    app.plugins.take_reload();
     super::actions::apply_runtime_reload_failure(app, message);
     if matches!(app.config.overlay, Some(ConfigOverlayState::LocalPluginFolder(_))) {
         app.config.set_overlay_error(message);
-    }
-    if app.mcp.in_flight {
-        app.mcp.in_flight = false;
-        app.mcp.last_error = Some(format!("Failed to reload MCP server snapshot: {message}"));
     }
 }
 
@@ -110,9 +122,11 @@ pub(crate) fn complete_reload(
     if !reload_matches(app, request_id) {
         return;
     }
-    let local =
-        app.plugins.pending_reload.take().is_some_and(|operation| !operation.folders.is_empty());
-    super::actions::apply_runtime_reload_success(app);
+    let Some(operation) = app.plugins.take_reload() else {
+        return;
+    };
+    let local = !operation.folders.is_empty();
+    super::actions::apply_runtime_reload_success(app, operation.success_message);
     if local {
         app.plugins.active_tab = PluginsViewTab::Session;
         app.plugins.search_focused = false;

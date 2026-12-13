@@ -12,7 +12,29 @@ The [session picker](conversations.md#resuming-sessions) replaces its inventory 
 
 Rust accepts a resume result only when the request ID and requested source match the pending operation. A fork can return a different session ID. The bridge keeps the active query available while the candidate initializes, even when both use the same ID. It publishes the candidate and releases buffered updates only after initialization and any required fork validation succeed. A rejected candidate closes without replacing the active chat. [Bridge lifecycle](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_lifecycle.ts) [Session events](https://github.com/srothgan/claude-code-rust/blob/main/src/app/events/session.rs)
 
+## Conversation and session changes
+
+The [session event handler](https://github.com/srothgan/claude-code-rust/blob/main/src/app/events/session_reset.rs) checks the request identity before installing a resume, new session or rewind. A rewind keeps its request ID through the replacement so only its own file result can complete it. A failed switch leaves the current draft and transcript available for retry.
+
+| Transition | Editor | Settings and inventory | History |
+| --- | --- | --- | --- |
+| First connection | Keep text, attachments and pastes entered while connecting, including startup with a resume ID. Submission waits for connection. | Load the connected session’s settings, commands and available agents. | Replay any saved history below existing shell output. |
+| Conversation reset within the same session | Keep the draft. Press Enter again if a send was still pending in the input batch. | Keep the matching settings request, commands and available agents. | Start with a fresh transcript and wait for the bridge to report the title. |
+| Successful replacement | Discard the previous draft and use any input restored by the destination. | Refresh settings and inventory even if the session ID is reused. | Drop the previous title and replace scrollback with the destination’s history. |
+
+Each transition releases the previous turn, queued submissions, pending inline choices and task list. [Session identity](https://github.com/srothgan/claude-code-rust/blob/main/src/app/state/session_identity.rs) invalidates outstanding title changes and history exports. Late export chunks cannot write a file or add a completion notice to the new chat.
+
+Mode and effort shortcuts use the same idle requirement as their slash commands. A queued prompt or active compaction blocks both paths even while the status reads Ready. A session control such as a mode or effort change blocks submission until the bridge returns `control_settled` or a command error for its request ID. Independent SDK observations can update the displayed setting while that command is pending. A rejected local send leaves the draft editable.
+
+Context and account usage reads carry request IDs across the bridge. Clearing the conversation retires those requests even if the session ID stays the same. An explicit context refresh during a read schedules one follow-up. If SDK usage fails, only the matching request can start a host lookup, and the same ID follows it through completion.
+
+Plugin inventory reads, mutations and runtime reloads share one operation. Manual refresh can supersede an older read. Only a matching result from the current working directory can publish the CLI inventory or start its requested reload. A held reload owns its proposed folders, cache impact and component errors until a decision. Reopening settings presents the pending confirmation. A second refresh cannot retire an admitted reload. Only the SDK inventory confirms session attachments.
+
+MCP tracks the latest requested status snapshot, pending CLI removals and dynamic server replacement independently. The SDK result and confirming snapshot for a dynamic removal share one request ID. A reload snapshot belongs to its plugin operation. Only a reload requested after a persisted server removal can confirm the change. Background status updates can refresh inventory without settling a requested snapshot.
+
 ## Rewind and fork targets
+
+The picker and slash menu share the same target request. They accept replies for its session and request ID. A failed lookup stays visible through passive redraws. Press Tab in the slash menu or reopen the picker to try again.
 
 The bridge lists eligible user prompts newest first. It checks every message ID once and rejects the whole list if any ID is missing, blank or duplicated after trimming. The first eligible prompt starts a fresh conversation. Later targets retain the immediately preceding record, which may be a tool receipt, a system message or another prompt. The previous assistant ID is separate from this anchor.
 
@@ -72,11 +94,15 @@ Copying a response uses the underlying message text, including content beyond th
 
 The composer records attachment positions with their payloads. Typing a badge literally produces plain text. Undo and redo restore the text, cursor and attachments together. [Composer edits](https://github.com/srothgan/claude-code-rust/blob/main/src/app/input/mod.rs)
 
-Launch prompts, idle submissions and follow-ups share a pending queue. A bridge acknowledgement keeps the draft recoverable. A matching start consumes the pending prefix once. If output arrives before the start, an existing reply keeps its output. With no active reply, the first pending prompt takes ownership. [Submission tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/input/submit.rs) [Draft recovery](conversations.md#recover-a-draft)
+Launch prompts, idle submissions and follow-ups share a pending queue. A bridge acknowledgement keeps the draft recoverable. Only a matching SDK command start or an explicit prompt UUID on a top-level stream, assistant message or result commits that draft. For a batch, the bridge forwards each reported UUID in consumption order. Rust removes each matching draft once, leaving unnamed drafts pending. Repeated observations of a UUID are harmless. [Submission tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/input/submit.rs) [Draft recovery](conversations.md#recover-a-draft)
+
+Live output continues the active execution. Without an established prompt it belongs to an autonomous response, even if a human prompt is waiting. A task notification without prompt IDs cannot consume a queued draft or finish a different prompt. The bridge tracks SDK handoff for targeted interruption. On reset it discards buffered input and rejects delayed submissions for the old conversation. If the SDK then assigns a new session ID to that conversation, the bridge publishes the ID change under the previous ID before emitting updates under the new one. Rust keeps the new conversation, drafts and active turn. Prompts crossing this change must identify the same conversation. Already delivered prompts cannot be recalled from the SDK. The bridge retires their identities, ignores named output from retired batches and deduplicates results within the query. Rust owns the recoverable drafts and the output destination. [SDK handoff](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/prompt_delivery.ts) [Turn state](https://github.com/srothgan/claude-code-rust/blob/main/src/app/state/turn.rs)
+
+A withdrawal request stays with the draft until its matching start transfers it to the execution. A withdrawal receipt must match both the request and draft IDs. Send now records which execution it can interrupt, including a local identity for each SDK-only activity or autonomous reply. A late receipt can update its named queue entry without cancelling a later reply. [Queue transitions](https://github.com/srothgan/claude-code-rust/blob/main/src/app/state/pending_messages.rs)
 
 ## Turn activity and thinking
 
-An SDK idle observation can hide the activity indicator while a reply still owns output. The terminal result or session teardown releases that owner. An interrupt request carries its own ID and targets the current prompt UUID when available. The bridge can withdraw a scheduled or buffered prompt until it hands the message to the SDK. After handoff it requests an interrupt. A failed request permits retry. Only a terminal abort marks the turn interrupted. [Turn events](https://github.com/srothgan/claude-code-rust/blob/main/src/app/events/turn.rs) [Interrupt dispatch](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/command_dispatch.ts)
+An SDK idle observation can hide the activity indicator while a reply still owns output. That observation expires with the execution so it cannot hide the next prompt. The terminal result or session teardown releases that owner. An interrupt request carries its own ID and targets the current prompt UUID when available. The bridge can withdraw a scheduled or buffered prompt until it hands the message to the SDK. After handoff it requests an interrupt. A failed request permits retry. Only a terminal abort marks the turn interrupted. [Turn events](https://github.com/srothgan/claude-code-rust/blob/main/src/app/events/turn.rs) [Interrupt dispatch](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/command_dispatch.ts)
 
 The bridge observes SDK activity transitions. The footer can render those transitions without guessing from pauses in output. [Bridge activity projection](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/activity.ts) [Rust activity state](https://github.com/srothgan/claude-code-rust/blob/main/src/app/session/activity.rs)
 
@@ -94,7 +120,7 @@ Stop requests capture session, task, expected run and request identity. Immediat
 
 ## Session title
 
-Status matches each rename or generated title to the session and request ID of its write. A failed rename leaves the draft in the open dialog. Title reads and recent-session listings refresh the displayed data independently, so a failed refresh cannot undo a successful write. [Status tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/config/status_usage_tests.rs)
+Status matches each rename or generated title to the session and request ID of its write. A failed rename leaves the draft in the open dialog. Status, editing and export share the active title. An initial listing can supply a provisional title until the SDK reports a title or confirms its absence. Subsequent listings preserve that decision. A clear or same-ID replacement waits for a new SDK observation. Failed reads leave the previous observation intact. [Status tests](https://github.com/srothgan/claude-code-rust/blob/main/src/app/config/status_usage_tests.rs)
 
 Renaming appends to the SDK transcript. The Status row checks whether that session has a saved transcript before offering a rename. Project-directory resolution also supplies the memory-file row. [Project-path and transcript fixtures](https://github.com/srothgan/claude-code-rust/blob/main/src/env/claude_paths/audit_tests.rs) [SDK title tests](https://github.com/srothgan/claude-code-rust/blob/main/agent-sdk/src/bridge/session_title.test.ts)
 

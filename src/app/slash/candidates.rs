@@ -333,11 +333,10 @@ pub(super) fn argument_candidates(
             if arg_index == 1 {
                 return rewind_restore_mode_candidates();
             }
-            if app.session_runtime.session_id.as_ref()
-                == app.sdk_inventory.rewind_targets_session_id.as_ref()
-            {
+            if app.session_runtime.session_id.as_ref() == app.sdk_inventory.rewind.slash_session() {
                 app.sdk_inventory
-                    .rewind_targets
+                    .rewind
+                    .targets()
                     .iter()
                     .map(|target| SlashCandidate {
                         insert_value: target.uuid.clone(),
@@ -402,7 +401,10 @@ fn rewind_restore_mode_candidates() -> Vec<SlashCandidate> {
 }
 
 fn rewind_placeholder(app: &App, query: &str) -> String {
-    if app.sdk_inventory.rewind_targets_in_flight {
+    if let Some(error) = app.sdk_inventory.rewind.error() {
+        return format!("{error} (Tab to retry)");
+    }
+    if app.sdk_inventory.rewind.loading() {
         return "Loading messages".to_owned();
     }
 
@@ -410,14 +412,14 @@ fn rewind_placeholder(app: &App, query: &str) -> String {
         return "Connect to load messages".to_owned();
     };
 
-    if app.sdk_inventory.rewind_targets_session_id.as_ref() != Some(session_id) {
+    if app.sdk_inventory.rewind.slash_session() != Some(session_id) {
         if app.session_runtime.conn.is_none() {
             return "Connect to load messages".to_owned();
         }
         return "Loading messages".to_owned();
     }
 
-    if app.sdk_inventory.rewind_targets.is_empty() || query.trim().is_empty() {
+    if app.sdk_inventory.rewind.targets().is_empty() || query.trim().is_empty() {
         "No previous user messages".to_owned()
     } else {
         "No matching messages".to_owned()

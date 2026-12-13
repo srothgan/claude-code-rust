@@ -93,19 +93,6 @@ pub enum FastModeState {
     On,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FastModeSnapshot {
-    pub state: FastModeState,
-    pub disabled_reason: Option<String>,
-}
-
-impl FastModeSnapshot {
-    #[must_use]
-    pub fn new(state: FastModeState, disabled_reason: Option<String>) -> Self {
-        Self { state, disabled_reason }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RateLimitStatus {
@@ -275,6 +262,10 @@ pub enum SessionUpdate {
     TurnTiming {
         duration_ms: f64,
         api_duration_ms: Option<f64>,
+    },
+    SessionIdChanged {
+        conversation_id: String,
+        new_session_id: String,
     },
     ConversationReset {
         new_conversation_id: String,

@@ -64,7 +64,7 @@ fn handle_finished(
             super::push_system_message_with_severity(app, Some(SystemSeverity::Error), &message);
         }
     }
-    if !matches!(app.status, super::super::AppStatus::Running | super::super::AppStatus::Thinking) {
+    if !app.can_cancel_turn() {
         app.turn.activity = None;
     }
     crate::app::session::runtime::request_context_usage_refresh(app);
@@ -111,10 +111,6 @@ pub(super) fn finish_inferred(app: &mut App, emit_manual_success: bool) {
         manual_success_emitted = emit_manual_success
             && matches!(active.trigger(), Some(model::CompactionTrigger::Manual)),
     );
-}
-
-pub(super) fn reset(app: &mut App) {
-    app.turn.compaction.reset();
 }
 
 fn emit_manual_success_if_needed(app: &mut App, active: &ActiveCompaction) {

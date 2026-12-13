@@ -253,7 +253,7 @@ fn config_panes_keep_their_selected_content_and_available_controls_visible_after
                 app.config.help_dialog.selected = 1;
             }
             ConfigTab::Status => {
-                app.session_runtime.session_title = Some("STATUS_TARGET_TITLE".into());
+                app.apply_session_title(Some("STATUS_TARGET_TITLE".into()));
             }
             _ => {}
         }

@@ -3986,7 +3986,8 @@ fn native_initial_fullscreen_trust_creates_usable_current_session_chat() {
     test.accept_trust(false);
     let session = test.commands("create_session");
     assert_eq!(session.len(), 1);
-    assert_eq!(session[0]["cwd"].as_str().map(Path::new), Some(test.project_dir().as_path()));
+    let launched = Path::new(session[0]["cwd"].as_str().expect("session cwd"));
+    assert_eq!(launched.canonicalize().unwrap(), test.project_dir().canonicalize().unwrap());
     test.wait_composer_text(0, "Type a message");
     assert!(!test.output.lock().expect("output lock").parser.screen().alternate_screen());
     assert!(test.region(0, SHORT_ROWS, 0, COLS).contains("[READY]"));

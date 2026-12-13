@@ -32,7 +32,7 @@ impl LiveRowsInputs {
             content_revision: app.transcript.content_revision(),
             width,
             terminal_height: app.chat_render.terminal_size().height,
-            status: app.status,
+            status: app.status(),
             active_assistant: app.active_turn_assistant_idx(),
             compaction_active: app.turn.compaction.is_active(),
             thinking_heading: app

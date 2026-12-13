@@ -1873,7 +1873,7 @@ fn log_inline_chat_draw(summary: &InlineChatDrawSummary<'_>) {
         event_name = "inline_chat_draw_summary",
         message = "inline chat draw payload prepared",
         outcome = "prepared",
-        status = ?summary.app.status,
+        status = ?summary.app.status(),
         mode = summary.app.session_runtime.mode.as_ref().map_or_else(|| "none".to_owned(), |mode| mode.current_mode_name.clone()),
         terminal_width = summary.app.chat_render.terminal_width,
         terminal_height = summary.app.chat_render.terminal_height,
@@ -2322,7 +2322,7 @@ mod tests {
     #[test]
     fn composer_bounded_viewport_keeps_both_draft_ends_editable() {
         let mut app = App::test_default();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         let draft = (0..25)
             .map(|n| format!("DRAFT_{n:02} words with a tail"))
             .collect::<Vec<_>>()
@@ -2354,9 +2354,8 @@ mod tests {
     fn composer_hint_allocation_keeps_the_actual_draft_budget() {
         for cancel in [false, true] {
             let mut app = App::test_default();
-            app.status = AppStatus::Running;
-            app.turn.interrupt =
-                cancel.then_some(crate::app::state::Interrupt::Acknowledged { target: None });
+            app.seed_status(AppStatus::Running);
+            app.turn.interrupt = cancel.then_some(crate::app::state::Interrupt::Acknowledged);
             app.input.set_text("FIRST\nSECOND\nTHIRD");
             app.input.set_cursor(2, 5);
             let plain = draw_composer_fixture(&mut app, 80, 30);
@@ -2405,11 +2404,10 @@ mod tests {
     #[test]
     fn composer_suggestions_follow_real_focus_draft_and_autocomplete_transitions() {
         let mut app = App::test_default();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.session_runtime.prompt_suggestion = Some("Inspect retries".into());
         for cancel in [false, true] {
-            app.turn.interrupt =
-                cancel.then_some(crate::app::state::Interrupt::Acknowledged { target: None });
+            app.turn.interrupt = cancel.then_some(crate::app::state::Interrupt::Acknowledged);
             let v = draw_composer_fixture(&mut app, 80, 22);
             assert!(v.hints().contains("Inspect retries") && v.hints().contains("Tab"));
         }
@@ -2489,7 +2487,7 @@ mod tests {
     fn composer_reading_hints_preserve_multiline_draft_and_caret() {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = App::test_default();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         for n in 0..20 {
             app.push_message_tracked(ChatMessage::new(
                 MessageRole::User,
@@ -2521,8 +2519,10 @@ mod tests {
     fn composer_shutdown_selects_guidance_over_competing_status() {
         for status in [AppStatus::Error, AppStatus::CommandPending] {
             let mut app = App::test_default();
-            app.status = status;
-            app.turn.pending_command_label = Some("COMPETING_LABEL".into());
+            app.seed_status(status);
+            if status == AppStatus::CommandPending {
+                app.seed_control(Some("COMPETING_LABEL"));
+            }
             app.input.set_text("UNSENT_DRAFT");
             app.request_shutdown();
             let v = draw_composer_fixture(&mut app, 90, 18);

@@ -106,8 +106,8 @@ On Unix except macOS, `Ctrl+Z` is reserved for process suspend.
 
 | Shortcut | Action |
 | --- | --- |
-| `Left`, `Up` | Move to the previous option. |
-| `Right`, `Down` | Move to the next option. |
+| `Left`, `Right` | Select a permission option. |
+| `Up`, `Down` | Switch between pending requests when several are waiting. On plan approvals, move between options. |
 | `Enter` | Confirm the focused option. |
 | `Esc` | Cancel. |
 | `Tab` | Move focus. |

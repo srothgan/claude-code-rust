@@ -71,7 +71,7 @@ fn inline_emphasis_handoff_releases_only_closed_context_and_keeps_the_independen
     let label = HistoryOutputId::AssistantLabel(message.id);
     app.push_message_tracked(message);
     app.bind_active_turn_assistant(0);
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     for width in [32, 80] {
         let open = render(&mut app, width, &BTreeSet::new());
         assert!(visible(&target_rows(&open, &first_id)).contains("BEFORE **BOLD"));

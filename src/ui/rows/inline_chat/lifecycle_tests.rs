@@ -461,7 +461,7 @@ fn terminal_tool_results_do_not_infer_a_new_activity_phase() {
                     .iter()
                     .any(|s| s.kind == LiveRowBoundaryKind::AssistantThinking)
             );
-            assert_eq!(app.status, AppStatus::Running);
+            assert_eq!(app.status(), AppStatus::Running);
         }
         let activity = crate::ui::rows::activity::ActivityRowsCache::default().rows(
             &app,
@@ -482,7 +482,7 @@ fn terminal_tool_results_do_not_infer_a_new_activity_phase() {
         assert!(!thinking.commit_ready);
         assert!(text(rendered.segment_rows(thinking).unwrap()).contains("Thinking"));
         complete(&mut app);
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert!(
             !rows(&mut app)
                 .segments()

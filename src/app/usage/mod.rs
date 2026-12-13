@@ -4,6 +4,7 @@ mod oauth;
 
 use crate::agent::events::ClientEvent;
 use crate::agent::types::{StructuredUsageSnapshot, StructuredUsageWindow};
+use crate::app::state::UsageRequest;
 use crate::app::{
     App, ExtraUsage, SessionUsageSummary, UsageActivitySummary, UsageActivityWindow,
     UsageBehaviorAttribution, UsageNamedAttribution, UsageSnapshot, UsageSourceKind, UsageWindow,
@@ -18,7 +19,7 @@ struct UsageRefreshFailure {
 }
 
 pub(crate) fn request_refresh_if_needed(app: &mut App) {
-    if app.usage.in_flight {
+    if app.usage.pending.is_some() {
         return;
     }
     if app.usage.snapshot.as_ref().is_some_and(snapshot_is_fresh) {
@@ -28,33 +29,34 @@ pub(crate) fn request_refresh_if_needed(app: &mut App) {
 }
 
 pub(crate) fn request_refresh(app: &mut App) {
-    if app.usage.in_flight || tokio::runtime::Handle::try_current().is_err() {
+    if app.usage.pending.is_some() || tokio::runtime::Handle::try_current().is_err() {
         return;
     }
 
-    apply_refresh_started(app);
-
+    app.usage.last_error = None;
+    app.usage.last_attempted_source = None;
     if let (Some(connection), Some(session_id)) =
         (app.session_runtime.conn.as_ref(), app.session_runtime.session_id.as_ref())
-        && connection.get_usage(session_id.as_str().to_owned()).is_ok()
+        && let Ok(id) = connection.get_usage(session_id.to_string())
     {
+        app.usage.pending = Some(UsageRequest::Sdk(id));
         return;
     }
-
-    spawn_host_refresh(app, None);
+    spawn_host_refresh(app, uuid::Uuid::new_v4().to_string(), None);
 }
 
-fn spawn_host_refresh(app: &App, sdk_error: Option<String>) {
+fn spawn_host_refresh(app: &mut App, request_id: String, sdk_error: Option<String>) {
+    app.usage.pending = Some(UsageRequest::Host(request_id.clone()));
     let probe = HostProbe::system();
     let event_tx = app.event_tx.clone();
-    let epoch = app.session_runtime.session_scope_epoch;
     let cwd_raw = app.cwd_raw.clone();
 
     tokio::task::spawn_local(async move {
-        let _ = event_tx.send(ClientEvent::UsageRefreshStarted { epoch }).await;
         match refresh_snapshot_auto(&probe, cwd_raw).await {
             Ok(snapshot) => {
-                let _ = event_tx.send(ClientEvent::UsageSnapshotReceived { epoch, snapshot }).await;
+                let _ = event_tx
+                    .send(ClientEvent::UsageSnapshotReceived { request_id, snapshot })
+                    .await;
             }
             Err(error) => {
                 let message = sdk_error.map_or(error.message.clone(), |sdk_error| {
@@ -64,7 +66,11 @@ fn spawn_host_refresh(app: &App, sdk_error: Option<String>) {
                     )
                 });
                 let _ = event_tx
-                    .send(ClientEvent::UsageRefreshFailed { epoch, message, source: error.source })
+                    .send(ClientEvent::UsageRefreshFailed {
+                        request_id,
+                        message,
+                        source: error.source,
+                    })
                     .await;
             }
         }
@@ -73,9 +79,13 @@ fn spawn_host_refresh(app: &App, sdk_error: Option<String>) {
 
 pub(crate) fn apply_structured_sdk_result(
     app: &mut App,
+    request_id: String,
     snapshot: Option<StructuredUsageSnapshot>,
     error: Option<String>,
 ) {
+    if !matches!(&app.usage.pending, Some(UsageRequest::Sdk(id)) if id == &request_id) {
+        return;
+    }
     if let Some(snapshot) = snapshot {
         apply_refresh_success(app, map_structured_sdk_snapshot(snapshot));
         return;
@@ -83,7 +93,7 @@ pub(crate) fn apply_structured_sdk_result(
 
     let message = error.unwrap_or_else(|| "structured SDK usage returned no snapshot".to_owned());
     if tokio::runtime::Handle::try_current().is_ok() {
-        spawn_host_refresh(app, Some(message));
+        spawn_host_refresh(app, request_id, Some(message));
     } else {
         apply_refresh_failure(app, message.clone(), UsageSourceKind::Sdk);
     }
@@ -189,28 +199,22 @@ fn nonnegative_number(value: Option<f64>) -> Option<f64> {
     (value.is_finite() && value >= 0.0).then_some(value)
 }
 
-pub(crate) fn apply_refresh_started(app: &mut App) {
-    app.usage.in_flight = true;
-    app.usage.last_error = None;
-    app.usage.last_attempted_source = None;
-}
-
 pub(crate) fn apply_refresh_success(app: &mut App, snapshot: UsageSnapshot) {
     app.usage.last_attempted_source = Some(snapshot.source);
     app.usage.snapshot = Some(snapshot);
-    app.usage.in_flight = false;
+    app.usage.pending = None;
     app.usage.last_error = None;
 }
 
 pub(crate) fn apply_refresh_failure(app: &mut App, message: String, source: UsageSourceKind) {
-    app.usage.in_flight = false;
+    app.usage.pending = None;
     app.usage.last_error = Some(message);
     app.usage.last_attempted_source = Some(source);
 }
 
 pub(crate) fn reset_for_session_change(app: &mut App) {
     app.usage.snapshot = None;
-    app.usage.in_flight = false;
+    app.usage.pending = None;
     app.usage.last_error = None;
     app.usage.last_attempted_source = None;
 }

@@ -43,7 +43,7 @@ fn emitted_title_projects_effective_status_and_motion_preferences() {
     }
     assert!(moving.len() > 1, "ordinary activity can animate");
     for state in [AppStatus::Connecting, AppStatus::CommandPending, AppStatus::Running] {
-        app.status = state;
+        app.seed_status(state);
         setting(&mut app, "prefersReducedMotion", true);
         let fixed = emitted(&app);
         for frame in [0, 19, 77] {
@@ -51,19 +51,19 @@ fn emitted_title_projects_effective_status_and_motion_preferences() {
             assert_eq!(emitted(&app), fixed);
         }
         for idle in [AppStatus::Ready, AppStatus::Error] {
-            app.status = idle;
+            app.seed_status(idle);
             let output = emitted(&app);
             assert!(output.starts_with("\x1b]2;") && output.ends_with(" Orbit Lab\x07"));
             assert_ne!(output, fixed);
         }
     }
     for state in [AppStatus::Running, AppStatus::Ready, AppStatus::Error] {
-        app.status = state;
+        app.seed_status(state);
         setting(&mut app, "presentation.showStatusInTerminalTab", false);
         assert_eq!(emitted(&app), "\x1b]2;Orbit Lab\x07");
     }
     app.config.snapshot = None;
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     let reset: std::collections::BTreeSet<_> = (0..80)
         .map(|frame| {
             app.spinner_frame = frame;

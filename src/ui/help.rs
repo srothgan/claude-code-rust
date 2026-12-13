@@ -31,13 +31,13 @@ pub(crate) fn subagent_help_items(app: &App) -> Vec<(String, String)> {
 }
 
 fn build_key_help_items(app: &App) -> Vec<(String, String)> {
-    if app.status == AppStatus::Connecting {
+    if app.status() == AppStatus::Connecting {
         return blocked_input_help_items(app, "Unavailable while connecting");
     }
     if let Some(label) = app.displayed_pending_command_label() {
         return blocked_input_help_items(app, &format!("Unavailable while command runs ({label})"));
     }
-    if app.status == AppStatus::Error {
+    if app.status() == AppStatus::Error {
         return blocked_input_help_items(app, "Unavailable after error");
     }
 
@@ -194,7 +194,7 @@ fn build_slash_command_items(app: &App) -> Vec<(String, String)> {
     use std::collections::BTreeMap;
 
     let mut rows = Vec::new();
-    if app.status == AppStatus::Connecting {
+    if app.status() == AppStatus::Connecting {
         rows.push(("Loading commands...".to_owned(), String::new()));
         return rows;
     }
@@ -236,7 +236,7 @@ fn build_slash_command_items(app: &App) -> Vec<(String, String)> {
 
 fn build_subagent_help_items(app: &App) -> Vec<(String, String)> {
     let mut rows = Vec::new();
-    if app.status == AppStatus::Connecting {
+    if app.status() == AppStatus::Connecting {
         rows.push(("Loading subagents...".to_owned(), String::new()));
         return rows;
     }
@@ -306,8 +306,10 @@ mod tests {
             (AppStatus::Error, None, false),
         ] {
             let mut app = App::test_default();
-            app.status = status;
-            app.turn.pending_command_label = cause.map(str::to_owned);
+            app.seed_status(status);
+            if status == AppStatus::CommandPending {
+                app.seed_control(cause);
+            }
             let rows = key_help_items(&app);
             assert_eq!(has_key(&rows, "Enter", "Send message"), usable, "{status:?}: {rows:?}");
             assert!(
@@ -329,7 +331,7 @@ mod tests {
         use crate::app::{FocusTarget, test_support::*};
         for question in [false, true] {
             let (mut app, _commands) = app_with_connection();
-            app.status = AppStatus::Ready;
+            app.seed_status(AppStatus::Ready);
             let context =
                 if question { KeyContext::InlineQuestion } else { KeyContext::InlinePermission };
             let mut bindings = default_bindings();
@@ -430,11 +432,11 @@ mod tests {
         use crate::agent::model;
         use crate::app::test_support::{app_with_connection, deliver_update};
         let (mut app, _commands) = app_with_connection();
-        app.status = AppStatus::Connecting;
+        app.seed_status(AppStatus::Connecting);
         let loading = super::subagent_help_items(&app);
         assert!(!loading.is_empty());
         assert!(loading.iter().all(|(label, _)| !label.starts_with('&')));
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         let mut auditor = model::AvailableAgent::new("auditor", "Inspect cedar regressions");
         auditor.model = Some("model-cedar".into());
         deliver_update(

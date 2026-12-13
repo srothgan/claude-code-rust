@@ -41,26 +41,30 @@ pub use messages::{
 };
 pub use paste::PasteState;
 pub(crate) use pending_messages::{PendingUserMessage, PendingUserMessages};
+#[cfg(test)]
+pub(crate) use sdk_inventory::RewindInventory;
+pub(crate) use sdk_inventory::RewindSource;
 pub use sdk_inventory::SdkInventoryState;
 pub(crate) use session_identity::TranscriptUpdateSource;
 pub use session_runtime::SessionRuntimeState;
+pub(crate) use session_runtime::SessionSnapshot;
 pub use startup::StartupState;
 pub use tool_call_info::{
     InlinePermission, InlineQuestion, SubagentPermissionContext, ToolCallInfo,
 };
 pub use transcript::Transcript;
 pub use turn::{ActiveCompaction, CompactionState, TurnState};
-pub(crate) use turn::{Interrupt, PromptAdmission};
+pub(crate) use turn::{Availability, Interrupt, PendingCommand, PromptAdmission};
 pub use turn_notices::{TurnNoticeLocation, TurnNoticeRef};
-pub(crate) use types::ComposerBlockReason;
 pub use types::{
     AppStatus, ExtraUsage, HistoryRetentionPolicy, HistoryRetentionStats, LoginHint, McpState,
-    MessageUsage, ModeInfo, ModeState, PasteSessionState, PendingCommandAck, PostExitAction,
-    RecentSessionInfo, SelectionPoint, SessionPickerState, SessionUsageState, SessionUsageSummary,
-    ShutdownState, ToolCallScope, UpdatePromptAction, UpdatePromptState, UsageActivitySummary,
+    MessageUsage, ModeInfo, ModeState, PasteSessionState, PostExitAction, RecentSessionInfo,
+    SelectionPoint, SessionPickerState, SessionUsageState, SessionUsageSummary, ShutdownState,
+    ToolCallScope, UpdatePromptAction, UpdatePromptState, UsageActivitySummary,
     UsageActivityWindow, UsageBehaviorAttribution, UsageNamedAttribution, UsageSnapshot,
     UsageSourceKind, UsageState, UsageWindow,
 };
+pub(crate) use types::{ComposerBlockReason, ContextRequest, UsageRequest};
 
 mod prelude {
     pub(super) use super::BtwRequests;
@@ -75,13 +79,12 @@ mod prelude {
     pub(super) use super::session_runtime::SessionRuntimeState;
     pub(super) use super::startup::StartupState;
     pub(super) use super::transcript::Transcript;
-    pub(super) use super::turn::TurnState;
+    pub(super) use super::turn::{Availability, PendingCommand, TurnState};
     pub(super) use super::turn_notices::TurnNoticeRef;
     pub(super) use super::types::{
         AppStatus, ComposerAccess, ComposerBlockReason, HistoryRetentionPolicy,
-        HistoryRetentionStats, McpState, PasteSessionState, PendingCommandAck, RecentSessionInfo,
-        SelectionPoint, SessionPickerState, ShutdownState, ToolCallScope, UpdatePromptState,
-        UsageState,
+        HistoryRetentionStats, McpState, PasteSessionState, RecentSessionInfo, SelectionPoint,
+        SessionPickerState, ShutdownState, ToolCallScope, UpdatePromptState, UsageState,
     };
     pub(super) use crate::agent::events::ClientEvent;
     pub(super) use crate::agent::model;

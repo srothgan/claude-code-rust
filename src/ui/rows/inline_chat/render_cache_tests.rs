@@ -65,7 +65,7 @@ fn streamed_frames_match_layout_without_render_caches() {
         (document(), 61, &[100, 37, 100, 24][..]),
     ] {
         let (mut app, _commands) = app_with_connection();
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         let mut start = 0;
         let mut frame = 0;
         while start < source.len() {
@@ -83,7 +83,7 @@ fn streamed_frames_match_layout_without_render_caches() {
                 "{chunk_bytes}-byte chunks: frame {frame} after {end} bytes at width {width}"
             );
         }
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         for &width in widths {
             assert_eq!(rows(&mut app, width), rows_with_empty_caches(&mut app, width));
         }

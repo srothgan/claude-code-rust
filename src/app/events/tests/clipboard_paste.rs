@@ -62,7 +62,7 @@ fn clipboard_undo_and_redo_control_the_images_in_the_submitted_prompt() {
     use crate::app::test_support::press;
     for redo in [false, true] {
         let (mut app, mut commands) = app_with_bridge_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("\u{e9} draft suffix");
         app.input.set_cursor(0, 2);
         app.clipboard_paste =
@@ -234,7 +234,7 @@ fn no_prompt(commands: &mut crate::agent::client::CommandReceiver) {
 fn clipboard_images_keep_cursor_association_and_exact_prompt_payloads() {
     for multi in [false, true] {
         let (mut app, mut commands) = app_with_bridge_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("\u{e9} \u{5c3e}");
         app.input.set_cursor(0, 2);
         app.clipboard_paste =
@@ -291,7 +291,7 @@ fn clipboard_failure_preserves_prior_content_and_allows_a_successful_retry() {
         (oversized_image, vec!["large", "10 MiB"]),
     ] {
         let (mut app, mut commands) = app_with_bridge_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("draft tail");
         app.input.set_cursor(0, 6);
         app.clipboard_paste =
@@ -344,7 +344,7 @@ fn clipboard_failure_preserves_prior_content_and_allows_a_successful_retry() {
 async fn fullscreen_clipboard_routing_preserves_the_composer_and_remains_reusable() {
     use crate::app::test_support::press;
     let (mut app, mut commands) = app_with_bridge_connection();
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     app.input.set_text("draft tail");
     app.input.set_cursor(0, 6);
     app.clipboard_paste =
@@ -375,7 +375,7 @@ fn clipboard_image_follows_accepted_held_text_at_its_original_cursor() {
     for typed in ["ab", "abc"] {
         let clock = EventClock::new();
         let (mut app, mut commands) = app_with_bridge_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("\u{e9} |\u{5c3e}");
         app.input.set_cursor(0, 2);
         for ch in typed.chars() {
@@ -418,7 +418,7 @@ fn history_key(app: &mut App, redo: bool) {
 fn clipboard_history_keeps_each_payload_and_survives_a_no_op_edit() {
     use crate::app::test_support::press;
     let (mut app, mut commands) = app_with_bridge_connection();
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     app.input.set_text("suffix");
     app.input.set_cursor(0, 0);
     app.clipboard_paste =
@@ -452,7 +452,7 @@ fn editing_after_clipboard_undo_cannot_revive_the_discarded_image() {
     use crate::app::test_support::press;
     for replacement_image in [false, true] {
         let (mut app, mut commands) = app_with_bridge_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("draft ");
         app.clipboard_paste =
             ClipboardImagePaste { trigger: KeyEventKind::Press, read: two_pixel_image };
@@ -484,7 +484,7 @@ fn clipboard_without_an_image_consumes_both_shortcut_encodings_silently() {
     {
         for trigger in [KeyEventKind::Press, KeyEventKind::Release] {
             let (mut app, mut commands) = app_with_bridge_connection();
-            app.status = AppStatus::Ready;
+            app.seed_status(AppStatus::Ready);
             app.input.set_text("draft suffix");
             app.input.set_cursor(0, 6);
             let before = app.input.snapshot();

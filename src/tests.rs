@@ -3,10 +3,18 @@
 use super::Cli;
 use clap::Parser;
 
-/// The fixture root as the platform spells its own working directory: physical on Unix
-/// (macOS temp dirs sit behind a symlink), as given on Windows.
+/// Windows temporary directories can have a short user-profile alias.
+pub(crate) fn absolute_project_root(path: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(windows) { platform_root(path) } else { path.to_path_buf() }
+}
+
 fn platform_root(path: &std::path::Path) -> std::path::PathBuf {
-    if cfg!(windows) { path.to_path_buf() } else { path.canonicalize().expect("canonical tempdir") }
+    let physical = path.canonicalize().expect("canonical tempdir");
+    #[cfg(windows)]
+    if let Some(long) = physical.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        return long.into();
+    }
+    physical
 }
 
 #[test]
@@ -30,7 +38,7 @@ fn a_relative_dir_resolves_to_the_absolute_directory_it_names() {
 }
 
 #[test]
-fn an_absolute_dir_is_used_as_given_even_without_a_process_dir() {
+fn an_absolute_dir_resolves_even_without_a_process_dir() {
     let base = tempfile::tempdir().expect("tempdir");
     let project = base.path().join("project");
     std::fs::create_dir_all(&project).expect("project");
@@ -40,7 +48,8 @@ fn an_absolute_dir_is_used_as_given_even_without_a_process_dir() {
     })
     .expect("absolute dir needs no process dir");
 
-    assert_eq!(resolved, project);
+    assert_eq!(resolved, absolute_project_root(&project));
+    assert_eq!(super::resolve_working_dir(None, || Ok(project)).unwrap(), resolved);
 }
 
 #[test]
@@ -61,7 +70,7 @@ fn session_configuration_resolves_against_the_working_directory_option() {
     let config = cli.resolve_session_config().expect("resolved");
     assert_eq!(
         config.additional_directories,
-        [project.path().join("docs").to_str().expect("UTF-8 path")]
+        [absolute_project_root(project.path()).join("docs").to_str().expect("UTF-8 path")]
     );
     let cli = Cli::try_parse_from(["claude-rs", "-C", dir, "--add-dir", "absent"]).expect("parse");
     let error = cli.resolve_session_config().expect_err("missing directory");

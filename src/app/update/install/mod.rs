@@ -110,7 +110,7 @@ pub fn run_update_worker(args: &UpdateWorkerArgs) -> i32 {
 /// Report a failed automatic install once the launch transcript is settled.
 pub(in crate::app) fn maybe_emit_failure_notice(app: &mut App) {
     if app.surface_mode != SurfaceMode::Chat
-        || !matches!(app.status, AppStatus::Ready)
+        || !matches!(app.status(), AppStatus::Ready)
         || !app.startup.launch_completed()
     {
         return;

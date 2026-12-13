@@ -50,6 +50,7 @@ const {
   scheduleBridgeCommand,
 } = await import("./bridge.js");
 import type { SessionState } from "./bridge.js";
+import { PromptDelivery } from "./bridge/prompt_delivery.js";
 import {
   getSessionMessages,
   type Options,
@@ -528,6 +529,7 @@ function makeSessionState(): SessionState {
     fastModeState: "off",
     query: {} as import("@anthropic-ai/claude-agent-sdk").Query,
     input,
+    promptDelivery: new PromptDelivery(),
     connected: true,
     closing: false,
     connectEvent: "connected",
@@ -1787,6 +1789,12 @@ test("pending mode completions acknowledge newer observations and cannot publish
         await boundedBridgeTask(pending);
       });
       assert.deepEqual(calls, ["plan"]);
+      assert.deepEqual(
+        events
+          .filter((event) => event.event === "control_settled")
+          .map((event) => event.request_id),
+        rejected ? [] : ["held-mode"],
+      );
       const updates = publishedModes(events);
       assert.ok(updates.length > 0);
       for (const update of updates) {
@@ -4106,6 +4114,69 @@ async function dispatchData(
   );
 }
 
+test("missing sessions settle the original usage reads through their typed replies", async () => {
+  for (const [command, event] of [
+    ["get_usage", "usage_snapshot"],
+    ["get_context_usage", "context_usage"],
+  ] as const) {
+    const session_id = crypto.randomUUID();
+    const replies = await captureBridgeEventsAsync(async () =>
+      handleSessionDataCommand({ command, session_id }, "missing", dataCommandDeps()),
+    );
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0]?.request_id, "missing");
+    assert.equal(replies[0]?.session_id, session_id);
+    assert.equal(replies[0]?.event, event);
+    assert.equal(replies[0]?.percentage, undefined);
+    assert.equal(replies[0]?.snapshot, undefined);
+    if (command === "get_usage") assert.ok(replies[0]?.error);
+  }
+});
+
+test("a context read from the previous conversation cannot republish its model after clear", async () => {
+  await withCommandTargets(async (target) => {
+    const native = commandInitQuery(target, async () => []);
+    const release = bridgeDeferred<{ percentage: number; model: string }>();
+    const entered = bridgeDeferred<void>();
+    Object.assign(target.query, {
+      getContextUsage: async () => {
+        entered.resolve();
+        return release.promise;
+      },
+    });
+    const events = await captureBridgeEventsAsync(async () => {
+      const read = handleSessionDataCommand(
+        { command: "get_context_usage", session_id: target.sessionId },
+        "old-read",
+        dataCommandDeps(),
+      );
+      try {
+        await boundedBridgeTask(entered.promise);
+        handleSdkMessage(target, {
+          type: "conversation_reset",
+          new_conversation_id: "different",
+          session_id: target.sessionId,
+        } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+      } finally {
+        release.resolve({ percentage: 80, model: "stale-model" });
+        await read;
+        await native.settle();
+      }
+    });
+    assert.ok(
+      events.some((event) => event.event === "context_usage" && event.request_id === "old-read"),
+    );
+    assert.notEqual(target.resolvedRuntimeModelId, "stale-model");
+    assert.ok(
+      !events.some(
+        (event) =>
+          (event.update as { current_model?: { resolved_id: string } } | undefined)?.current_model
+            ?.resolved_id === "stale-model",
+      ),
+    );
+  });
+});
+
 test("parsed context requests publish independent bounded percentages and the returned model on the intended session", async () => {
   const rows = [
     { value: { percentage: 42.4, model: " claude-sonnet-4-7 " }, expected: 42, model: true },
@@ -5585,7 +5656,7 @@ test("send now reconciles native queue confirmations across the first SDK init",
       [a, b, init, init],
       ["A", "B"],
     ],
-    [[a, b, lifecycle("B", "started"), init], []],
+    [[a, b, lifecycle("B", "started"), init], ["A"]],
     [[a, b, lifecycle("A", "cancelled"), init], ["B"]],
     [[a, b, reset, init], []],
     [[a, b, { ...init, capabilities: [] }], []],
@@ -5686,6 +5757,73 @@ test("send now requires advertised native support and correlates only the guarde
   }
 });
 
+test("a task result cannot start a waiting send or finish an identified human execution", async () => {
+  await promptAdmissionFixture(async (session) => {
+    await handOffPrompt(session, "waiting");
+    const emit = (frame: Record<string, unknown>) =>
+      handleSdkMessage(session, {
+        session_id: session.sessionId,
+        uuid: crypto.randomUUID(),
+        ...frame,
+      } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+    const notification = {
+      type: "result",
+      subtype: "success",
+      origin: { kind: "task-notification" },
+    };
+    const events = await captureBridgeEventsAsync(async () => {
+      emit({ type: "command_lifecycle", state: "queued", command_uuid: "waiting" });
+      emit(notification);
+      emit({ type: "command_lifecycle", state: "started", command_uuid: "waiting" });
+      emit(notification);
+      emit({ type: "result", subtype: "error_during_execution", errors: ["worker error"] });
+      emit({ ...notification, parent_tool_use_id: "child", user_message_uuid: "waiting" });
+      emit({ ...notification, agent_id: "worker", user_message_uuid: "waiting" });
+      emit({ type: "result", subtype: "success", user_message_uuid: "waiting" });
+    });
+    assert.ok(
+      events.some((event) => (event.update as { message?: string })?.message === "worker error"),
+    );
+    assert.ok(!events.some((event) => event.event === "turn_error"));
+    assert.deepEqual(
+      events.flatMap((e) => {
+        if (e.event === "turn_complete") return ["complete"];
+        if (e.event === "user_message_started") return [`${e.source}:${e.message_uuid}`];
+        return [];
+      }),
+      ["complete", "command_lifecycle:waiting", "result:waiting", "complete"],
+    );
+  });
+});
+
+test("a result-only batch names its members and leaves other delivered prompts cancellable", async () => {
+  await promptAdmissionFixture(async (session) => {
+    for (const id of ["A", "B", "C"]) await handOffPrompt(session, id);
+    const events = await captureBridgeEventsAsync(async () => {
+      handleResultMessage(session, {
+        type: "result",
+        subtype: "success",
+        user_message_uuids: ["C", "B", "C"],
+        user_message_uuid: "B",
+      });
+      handleSdkMessage(session, {
+        type: "command_lifecycle",
+        state: "cancelled",
+        command_uuid: "A",
+      } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+    });
+    assert.deepEqual(
+      events.map((e) => [e.event, e.message_uuid]),
+      [
+        ["user_message_started", "C"],
+        ["user_message_started", "B"],
+        ["turn_complete", undefined],
+        ["user_message_rejected", "A"],
+      ],
+    );
+  });
+});
+
 test("SDK idle observations and terminal results retain their independent delivery order", async () => {
   for (const idleFirst of [true, false]) {
     await withCommandTargets(async (target) => {
@@ -5703,7 +5841,7 @@ test("SDK idle observations and terminal results retain their independent delive
         const input = target.input[Symbol.asyncIterator]();
         assert.equal((await input.next()).value.uuid, "question");
         const idle = { type: "system", subtype: "session_state_changed", state: "idle" };
-        const result = { type: "result", subtype: "success" };
+        const result = { type: "result", subtype: "success", user_message_uuid: "question" };
         for (const frame of idleFirst ? [idle, result] : [result, idle]) {
           handleSdkMessage(
             target,
@@ -17478,6 +17616,15 @@ test("pending Ultracode command and native refresh reads cannot revive snapshots
                 ),
               false,
             );
+            assert.equal(
+              observed
+                .slice(cutoff)
+                .filter(
+                  (event) =>
+                    event.event === "control_settled" && event.request_id === "obsolete-ultracode",
+                ).length,
+              row.branch === "command" && row.transition.startsWith("new-") ? 1 : 0,
+            );
             newUnknown = false;
             const live = row.transition === "close" ? peer : target;
             if (live === peer) Object.assign(peer.query, { getSettings: async () => off });
@@ -19134,4 +19281,204 @@ test("note-only answers stay free text while blank answers use the advertised sk
       );
     }
   }
+});
+
+test("reset retires SDK handoff, buffered and delayed prompts while admitting the new conversation", async () => {
+  await promptAdmissionFixture(async (session) => {
+    await handOffPrompt(session, "handed");
+    const prompt = (message_uuid: string, conversation_id?: string) =>
+      dispatchParsedPrompt({
+        command: "prompt",
+        session_id: session.sessionId,
+        conversation_id,
+        message_uuid,
+        chunks: [{ kind: "text", value: message_uuid }],
+      });
+    await prompt("buffered");
+    const emit = (frame: Record<string, unknown>) =>
+      handleSdkMessage(session, {
+        session_id: session.sessionId,
+        ...frame,
+      } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+    const events = await captureBridgeEventsAsync(async () => {
+      const reset = {
+        type: "conversation_reset",
+        new_conversation_id: "next",
+        trigger: "clear",
+        user_message_uuid: "clear",
+      };
+      emit(reset);
+      await prompt("delayed");
+      await prompt("fresh", "next");
+      emit(reset);
+      const next = await nextPromptItem(session.input[Symbol.asyncIterator]());
+      assert.equal(next.value.uuid, "fresh");
+      for (const user_message_uuid of ["handed", "clear"]) {
+        emit({ type: "command_lifecycle", state: "started", command_uuid: user_message_uuid });
+        emit({ type: "result", subtype: "success", user_message_uuid });
+      }
+    });
+    assert.ok(
+      !events.some((e) => e.event === "turn_complete" || e.event === "user_message_started"),
+    );
+    assert.equal(
+      events.filter((e) => (e.update as { type?: string })?.type === "conversation_reset").length,
+      1,
+    );
+  });
+});
+
+test("clear followed by SDK init preserves buffered, delivered and crossing prompts", async () => {
+  for (const stage of ["buffered", "delivered", "crossing"]) {
+    await promptAdmissionFixture(async (session) => {
+      session.connected = true;
+      session.query = {
+        supportedCommands: async () => [],
+        supportedAgents: async () => [],
+      } as unknown as SessionState["query"];
+      const old = session.sessionId;
+      const next = crypto.randomUUID();
+      const emit = (frame: Record<string, unknown>) =>
+        handleSdkMessage(session, {
+          session_id: session.sessionId,
+          ...frame,
+        } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+      const send = () =>
+        dispatchParsedPrompt({
+          command: "prompt",
+          session_id: old,
+          conversation_id: "fresh",
+          message_uuid: "early",
+          chunks: [{ kind: "text", value: "EARLY-F2" }],
+        });
+      const read = async () => {
+        const item = await nextPromptItem(session.input[Symbol.asyncIterator]());
+        assert.equal(item.value.uuid, "early");
+        assert.equal(item.value.session_id, session.sessionId);
+      };
+      const events = await captureBridgeEventsAsync(async () => {
+        emit({
+          type: "conversation_reset",
+          new_conversation_id: "fresh",
+          user_message_uuid: "clear",
+        });
+        if (stage !== "crossing") await send();
+        if (stage === "delivered") await read();
+        emit({ type: "system", subtype: "init", session_id: next });
+        if (stage === "crossing") await send();
+        if (stage !== "delivered") await read();
+        emit({ type: "result", subtype: "success", user_message_uuid: "clear" });
+        emit({ type: "command_lifecycle", state: "started", command_uuid: "early" });
+        emit({ type: "result", subtype: "success", user_message_uuid: "early" });
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+      assert.ok(
+        events.some(
+          (e) =>
+            e.session_id === old &&
+            (e.update as { new_session_id?: string })?.new_session_id === next,
+        ),
+      );
+      assert.ok(!events.some((e) => e.event === "session_replaced"));
+      assert.deepEqual(
+        events.filter((e) => e.event === "turn_complete").map((e) => e.session_id),
+        [next],
+      );
+      assert.ok(
+        events.some(
+          (e) =>
+            e.event === "user_message_started" &&
+            e.session_id === next &&
+            e.message_uuid === "early",
+        ),
+      );
+    });
+  }
+});
+
+test("replayed results cannot finish later autonomous output", async () => {
+  await promptAdmissionFixture(async (session) => {
+    await handOffPrompt(session, "first");
+    const events = await captureBridgeEventsAsync(async () => {
+      const result = {
+        type: "result",
+        subtype: "success",
+        user_message_uuid: "first",
+        uuid: crypto.randomUUID(),
+      };
+      handleResultMessage(session, result);
+      activityStream(session, {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "autonomous" },
+      });
+      handleResultMessage(session, { ...result, uuid: crypto.randomUUID() });
+      const autonomous = { type: "result", subtype: "success", uuid: crypto.randomUUID() };
+      handleResultMessage(session, autonomous);
+      handleResultMessage(session, autonomous);
+    });
+    assert.deepEqual(
+      events.flatMap((e) =>
+        e.event === "turn_complete"
+          ? ["complete"]
+          : (e.update as { type?: string })?.type === "agent_message_chunk"
+            ? ["output"]
+            : [],
+      ),
+      ["complete", "output", "complete"],
+    );
+  });
+});
+
+test("missing MCP sessions return typed failures to their owners", async () => {
+  for (const command of ["mcp_status", "mcp_set_servers"]) {
+    const events = await dispatchMcp({
+      command,
+      session_id: "missing-session",
+      request_id: command,
+      servers: {},
+    });
+    assert.deepEqual(
+      events.map((event) => [event.event, event.request_id]),
+      [[command === "mcp_status" ? "mcp_snapshot" : "mcp_operation_error", command]],
+    );
+  }
+});
+
+test("a started batch keeps earlier members live until the shared result", async () => {
+  await promptAdmissionFixture(async (session) => {
+    for (const id of ["A", "B"]) await handOffPrompt(session, id);
+    const emit = (frame: Record<string, unknown>) =>
+      handleSdkMessage(session, {
+        session_id: session.sessionId,
+        uuid: crypto.randomUUID(),
+        ...frame,
+      } as unknown as import("@anthropic-ai/claude-agent-sdk").SDKMessage);
+    const events = await captureBridgeEventsAsync(async () => {
+      for (const command_uuid of ["A", "B"])
+        emit({ type: "command_lifecycle", state: "started", command_uuid });
+      const chunk = {
+        type: "stream_event",
+        user_message_uuid: "A",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "batch" },
+        },
+      };
+      emit(chunk);
+      emit({ type: "result", subtype: "success", user_message_uuids: ["A", "B"] });
+      emit(chunk);
+    });
+    assert.deepEqual(
+      events.flatMap((e) =>
+        e.event === "turn_complete"
+          ? ["complete"]
+          : (e.update as { type?: string })?.type === "agent_message_chunk"
+            ? ["output"]
+            : [],
+      ),
+      ["output", "complete"],
+    );
+  });
 });

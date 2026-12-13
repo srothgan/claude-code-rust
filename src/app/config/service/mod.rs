@@ -23,7 +23,7 @@ fn request_agent_settings(app: &mut App) {
     let (Some(conn), Some(session_id)) =
         (app.session_runtime.conn.as_ref(), app.session_runtime.session_id.as_ref())
     else {
-        if app.status != crate::app::AppStatus::Connecting {
+        if app.status() != crate::app::AppStatus::Connecting {
             app.config.status_message =
                 Some("Agent settings require an active session.".to_owned());
         }

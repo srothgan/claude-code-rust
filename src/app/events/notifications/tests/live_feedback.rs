@@ -50,7 +50,7 @@ fn replay_rebuilds_distinct_notice_content_and_severity_without_reviving_tool_al
             model::ToolCallUpdateFields::new().status(model::ToolCallStatus::Completed),
         )),
     ];
-    crate::app::events::session_reset::load_resume_history(&mut app, &history);
+    crate::app::events::session_reset::replace_transcript(&mut app, None, history.clone());
     assert_eq!(notices(&app), [("HISTORICAL_INFO".into(), SystemSeverity::Info)]);
     for id in ["terminal-tool", "updated-tool"] {
         sdk(&mut app, &proactive(id), false);
@@ -74,7 +74,7 @@ fn replay_rebuilds_distinct_notice_content_and_severity_without_reviving_tool_al
         ]
     );
     assert!(deliveries().is_empty());
-    crate::app::events::session_reset::load_resume_history(&mut app, &history);
+    crate::app::events::session_reset::replace_transcript(&mut app, None, history);
     assert_eq!(notices(&app), [("HISTORICAL_INFO".into(), SystemSeverity::Info)]);
     assert!(deliveries().is_empty());
     sdk(&mut app, &named_notice("later", "LATER_INFO", "low"), false);
@@ -319,7 +319,7 @@ async fn notification_identity_survives_real_session_replacement_and_separates_o
             crate::app::handle_client_event(
                 &mut app,
                 ClientEvent::SessionReplaced {
-                    resume: None,
+                    origin: crate::agent::events::SessionOrigin::Uncorrelated,
                     session_id: session.into(),
                     cwd,
                     current_model: model::CurrentModel::new("fixture", "Fixture", "Fixture"),

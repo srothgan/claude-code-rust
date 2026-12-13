@@ -125,6 +125,8 @@ pub enum BridgeCommand {
     },
     Prompt {
         session_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        conversation_id: Option<String>,
         message_uuid: String,
         chunks: Vec<types::PromptChunk>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -594,6 +596,9 @@ pub enum BridgeEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         terminal_reason: Option<types::TerminalReason>,
     },
+    ControlSettled {
+        session_id: String,
+    },
     SlashError {
         session_id: String,
         message: String,
@@ -753,6 +758,7 @@ impl BridgeEvent {
             Self::TurnInterruptReceipt { .. } => "turn_interrupt_receipt",
             Self::TurnComplete { .. } => "turn_complete",
             Self::TurnError { .. } => "turn_error",
+            Self::ControlSettled { .. } => "control_settled",
             Self::SlashError { .. } => "slash_error",
             Self::SessionTitleResult { .. } => "session_title_result",
             Self::SessionResumeFailed { .. } => "session_resume_failed",
@@ -803,6 +809,7 @@ impl BridgeEvent {
             | Self::TurnInterruptReceipt { session_id, .. }
             | Self::TurnComplete { session_id, .. }
             | Self::TurnError { session_id, .. }
+            | Self::ControlSettled { session_id }
             | Self::SlashError { session_id, .. }
             | Self::SessionTitleResult { session_id, .. }
             | Self::SessionResumeFailed { session_id, .. }
@@ -859,6 +866,7 @@ impl BridgeEvent {
             | Self::TurnInterruptReceipt { .. }
             | Self::TurnComplete { .. }
             | Self::TurnError { .. }
+            | Self::ControlSettled { .. }
             | Self::SlashError { .. }
             | Self::SessionTitleResult { .. }
             | Self::SessionResumeFailed { .. }
@@ -973,6 +981,7 @@ mod tests {
             request_id: None,
             command: BridgeCommand::Prompt {
                 session_id: "s1".to_owned(),
+                conversation_id: Some("fresh".into()),
                 message_uuid: "message-1".to_owned(),
                 chunks: vec![types::PromptChunk {
                     kind: "text".to_owned(),
@@ -987,6 +996,7 @@ mod tests {
             serde_json::json!({
                 "command": "prompt",
                 "session_id": "s1",
+                "conversation_id": "fresh",
                 "message_uuid": "message-1",
                 "chunks": [{ "kind": "text", "value": "next" }],
                 "inline_pastes": ["pasted text"]

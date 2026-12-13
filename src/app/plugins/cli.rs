@@ -358,7 +358,7 @@ mod tests {
         );
         assert!(app.config.last_error.is_none());
         assert!(app.plugins.last_error.is_none());
-        assert!(app.plugins.pending_reload.is_none());
+        assert!(app.plugins.pending_reload().is_none());
         assert!(commands.try_recv().is_err());
     }
 }

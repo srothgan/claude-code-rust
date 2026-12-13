@@ -212,29 +212,14 @@ fn sdk_conversion_keeps_account_session_and_activity_associations_across_availab
     assert_eq!(session.total_lines_removed, None);
 }
 
-async fn complete(app: &mut App, expected_epoch: u64) {
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(12), app.event_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        let terminal = match &event {
-            ClientEvent::UsageRefreshStarted { epoch } => {
-                assert_eq!(*epoch, expected_epoch);
-                false
-            }
-            ClientEvent::UsageSnapshotReceived { epoch, .. }
-            | ClientEvent::UsageRefreshFailed { epoch, .. } => {
-                assert_eq!(*epoch, expected_epoch);
-                true
-            }
-            _ => panic!("unexpected non-usage event"),
-        };
-        crate::app::handle_client_event(app, event);
-        if terminal {
-            return;
-        }
-    }
+async fn complete(app: &mut App) {
+    let event =
+        tokio::time::timeout(Duration::from_secs(12), app.event_rx.recv()).await.unwrap().unwrap();
+    assert!(matches!(
+        event,
+        ClientEvent::UsageSnapshotReceived { .. } | ClientEvent::UsageRefreshFailed { .. }
+    ));
+    crate::app::handle_client_event(app, event);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -341,12 +326,12 @@ async fn host_usage_fallback_preserves_source_policy_cached_data_and_retry() {
                     drop(commands.take());
                 }
                 app.cwd_raw = fixture.project.to_str().unwrap().into();
-                app.session_runtime.session_scope_epoch = 7;
                 app.usage.snapshot = Some(cached(9.0));
                 request_refresh(&mut app);
                 if origin == "sdk" {
+                    let usage_command = commands.as_mut().unwrap().try_recv().unwrap();
                     assert_eq!(
-                        commands.as_mut().unwrap().try_recv().unwrap().command,
+                        usage_command.command,
                         crate::agent::wire::BridgeCommand::GetUsage {
                             session_id: "session-1".into()
                         }
@@ -355,14 +340,15 @@ async fn host_usage_fallback_preserves_source_policy_cached_data_and_retry() {
                     crate::app::handle_client_event(
                         &mut app,
                         ClientEvent::StructuredUsageReceived {
+                            request_id: usage_command.request_id.unwrap(),
                             session_id: "session-1".into(),
                             snapshot: None,
                             error: Some("SDK fixture refusal".into()),
                         },
                     );
                 }
-                complete(&mut app, 7).await;
-                assert!(!app.usage.in_flight);
+                complete(&mut app).await;
+                assert!(app.usage.pending.is_none());
                 let journal = std::fs::read_to_string(fixture.project.join("attempts")).unwrap();
                 let expected = if credential != "valid" {
                     "cli\n"
@@ -401,7 +387,7 @@ async fn host_usage_fallback_preserves_source_policy_cached_data_and_retry() {
                         cli: fixture.probe(),
                     });
                     request_refresh(&mut app);
-                    complete(&mut app, 7).await;
+                    complete(&mut app).await;
                     assert_eq!(
                         app.usage
                             .snapshot
@@ -414,7 +400,7 @@ async fn host_usage_fallback_preserves_source_policy_cached_data_and_retry() {
                         64.0
                     );
                     assert!(app.usage.last_error.is_none());
-                    assert!(!app.usage.in_flight);
+                    assert!(app.usage.pending.is_none());
                     retry.finish().await;
                 } else {
                     let snapshot = app.usage.snapshot.as_ref().unwrap();
@@ -434,38 +420,36 @@ async fn host_usage_fallback_preserves_source_policy_cached_data_and_retry() {
 #[test]
 fn stale_usage_events_preserve_current_data_error_and_request_until_matching_completion() {
     let (mut app, _) = crate::app::test_support::app_with_connection();
-    app.session_runtime.session_scope_epoch = 8;
     app.usage.snapshot = Some(cached(71.0));
     app.usage.last_error = Some("current failure".into());
     app.usage.last_attempted_source = Some(UsageSourceKind::Oauth);
-    app.usage.in_flight = true;
+    app.usage.pending = Some(crate::app::state::UsageRequest::Host("new".into()));
     for event in [
-        ClientEvent::UsageRefreshStarted { epoch: 7 },
         ClientEvent::UsageRefreshFailed {
-            epoch: 7,
+            request_id: "old".into(),
             message: "obsolete failure".into(),
             source: UsageSourceKind::Cli,
         },
-        ClientEvent::UsageSnapshotReceived { epoch: 7, snapshot: cached(12.0) },
+        ClientEvent::UsageSnapshotReceived { request_id: "old".into(), snapshot: cached(12.0) },
     ] {
         crate::app::handle_client_event(&mut app, event);
         assert_eq!(app.usage.snapshot, Some(cached(71.0)));
         assert_eq!(app.usage.last_error.as_deref(), Some("current failure"));
         assert_eq!(app.usage.last_attempted_source, Some(UsageSourceKind::Oauth));
-        assert!(app.usage.in_flight);
+        assert!(app.usage.pending.is_some());
     }
     crate::app::handle_client_event(
         &mut app,
-        ClientEvent::UsageSnapshotReceived { epoch: 8, snapshot: cached(83.0) },
+        ClientEvent::UsageSnapshotReceived { request_id: "new".into(), snapshot: cached(83.0) },
     );
     assert_eq!(app.usage.snapshot, Some(cached(83.0)));
     assert_eq!(app.usage.last_attempted_source, Some(UsageSourceKind::Sdk));
     assert!(app.usage.last_error.is_none());
-    assert!(!app.usage.in_flight);
+    assert!(app.usage.pending.is_none());
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn held_host_refresh_carries_original_epoch_and_cwd_and_empty_failure_stays_empty() {
+async fn held_host_refresh_carries_original_request_and_cwd_and_empty_failure_stays_empty() {
     tokio::task::LocalSet::new()
         .run_until(Box::pin(async {
             let fixture = CliFixture::new();
@@ -476,7 +460,6 @@ async fn held_host_refresh_carries_original_epoch_and_cwd_and_empty_failure_stay
                 ProbeGuard::install(HostProbe { http: server.probe(), cli: fixture.probe() });
             let (mut app, _) = crate::app::test_support::app_with_connection();
             app.session_runtime.conn = None;
-            app.session_runtime.session_scope_epoch = 7;
             app.cwd_raw = fixture.project.to_str().unwrap().into();
             request_refresh(&mut app);
             let request = tokio::time::timeout(Duration::from_secs(10), &mut server.request)
@@ -484,13 +467,12 @@ async fn held_host_refresh_carries_original_epoch_and_cwd_and_empty_failure_stay
                 .unwrap()
                 .unwrap();
             assert!(request.starts_with("GET /api/oauth/usage "));
-            app.session_runtime.session_scope_epoch = 8;
             app.cwd_raw = newer_project.path().to_str().unwrap().into();
             app.usage.snapshot = Some(cached(71.0));
             app.usage.last_error = Some("current failure".into());
-            app.usage.in_flight = true;
+            app.usage.pending = Some(crate::app::state::UsageRequest::Host("new".into()));
             server.release();
-            complete(&mut app, 7).await;
+            complete(&mut app).await;
             fixture.assert_invocation();
             assert_eq!(
                 std::fs::read_to_string(fixture.project.join("attempts")).unwrap(),
@@ -499,7 +481,7 @@ async fn held_host_refresh_carries_original_epoch_and_cwd_and_empty_failure_stay
             assert_eq!(std::fs::read_dir(newer_project.path()).unwrap().count(), 0);
             assert_eq!(app.usage.snapshot, Some(cached(71.0)));
             assert_eq!(app.usage.last_error.as_deref(), Some("current failure"));
-            assert!(app.usage.in_flight);
+            assert!(app.usage.pending.is_some());
             server.finish().await;
 
             let mut failure = Server::new(503, "fixture outage", "reply", None);
@@ -508,11 +490,10 @@ async fn held_host_refresh_carries_original_epoch_and_cwd_and_empty_failure_stay
             let (mut empty, _) = crate::app::test_support::app_with_connection();
             empty.session_runtime.conn = None;
             request_refresh(&mut empty);
-            let epoch = empty.session_runtime.session_scope_epoch;
-            complete(&mut empty, epoch).await;
+            complete(&mut empty).await;
             assert!(empty.usage.snapshot.is_none());
             assert!(empty.usage.last_error.as_deref().unwrap().contains("503"));
-            assert!(!empty.usage.in_flight);
+            assert!(empty.usage.pending.is_none());
             failure.finish().await;
         }))
         .await;

@@ -46,6 +46,14 @@ pub struct SessionResume {
     pub operation_id: String,
 }
 
+/// The bridge identifies resumes by source, and new sessions and rewinds by request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionOrigin {
+    Uncorrelated,
+    Resume(SessionResume),
+    Command(String),
+}
+
 /// Messages sent from the backend bridge path to the App/UI layer.
 pub enum ClientEvent {
     /// A local preference write completed independently of the agent session.
@@ -99,9 +107,17 @@ pub enum ClientEvent {
     /// MCP auth redirect returned directly by the SDK auth call.
     McpAuthRedirect { session_id: String, redirect: crate::agent::types::McpAuthRedirect },
     /// MCP operation failed and should be surfaced in the MCP config UI.
-    McpOperationError { session_id: String, error: crate::agent::types::McpOperationError },
+    McpOperationError {
+        request_id: Option<String>,
+        session_id: String,
+        error: crate::agent::types::McpOperationError,
+    },
     /// Dynamic MCP server replacement completed through the SDK.
-    McpSetServersResult { session_id: String, result: crate::agent::types::McpSetServersResult },
+    McpSetServersResult {
+        request_id: String,
+        session_id: String,
+        result: crate::agent::types::McpSetServersResult,
+    },
     /// The bridge accepted a UUID-stamped prompt into its local SDK input iterable.
     UserMessageQueued { session_id: String, message_uuid: String },
     QueuedSendStatus {
@@ -128,13 +144,20 @@ pub enum ClientEvent {
     },
     /// Claude CLI removed an MCP server from a persisted config scope.
     McpConfigRemoveSucceeded {
+        request_id: uuid::Uuid,
         cwd_raw: String,
         server_name: String,
         scope: String,
         claude_path: PathBuf,
     },
     /// Claude CLI failed to remove an MCP server from persisted config.
-    McpConfigRemoveFailed { cwd_raw: String, server_name: String, scope: String, message: String },
+    McpConfigRemoveFailed {
+        request_id: uuid::Uuid,
+        cwd_raw: String,
+        server_name: String,
+        scope: String,
+        message: String,
+    },
     /// A prompt turn completed successfully.
     TurnComplete {
         session_id: String,
@@ -160,7 +183,7 @@ pub enum ClientEvent {
     },
     /// Background connection completed successfully.
     Connected {
-        resume: Option<SessionResume>,
+        origin: SessionOrigin,
         session_id: model::SessionId,
         cwd: String,
         current_model: model::CurrentModel,
@@ -175,8 +198,10 @@ pub enum ClientEvent {
     ConnectionFailed(ConnectionFailure),
     /// Authentication is required before a session can be created.
     AuthRequired { method_name: String, method_description: String },
+    /// The matching session control finished. Observations own the applied value.
+    ControlSettled { session_id: String, request_id: String },
     /// Slash-command execution failed with a user-facing error.
-    SlashCommandError { session_id: Option<String>, message: String },
+    SlashCommandError { request_id: Option<String>, session_id: Option<String>, message: String },
     /// A request-correlated resume operation failed before replacing the active session.
     SessionResumeFailed { session_id: String, operation_id: String, message: String },
     /// Terminal ownership was handed to a child process.
@@ -207,15 +232,16 @@ pub enum ClientEvent {
     RuntimeReloadFailed { session_id: String, request_id: Option<String>, message: String },
     /// How the skills and the output styles halves of a `/reload` each ended.
     SkillsAndStylesReloaded {
+        request_id: Option<String>,
         session_id: String,
         skills: crate::agent::types::ReloadOutcome,
         output_styles: crate::agent::types::ReloadOutcome,
     },
     /// A `/reload` waited too long behind earlier requests for its session and was skipped.
-    SkillsAndStylesReloadExpired { session_id: String, after_ms: u64 },
+    SkillsAndStylesReloadExpired { request_id: Option<String>, session_id: String, after_ms: u64 },
     /// Custom slash command replaced the active session.
     SessionReplaced {
-        resume: Option<SessionResume>,
+        origin: SessionOrigin,
         session_id: model::SessionId,
         cwd: String,
         current_model: model::CurrentModel,
@@ -234,16 +260,17 @@ pub enum ClientEvent {
     /// Startup Claude Code status check detected degraded/outage conditions.
     ServiceStatus { severity: ServiceStatusSeverity, message: String },
     /// /login completed via `claude auth login` -- credentials stored, ready to start a session.
-    AuthCompleted { conn: Rc<crate::agent::client::AgentConnection> },
+    AuthCompleted { request_id: String, conn: Rc<crate::agent::client::AgentConnection> },
     /// /logout completed via `claude auth logout`.
-    LogoutCompleted,
+    LogoutCompleted { request_id: String },
     /// Status snapshot received from bridge (account info).
     StatusSnapshotReceived { session_id: String, account: model::AccountInfo },
     /// Completion of one Status rename or persisted title generation.
     SessionTitleResult { session_id: String, request_id: String, error: Option<String> },
     /// Session context window usage received from bridge.
-    ContextUsageReceived { session_id: String, percentage: Option<u8> },
+    ContextUsageReceived { request_id: String, session_id: String, percentage: Option<u8> },
     StructuredUsageReceived {
+        request_id: String,
         session_id: String,
         snapshot: Option<crate::agent::types::StructuredUsageSnapshot>,
         error: Option<String>,
@@ -269,6 +296,7 @@ pub enum ClientEvent {
     },
     /// Rewind target candidates loaded from persisted SDK session history.
     RewindTargetsReceived {
+        request_id: String,
         session_id: String,
         targets: Vec<model::RewindTarget>,
         error: Option<String>,
@@ -276,33 +304,37 @@ pub enum ClientEvent {
     /// One chunk of the complete session history requested by /export.
     SessionHistoryChunk { session_id: String, chunk: HistoryChunk },
     /// Result of a rewind operation that touched files.
-    RewindResultReceived { result: model::RewindResult },
+    RewindResultReceived { request_id: Option<String>, result: model::RewindResult },
     /// MCP server snapshot received from bridge.
     McpSnapshotReceived {
+        request_id: Option<String>,
         session_id: String,
         servers: Vec<model::McpServerStatus>,
         auth_capabilities: model::McpAuthCapabilities,
         source: Option<crate::agent::types::McpSnapshotSource>,
         error: Option<String>,
     },
-    /// Usage refresh task started.
-    UsageRefreshStarted { epoch: u64 },
     /// Usage refresh completed successfully.
-    UsageSnapshotReceived { epoch: u64, snapshot: UsageSnapshot },
+    UsageSnapshotReceived { request_id: String, snapshot: UsageSnapshot },
     /// Usage refresh failed.
-    UsageRefreshFailed { epoch: u64, message: String, source: UsageSourceKind },
+    UsageRefreshFailed { request_id: String, message: String, source: UsageSourceKind },
     /// Claude CLI plugin inventory refresh completed.
     PluginsInventoryUpdated {
+        request_id: uuid::Uuid,
         cwd_raw: String,
         snapshot: PluginsInventorySnapshot,
         claude_path: PathBuf,
     },
     /// Claude CLI plugin inventory refresh failed.
-    PluginsInventoryRefreshFailed { cwd_raw: String, message: String },
+    PluginsInventoryRefreshFailed { request_id: uuid::Uuid, cwd_raw: String, message: String },
     /// Plugin CLI action completed and returned a refreshed inventory snapshot.
-    PluginsCliActionSucceeded { cwd_raw: String, result: PluginsCliActionSuccess },
+    PluginsCliActionSucceeded {
+        request_id: uuid::Uuid,
+        cwd_raw: String,
+        result: PluginsCliActionSuccess,
+    },
     /// Plugin CLI action failed.
-    PluginsCliActionFailed { cwd_raw: String, message: String },
+    PluginsCliActionFailed { request_id: uuid::Uuid, cwd_raw: String, message: String },
     /// Fatal app error that should terminate and map to an exit code.
     FatalError(AppError),
 }
@@ -344,6 +376,7 @@ impl ClientEvent {
             | Self::SkillsAndStylesReloaded { session_id, .. }
             | Self::SkillsAndStylesReloadExpired { session_id, .. }
             | Self::SettingsResultReceived { session_id, .. }
+            | Self::ControlSettled { session_id, .. }
             | Self::SessionTitleResult { session_id, .. }
             | Self::StatusSnapshotReceived { session_id, .. }
             | Self::ContextUsageReceived { session_id, .. }
@@ -354,7 +387,7 @@ impl ClientEvent {
             | Self::SessionHistoryChunk { session_id, .. }
             | Self::McpSnapshotReceived { session_id, .. } => Some(session_id),
             Self::SlashCommandError { session_id, .. } => session_id.as_deref(),
-            Self::RewindResultReceived { result } => Some(result.session_id.as_str()),
+            Self::RewindResultReceived { result, .. } => Some(result.session_id.as_str()),
             Self::FooterSaved { .. }
             | Self::Connected { .. }
             | Self::ConnectionFailed(_)
@@ -370,8 +403,7 @@ impl ClientEvent {
             | Self::UpdateCheckCompleted { .. }
             | Self::ServiceStatus { .. }
             | Self::AuthCompleted { .. }
-            | Self::LogoutCompleted
-            | Self::UsageRefreshStarted { .. }
+            | Self::LogoutCompleted { .. }
             | Self::UsageSnapshotReceived { .. }
             | Self::UsageRefreshFailed { .. }
             | Self::PluginsInventoryUpdated { .. }

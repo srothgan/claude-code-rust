@@ -21,7 +21,7 @@ use super::state::{
     SessionPickerState, SessionRuntimeState, StartupState, Transcript,
 };
 use super::view::SurfaceMode;
-use super::{App, AppStatus, FocusManager};
+use super::{App, FocusManager};
 use super::{SurfaceDirtyState, TerminalLifecycleState};
 use crate::Cli;
 use crate::agent::bridge::BridgeLauncher;
@@ -173,8 +173,8 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         session_runtime: SessionRuntimeState::default(),
         sdk_inventory: SdkInventoryState::default(),
         input: super::InputState::new(),
-        status: AppStatus::Connecting,
-        pending_session_resume: None,
+        availability: super::state::Availability::Connecting,
+        pending_command: None,
         show_session_overview: matches!(
             cli.startup_launch(),
             crate::StartupLaunch::NewSession | crate::StartupLaunch::SessionPicker
@@ -203,7 +203,6 @@ pub(in crate::app) fn create_app_with_settings_and_home(
         code_rows_cache: crate::ui::CodeRowsCache::default(),
         assistant_handoff_memo: crate::ui::AssistantHandoffMemo::default(),
         copy_picker: None,
-        history_export: None,
         diff_view: None,
         agents: Box::default(),
         mention: None,
@@ -248,7 +247,7 @@ pub fn start_connection(app: &mut App) {
     let resume_operation_id =
         app.startup.launch().resume_id().map(|_| uuid::Uuid::new_v4().to_string());
     if let (Some(id), Some(operation)) = (app.startup.launch().resume_id(), &resume_operation_id) {
-        app.set_pending_session_resume(id.to_owned(), operation.clone());
+        app.set_pending_session_resume(id.to_owned(), operation.clone(), false);
     }
     let params = StartConnectionParams {
         resume_operation_id,
