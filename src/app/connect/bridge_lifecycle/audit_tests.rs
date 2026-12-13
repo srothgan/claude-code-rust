@@ -36,11 +36,8 @@ impl Fixture {
     }
 
     fn spawn(&self) -> BridgeClient {
-        BridgeClient::spawn(&BridgeLauncher {
-            runtime_path: "node".into(),
-            script_path: self.0.path().join("worker.cjs"),
-        })
-        .unwrap()
+        BridgeClient::spawn(&BridgeLauncher::for_node_fixture(self.0.path().join("worker.cjs")))
+            .unwrap()
     }
 
     async fn mark(&self, name: &str) -> Value {
@@ -558,7 +555,7 @@ async fn the_connection_drives_the_prestarted_bridge_without_resolving_or_spawni
     // receive initialize.
     params.bridge_script = Some(missing.clone());
     params.prestarted = Some(PrestartedBridge {
-        launcher: BridgeLauncher { runtime_path: "node".into(), script_path: missing },
+        launcher: BridgeLauncher::for_node_fixture(missing),
         client: Some(fixture.spawn()),
     });
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
@@ -583,10 +580,9 @@ async fn shutdown_before_any_connection_stops_the_prestarted_bridge_gracefully()
             let mut app = crate::app::App::test_default();
             super::super::attach_prestarted_bridge(
                 &mut app,
-                PrestartedBridge::start(BridgeLauncher {
-                    runtime_path: "node".into(),
-                    script_path: fixture.0.path().join("worker.cjs"),
-                }),
+                PrestartedBridge::start(BridgeLauncher::for_node_fixture(
+                    fixture.0.path().join("worker.cjs"),
+                )),
             );
             fixture.mark("ready").await;
             let mut shutdown = super::super::begin_shutdown_connection(&mut app)

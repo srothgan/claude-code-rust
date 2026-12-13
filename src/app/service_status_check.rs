@@ -45,6 +45,9 @@ struct IncidentComponent {
 }
 
 pub fn start_service_status_check(app: &App) {
+    if std::env::var("CLAUDE_RS_NO_SERVICE_STATUS_CHECK").as_deref() == Ok("1") {
+        return;
+    }
     let event_tx = app.event_tx.clone();
     tracing::info!(
         target: crate::logging::targets::APP_NETWORK,

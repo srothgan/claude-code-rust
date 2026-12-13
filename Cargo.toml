@@ -65,7 +65,7 @@ tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter", "json"] }
 time = { version = "0.3.47", features = ["formatting", "macros", "parsing"] }
 two-face = { version = "0.5.1", default-features = false, features = ["syntect-onig"] }
-tui-markdown = { version = "0.3.11", default-features = false }
+tui-markdown = { version = "0.3.15", default-features = false }
 tui-textarea-2 = "0.14.1"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.2"
@@ -139,4 +139,3 @@ unsafe_code = "warn"
 # Local fixes until upstream releases contain them.
 [patch.crates-io]
 crossterm = { path = "third-party/crossterm" }
-tui-markdown = { path = "third-party/tui-markdown" }

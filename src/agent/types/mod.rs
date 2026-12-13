@@ -468,7 +468,6 @@ where
 pub struct PermissionOption {
     pub option_id: String,
     pub name: String,
-    pub description: Option<String>,
     pub kind: String,
 }
 

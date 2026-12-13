@@ -291,11 +291,7 @@ fn permission_requires_fresh_input_after_change_failure_and_clipping() {
     for i in 0..24 {
         f.message(&format!("Earlier message {i}"));
     }
-    let mut options = permission_options("build");
-    options[1].description = Some(
-        "projectSettings · addRules allow · Bash(git status:*), Read(/owned/shared/**)".into(),
-    );
-    let mut request = pending_choice(&mut f, "build", options, None);
+    let mut request = pending_choice(&mut f, "build", permission_options("build"), None);
     let early = clock.at(1);
     clock.at(2);
     f.settle();
@@ -320,8 +316,7 @@ fn permission_requires_fresh_input_after_change_failure_and_clipping() {
     press(&mut f.app, KeyCode::Enter);
     assert_pending(&mut request);
     f.io.fail_on(None);
-    press(&mut f.app, KeyCode::PageUp);
-    f.settle();
+    f.oldest();
     redraw(&mut f);
     f.settle();
     assert_pending(&mut request);
@@ -331,9 +326,7 @@ fn permission_requires_fresh_input_after_change_failure_and_clipping() {
     assert_pending(&mut request);
     f.follow();
     let rows = f.io.screen_rows().join(" ");
-    for part in ["projectSettings", "Bash(git", "Read(/owned/shared/**)", "build always"] {
-        assert!(rows.contains(part), "{part} missing from {rows}");
-    }
+    assert!(rows.contains("build always"), "{rows}");
     let fresh = clock.at(6);
     clock.at(7);
     f.app.request_chat_repaint();

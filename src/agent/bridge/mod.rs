@@ -66,6 +66,26 @@ pub struct BridgeRuntimeInspection {
 }
 
 impl BridgeLauncher {
+    #[cfg(test)]
+    pub(crate) fn for_node_fixture(script_path: PathBuf) -> Self {
+        // A PATH shim can spawn Node as a grandchild that keeps the fixture pipes open
+        // after we reap the shim. Launch the executable that will actually run the script.
+        static NODE: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+            let output = std::process::Command::new("node")
+                .args(["-p", "JSON.stringify(process.execPath)"])
+                .env_remove("NODE_OPTIONS")
+                .output()
+                .expect("run Node to locate the fixture runtime");
+            assert!(
+                output.status.success(),
+                "Node lookup failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_slice(&output.stdout).expect("Node must report its executable path")
+        });
+        Self { runtime_path: NODE.clone(), script_path }
+    }
+
     #[must_use]
     pub fn describe(&self) -> String {
         format!("{} {}", self.runtime_path.to_string_lossy(), self.script_path.to_string_lossy())

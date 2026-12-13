@@ -320,6 +320,7 @@ impl TerminalTest {
 
         let pair = native_pty_system().openpty(pty_size(SHORT_ROWS, COLS)).expect("open pty");
         command.arg("--no-update-check");
+        command.env("CLAUDE_RS_NO_SERVICE_STATUS_CHECK", "1");
         command.arg("--log-file");
         command.arg(temp.path().join("runtime.log"));
         command.env("RUST_LOG", terminal_log_filter(scenario));

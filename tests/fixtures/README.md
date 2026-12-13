@@ -2,6 +2,8 @@
 
 `fake-bridge.js` is a local NDJSON peer for the real `claude-rs` binary. The PTY tests exercise terminal rendering, resizing, input delivery, and shutdown without calling a model or using credentials. They do not validate the real SDK or terminal font rendering.
 
+The terminal resize suite sets `CLAUDE_RS_NO_SERVICE_STATUS_CHECK=1` on the child so a live status advisory cannot add rows to the scripted transcript.
+
 `sdk-settings-runtime.mjs` is a separate fixture for the bridge's native settings contract tests. Each invocation uses a temporary project and profile with provider credentials removed. Command hooks fail harmlessly with exit code 7; HTTP hooks return 500 from a loopback server. The same server supplies model responses, allowing the tests to prove whether a failure blocks the guarded request. Idle-preference probes initialize the SDK without submitting a model prompt.
 
 Run the suite with `cargo test --all-features --test terminal_resize -- --test-threads=1`. Bun or Node and `rustc` must be available on `PATH`; the auth tests compile a small native fake CLI into their temporary directory.

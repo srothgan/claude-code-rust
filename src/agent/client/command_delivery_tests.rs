@@ -324,9 +324,7 @@ async fn acknowledged_sends_require_flush_and_writer_failure_settles_queued_wait
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("ack-peer.cjs");
     std::fs::write(&script, "setInterval(() => {}, 1000);\n").unwrap();
-    let mut bridge =
-        BridgeClient::spawn(&BridgeLauncher { runtime_path: "node".into(), script_path: script })
-            .unwrap();
+    let mut bridge = BridgeClient::spawn(&BridgeLauncher::for_node_fixture(script)).unwrap();
     bridge.stop_writer().await;
     let result = acknowledgement_scenarios(&mut bridge).await;
     bridge.shutdown_and_wait(Duration::from_millis(30)).await.unwrap();
