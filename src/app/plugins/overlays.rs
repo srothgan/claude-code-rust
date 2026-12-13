@@ -43,7 +43,7 @@ pub(crate) fn handle_marketplace_overlay_key(app: &mut App, key: KeyEvent) {
 }
 
 pub(crate) fn handle_plugin_source_overlay_key(app: &mut App, key: KeyEvent) {
-    if app.plugins.loading
+    if app.plugins.loading()
         && matches!(app.config.overlay, Some(ConfigOverlayState::LocalPluginFolder(_)))
     {
         return;
@@ -281,13 +281,6 @@ pub(super) fn confirm_add_marketplace_overlay(app: &mut App) {
         app.config.set_overlay_error("Marketplace source cannot be empty");
         return;
     }
-    if tokio::runtime::Handle::try_current().is_err() {
-        app.config.clear_overlay();
-        app.config.status_message = None;
-        app.config.last_error = Some("No runtime available for marketplace action".to_owned());
-        return;
-    }
-
     let args = vec![
         "plugin".to_owned(),
         "marketplace".to_owned(),
@@ -297,37 +290,13 @@ pub(super) fn confirm_add_marketplace_overlay(app: &mut App) {
         "user".to_owned(),
     ];
 
-    app.config.clear_overlay();
-    app.config.last_error = None;
-    app.config.status_message = Some(format!("Adding marketplace {source}..."));
-    app.plugins.loading = true;
-    app.plugins.last_inventory_refresh_at = None;
-    app.request_active_surface_repaint();
-    let event_tx = app.event_tx.clone();
-    let cwd_raw = app.cwd_raw.clone();
-    let cwd_context = app.cwd_raw.clone();
-    let cached_claude_path = app.plugins.claude_path.clone();
-    tokio::task::spawn_local(async move {
-        match cli::run_cli_command_and_refresh(cwd_raw, cached_claude_path, args).await {
-            Ok((snapshot, claude_path)) => {
-                let _ = event_tx
-                    .send(ClientEvent::PluginsCliActionSucceeded {
-                        cwd_raw: cwd_context,
-                        result: PluginsCliActionSuccess {
-                            snapshot,
-                            message: format!("Added marketplace {source}"),
-                            claude_path,
-                        },
-                    })
-                    .await;
-            }
-            Err(message) => {
-                let _ = event_tx
-                    .send(ClientEvent::PluginsCliActionFailed { cwd_raw: cwd_context, message })
-                    .await;
-            }
-        }
-    });
+    super::actions::run_mutation(
+        app,
+        app.cwd_raw.clone(),
+        args,
+        format!("Adding marketplace {source}..."),
+        format!("Added marketplace {source}"),
+    );
 }
 
 pub(super) fn move_add_marketplace_cursor_left(app: &mut App) {

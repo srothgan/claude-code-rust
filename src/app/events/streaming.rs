@@ -9,14 +9,9 @@ use crate::agent::model;
 /// A live SDK response can start after a background notification without a user prompt.
 /// Give it a fresh mutable owner instead of extending already committed text.
 pub(super) fn begin_live_assistant_response(app: &mut App) {
-    let starts_response = match app.status {
-        super::AppStatus::Ready | super::AppStatus::Error => true,
-        super::AppStatus::Running | super::AppStatus::Thinking => {
-            app.active_turn_assistant_idx().is_none()
-        }
-        super::AppStatus::Connecting | super::AppStatus::CommandPending => false,
-    };
-    if !starts_response {
+    if app.availability == crate::app::state::Availability::Connecting
+        || app.active_turn_assistant_idx().is_some()
+    {
         return;
     }
     app.start_assistant_response();
@@ -127,7 +122,7 @@ mod tests {
     #[test]
     fn streaming_text_chunk_appends_to_canonical_active_assistant_message() {
         let mut app = App::test_default();
-        app.status = crate::app::AppStatus::Thinking;
+        app.seed_status(crate::app::AppStatus::Thinking);
         app.push_message_tracked(ChatMessage::new(MessageRole::Assistant, Vec::new(), None));
         app.bind_active_turn_assistant(0);
 
@@ -180,7 +175,7 @@ xyz",
     #[test]
     fn streaming_text_keeps_contiguous_chunks_in_one_block_when_source_uuid_changes() {
         let mut app = App::test_default();
-        app.status = crate::app::AppStatus::Thinking;
+        app.seed_status(crate::app::AppStatus::Thinking);
         app.push_message_tracked(ChatMessage::new(MessageRole::Assistant, Vec::new(), None));
         app.bind_active_turn_assistant(0);
 

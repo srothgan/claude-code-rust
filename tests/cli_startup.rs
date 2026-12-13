@@ -95,9 +95,13 @@ fn session_options_support_existing_resume_syntax() {
         assert_eq!(cli.session_options.permission_mode.unwrap().as_stored(), "plan");
         assert_eq!(cli.session_options.agent.as_deref(), Some("reviewer"));
         assert_eq!(cli.session_options.name.as_deref(), Some("Experiment"));
+        let directories = cli.resolve_session_config().unwrap().additional_directories;
+        assert_eq!(directories.len(), 1);
+        let docs = std::path::Path::new(&directories[0]);
+        assert!(docs.is_absolute());
         assert_eq!(
-            cli.resolve_session_config().unwrap().additional_directories,
-            [project.path().join("docs").to_str().unwrap()]
+            docs.canonicalize().unwrap(),
+            project.path().join("docs").canonicalize().unwrap()
         );
     }
 }

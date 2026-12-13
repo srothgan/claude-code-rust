@@ -58,7 +58,7 @@ fn typed_new_prefix_sends_one_new_session_command_on_one_enter() {
     enter(&mut app);
     assert!(matches!(commands(&mut rx).as_slice(), [BridgeCommand::NewSession { .. }]));
     assert!(app.input.is_empty());
-    assert_eq!(app.status, AppStatus::CommandPending);
+    assert_eq!(app.status(), AppStatus::CommandPending);
     finish_input_cycle(&mut app);
     assert!(commands(&mut rx).is_empty());
 }
@@ -101,7 +101,7 @@ fn clear_with_an_empty_argument_menu_dispatches_and_resets_the_conversation() {
                 user_message_uuid: Some(message_uuid.clone()),
             }),
         );
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert!(!canonical_messages_contain_text(&app, old));
         assert_eq!(
             app.session_runtime.session_id.as_ref().map(ToString::to_string).as_deref(),
@@ -111,6 +111,46 @@ fn clear_with_an_empty_argument_menu_dispatches_and_resets_the_conversation() {
         finish_input_cycle(&mut app);
         assert!(commands(&mut rx).is_empty());
     }
+}
+
+#[test]
+fn clear_keeps_the_draft_but_does_not_send_an_enter_from_the_previous_conversation() {
+    let (mut app, mut rx) = app_with_bridge_connection();
+    draft(&mut app, "old submission");
+    enter(&mut app);
+    let sent = commands(&mut rx);
+    let [BridgeCommand::Prompt { message_uuid, .. }] = sent.as_slice() else {
+        panic!("expected the original prompt");
+    };
+    draft(&mut app, "still editing");
+    let snapshot = app.input.snapshot();
+    key(&mut app, KeyCode::Enter);
+    assert!(app.pending_submit.is_some());
+    handle_client_event(
+        &mut app,
+        session_update(model::SessionUpdate::ConversationReset {
+            new_conversation_id: "after-clear".into(),
+            trigger: Some("clear".into()),
+            timestamp: None,
+            user_message_uuid: None,
+        }),
+    );
+    handle_client_event(
+        &mut app,
+        ClientEvent::UserMessageStarted {
+            session_id: "test-session".into(),
+            message_uuid: message_uuid.clone(),
+            source: crate::agent::types::UserMessageStartSource::StreamEvent,
+        },
+    );
+    finish_input_cycle(&mut app);
+    assert!(commands(&mut rx).is_empty());
+    assert_eq!(app.input.snapshot(), snapshot);
+    assert!(!canonical_messages_contain_text(&app, "old submission"));
+    enter(&mut app);
+    let sent = commands(&mut rx);
+    let [prompt] = sent.as_slice() else { panic!("expected a fresh submission") };
+    assert_prompt(prompt, "test-session", "still editing");
 }
 
 #[test]
@@ -146,7 +186,7 @@ fn clear_identity_replacement_rehydrates_commands_and_allows_reuse() {
         handle_client_event(
             &mut app,
             ClientEvent::SessionReplaced {
-                resume: None,
+                origin: crate::agent::events::SessionOrigin::Uncorrelated,
                 session_id: model::SessionId::new(replacement),
                 cwd,
                 current_model: test_current_model("opus"),
@@ -196,6 +236,8 @@ fn clear_identity_replacement_rehydrates_commands_and_allows_reuse() {
         let sent = commands(&mut rx);
         assert_eq!(sent.len(), 1);
         assert_prompt(&sent[0], replacement, "/ship-audit ");
+        let BridgeCommand::Prompt { message_uuid, .. } = &sent[0] else { unreachable!() };
+        crate::app::test_support::start_prompt(&mut app, message_uuid);
         handle_client_event(
             &mut app,
             ClientEvent::TurnComplete {
@@ -235,13 +277,16 @@ async fn session_command_completion_dispatches_once_and_waits_for_matching_ackno
                 assert_eq!(app.session_runtime.mode.as_ref().unwrap().current_mode_id,old_mode);
                 assert_eq!(app.session_runtime.config_options["effortLevel"],old_effort);
                 handle_client_event(&mut app,session_update(model::SessionUpdate::ConfigOptionUpdate(model::ConfigOptionUpdate { option_id:"unrelated-audit-option".into(),value:serde_json::json!(true) })));
-                assert_eq!(app.status,AppStatus::CommandPending);
+                assert_eq!(app.status(),AppStatus::CommandPending);
                 let ack=match kind {
                     "mode" => model::SessionUpdate::ModeStateUpdate(mode_state(target)),
                     "model" => model::SessionUpdate::CurrentModelUpdate(model::CurrentModelUpdate::new(test_current_model(target))),
                     _ => model::SessionUpdate::ConfigOptionUpdate(model::ConfigOptionUpdate {option_id:"effortLevel".into(),value:serde_json::json!(target)}),
                 };
-                handle_client_event(&mut app,session_update(ack)); assert_eq!(app.status,AppStatus::Ready);
+                handle_client_event(&mut app, session_update(ack));
+                assert_eq!(app.status(), AppStatus::CommandPending);
+                crate::app::test_support::acknowledge_control(&mut app);
+                assert_eq!(app.status(), AppStatus::Ready);
                 match kind {
                     "mode" => assert_eq!(app.session_runtime.mode.as_ref().unwrap().current_mode_id,target),
                     "model" => assert_eq!(app.session_runtime.current_model.as_ref().unwrap().resolved_id,target),
@@ -319,7 +364,7 @@ fn btw_name_waits_for_free_text_and_one_enter_sends_the_complete_question() {
         assert!(app.transcript.messages().iter().any(|m|m.blocks.iter().any(|b|matches!(b,MessageBlock::BtwExchange(e) if e.question==expected && e.answer=="audit side answer"))));
         assert!(canonical_messages_contain_text(&app, "main question"));
         assert!(canonical_messages_contain_text(&app, "main received answer"));
-        assert_eq!(app.status, AppStatus::Running);
+        assert_eq!(app.status(), AppStatus::Running);
         assert!(commands(&mut rx).is_empty());
     }
 }
@@ -367,7 +412,7 @@ async fn active_turn_rules_still_block_app_and_session_commands_after_completion
             handle_client_event(&mut app,session_update(model::SessionUpdate::AgentMessageChunk(model::ContentChunk::new(model::ContentBlock::Text(model::TextContent::new("received active turn"))))));
             draft(&mut app,input);enter(&mut app);
             assert!(commands(&mut rx).is_empty());assert_eq!(app.input.text(),format!("{input} "));
-            assert_eq!(app.status,AppStatus::Running);assert!(app.turn.interrupt.is_none());assert!(app.pending_user_messages.is_empty());
+            assert_eq!(app.status(),AppStatus::Running);assert!(app.turn.interrupt.is_none());assert!(app.pending_user_messages.is_empty());
             handle_client_event(&mut app,super::turn_complete(None));
             assert!(canonical_messages_contain_text(&app,"received active turn"));
             assert!(commands(&mut rx).is_empty());assert_eq!(app.input.text(),format!("{input} "));
@@ -657,8 +702,12 @@ fn escape_prevents_rewind_fetch_until_tab_and_async_targets_do_not_reopen_the_me
             },
         ];
         if cached {
-            app.sdk_inventory.rewind_targets_session_id = app.session_runtime.session_id.clone();
-            app.sdk_inventory.rewind_targets = targets;
+            app.sdk_inventory.rewind = crate::app::state::RewindInventory::Loaded {
+                session: crate::app::state::RewindSource::Slash(
+                    app.session_runtime.session_id.clone().unwrap(),
+                ),
+                targets,
+            };
             draft(&mut app, "/rewind us");
             enter(&mut app);
         } else {
@@ -674,9 +723,11 @@ fn escape_prevents_rewind_fetch_until_tab_and_async_targets_do_not_reopen_the_me
             key(&mut app, KeyCode::Tab);
             assert!(commands(&mut rx).is_empty());
             key(&mut app, KeyCode::Esc);
+            let request_id = crate::app::test_support::rewind_request(&app);
             handle_client_event(
                 &mut app,
                 ClientEvent::RewindTargetsReceived {
+                    request_id,
                     session_id: "test-session".into(),
                     error: None,
                     targets,

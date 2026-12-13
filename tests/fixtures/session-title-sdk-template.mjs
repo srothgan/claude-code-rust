@@ -162,6 +162,7 @@ export function query({ prompt, options }) {
             uuid: `init-${replies}`,
           });
         }
+        if (text === "/test-reset-conversation" || text === "/clear") return { done: false, value: pending.shift() };
         pending.push({
           type: "assistant",
           session_id: sessionId,

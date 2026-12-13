@@ -453,7 +453,7 @@ mod tests {
         use crate::agent::model::AvailableAgent;
         use crossterm::event::KeyCode;
         let mut app = App::test_default();
-        app.status = crate::app::AppStatus::Ready;
+        app.seed_status(crate::app::AppStatus::Ready);
         app.session_runtime.session_id =
             Some(crate::agent::model::SessionId::new("completion-session"));
         publish_agents(
@@ -499,7 +499,7 @@ mod tests {
         assert!(app.pending_submit.is_none());
 
         let mut app = App::test_default();
-        app.status = crate::app::AppStatus::Ready;
+        app.seed_status(crate::app::AppStatus::Ready);
         app.session_runtime.session_id =
             Some(crate::agent::model::SessionId::new("completion-session"));
         publish_agents(&mut app, vec![AvailableAgent::new("review-old", "OLD")]);

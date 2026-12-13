@@ -2126,11 +2126,13 @@ test("command inventories stay authoritative across repeated reset identities an
     assert.equal(authoritative.source, "commands_changed");
     assert.ok(Number(authoritative.generation) > Number(initial.generation));
     assert.deepEqual(authoritative.commands, dynamicCommands);
+    let conversationId: unknown;
     for (const iteration of [1, 2]) {
       const previous = sessionId;
       bridge.writeCommand({
         command: "prompt",
         session_id: sessionId,
+        conversation_id: conversationId,
         message_uuid: `clear-${iteration}`,
         chunks: [{ kind: "text", value: "/clear" }],
       });
@@ -2140,10 +2142,16 @@ test("command inventories stay authoritative across repeated reset identities an
           event.session_id === previous &&
           (event.update as BridgeEnvelope)?.type === "conversation_reset",
       );
-      assert.ok(reset);
-      const replaced = await nextMatching(bridge, (event) => event.event === "session_replaced");
-      assert.equal(replaced.session_id, `fixture-cleared-${iteration}`);
-      sessionId = replaced.session_id;
+      conversationId = (reset.update as BridgeEnvelope).new_conversation_id;
+      const changed = await nextMatching(
+        bridge,
+        (event) =>
+          event.session_id === previous &&
+          (event.update as BridgeEnvelope)?.type === "session_id_changed",
+      );
+      assert.equal((changed.update as BridgeEnvelope).conversation_id, conversationId);
+      sessionId = (changed.update as BridgeEnvelope).new_session_id;
+      assert.equal(sessionId, `fixture-cleared-${iteration}`);
       assert.notEqual(sessionId, previous);
       const replay = (await commandsFor(sessionId)).update as BridgeEnvelope;
       assert.deepEqual(replay.commands, dynamicCommands);
@@ -3017,10 +3025,12 @@ test("scheduled Ultracode commands preserve native state across reset, resume, r
           const reset = await phaseEvent(
             bridge,
             phase,
-            (event) => event.event === "session_replaced",
+            (event) =>
+              event.session_id === originalId &&
+              (event.update as BridgeEnvelope)?.type === "session_id_changed",
           );
-          assert.equal(reset.session_id, "fixture-conversation-2");
-          sessionId = reset.session_id;
+          sessionId = (reset.update as BridgeEnvelope).new_session_id;
+          assert.equal(sessionId, "fixture-conversation-2");
           await observe(phase, active);
           phase = bridge.events.length;
           bridge.writeCommand({

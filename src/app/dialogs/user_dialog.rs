@@ -234,7 +234,7 @@ mod tests {
         use crate::agent::events::ClientEvent;
         use crate::app::test_support::{app_with_connection, assert_pending, press};
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         app.input.set_text("keep this draft");
         let mut expired = admit_dialog(&mut app, dialog_request("expired"));
         let mut peer_request = dialog_request("peer");
@@ -285,7 +285,7 @@ mod tests {
             (vec![KeyCode::Esc], None),
         ] {
             let (mut app, mut commands) = app_with_connection();
-            app.status = AppStatus::Ready;
+            app.seed_status(AppStatus::Ready);
             app.input.set_text("existing draft");
             let mut receiver = admit_dialog(&mut app, dialog_request("choice"));
             press(&mut app, KeyCode::Tab);
@@ -315,17 +315,18 @@ mod tests {
         use crate::agent::wire::BridgeCommand;
         use crate::app::test_support::{app_with_connection, deliver_update, press};
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         for text in ["older prompt", "latest\nGr\u{fc}\u{df}e \u{1f680}"] {
             app.input.set_text(text);
             press(&mut app, KeyCode::Enter);
-            let BridgeCommand::Prompt { session_id, chunks, .. } =
+            let BridgeCommand::Prompt { session_id, message_uuid, chunks, .. } =
                 commands.try_recv().expect("submitted prompt").command
             else {
                 panic!("prompt");
             };
             assert_eq!(session_id, "session-1");
             assert_eq!(chunks[0].value.as_str(), Some(text));
+            crate::app::test_support::start_prompt(&mut app, &message_uuid);
             assert_only_context_refreshes(&mut commands);
             deliver_update(
                 &mut app,
@@ -372,7 +373,7 @@ mod tests {
     fn duplicate_dialog_rejects_only_its_own_callback_and_keeps_both_original_choices_usable() {
         use crate::app::test_support::{app_with_connection, assert_pending, press};
         let (mut app, mut commands) = app_with_connection();
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         let mut original_request = dialog_request("original");
         original_request.options[1] =
             model::UserDialogOption::new("original-second", "Original alternate");
@@ -449,7 +450,7 @@ mod tests {
         use crate::app::test_support::{app_with_connection, assert_pending, press};
         for cancel in [false, true] {
             let (mut app, mut commands) = app_with_connection();
-            app.status = AppStatus::Ready;
+            app.seed_status(AppStatus::Ready);
             app.input.set_text("draft protects input focus");
             let mut request = dialog_request("visible-dialog");
             request.options = vec![

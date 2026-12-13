@@ -4,7 +4,7 @@
 
 use super::{
     AppSlashCommand, ResolvedSubmission, SubmissionClass, push_system_message, push_user_message,
-    require_active_session, require_connection, set_command_pending,
+    require_active_session, require_connection,
 };
 use crate::agent::events::ClientEvent;
 use crate::agent::model::EffortLevel;
@@ -233,7 +233,9 @@ fn handle_login_submit(app: &mut App) -> bool {
         return true;
     };
 
-    set_command_pending(app, Some("Authenticating..."), None);
+    let request_id = uuid::Uuid::new_v4().to_string();
+    app.pending_command =
+        Some(crate::app::state::PendingCommand::Login { request_id: request_id.clone() });
 
     let tx = app.event_tx.clone();
     let conn = app.session_runtime.conn.clone();
@@ -259,7 +261,7 @@ fn handle_login_submit(app: &mut App) -> bool {
                 if status.success() {
                     if !crate::app::auth::has_credentials() {
                         let _ = tx
-                            .send(ClientEvent::SlashCommandError {
+                            .send(ClientEvent::SlashCommandError { request_id: Some(request_id),
                                 session_id: None,
                                 message: "Login exited successfully but no credentials were saved. \
                                           Try /login again or run `claude auth login` in another terminal."
@@ -269,10 +271,10 @@ fn handle_login_submit(app: &mut App) -> bool {
                         return;
                     }
                     if let Some(conn) = conn {
-                        let _ = tx.send(ClientEvent::AuthCompleted { conn }).await;
+                        let _ = tx.send(ClientEvent::AuthCompleted { conn, request_id }).await;
                     } else {
                         let _ = tx
-                            .send(ClientEvent::SlashCommandError {
+                            .send(ClientEvent::SlashCommandError { request_id: Some(request_id),
                                 session_id: None,
                                 message:
                                     "Login succeeded but no connection available to start a session."
@@ -283,6 +285,7 @@ fn handle_login_submit(app: &mut App) -> bool {
                 } else {
                     let _ = tx
                         .send(ClientEvent::SlashCommandError {
+                            request_id: Some(request_id),
                             session_id: None,
                             message: format!(
                                 "/login failed (exit code: {})",
@@ -293,7 +296,13 @@ fn handle_login_submit(app: &mut App) -> bool {
                 }
             }
             Err(message) => {
-                let _ = tx.send(ClientEvent::SlashCommandError { session_id: None, message }).await;
+                let _ = tx
+                    .send(ClientEvent::SlashCommandError {
+                        request_id: Some(request_id),
+                        session_id: None,
+                        message,
+                    })
+                    .await;
             }
         }
     });
@@ -322,7 +331,9 @@ fn handle_logout_submit(app: &mut App) -> bool {
         return true;
     };
 
-    set_command_pending(app, Some("Signing out..."), None);
+    let request_id = uuid::Uuid::new_v4().to_string();
+    app.pending_command =
+        Some(crate::app::state::PendingCommand::Logout { request_id: request_id.clone() });
 
     let tx = app.event_tx.clone();
     tokio::task::spawn_local(async move {
@@ -347,7 +358,7 @@ fn handle_logout_submit(app: &mut App) -> bool {
                 if status.success() {
                     if crate::app::auth::has_credentials() {
                         let _ = tx
-                            .send(ClientEvent::SlashCommandError {
+                            .send(ClientEvent::SlashCommandError { request_id: Some(request_id),
                                 session_id: None,
                                 message: "Logout exited successfully but credentials are still present. \
                                           Try /logout again or run `claude auth logout` in another terminal."
@@ -356,10 +367,11 @@ fn handle_logout_submit(app: &mut App) -> bool {
                             .await;
                         return;
                     }
-                    let _ = tx.send(ClientEvent::LogoutCompleted).await;
+                    let _ = tx.send(ClientEvent::LogoutCompleted { request_id }).await;
                 } else {
                     let _ = tx
                         .send(ClientEvent::SlashCommandError {
+                            request_id: Some(request_id),
                             session_id: None,
                             message: format!(
                                 "/logout failed (exit code: {})",
@@ -370,7 +382,13 @@ fn handle_logout_submit(app: &mut App) -> bool {
                 }
             }
             Err(message) => {
-                let _ = tx.send(ClientEvent::SlashCommandError { session_id: None, message }).await;
+                let _ = tx
+                    .send(ClientEvent::SlashCommandError {
+                        request_id: Some(request_id),
+                        session_id: None,
+                        message,
+                    })
+                    .await;
             }
         }
     });
@@ -469,8 +487,24 @@ fn handle_mode_submit(app: &mut App, args: &[&str]) -> bool {
     request_mode_change(app, requested_mode_arg)
 }
 
-// TODO: evaluate moving the mode and effort request paths into a session-controls
-// module; key shortcuts call them too, so they are not slash-specific.
+fn admit_control(
+    app: &mut App,
+    command: &str,
+    label: Option<&'static str>,
+    result: anyhow::Result<String>,
+) {
+    match result {
+        Ok(request_id) => {
+            app.pending_command =
+                Some(crate::app::state::PendingCommand::Control { request_id, label });
+        }
+        Err(error) => crate::app::events::handle_local_slash_command_error(
+            app,
+            &format!("Failed to run /{command}: {error}"),
+        ),
+    }
+}
+
 pub(crate) fn request_mode_change(app: &mut App, requested_mode: &str) -> bool {
     let Some((conn, sid)) = require_active_session(
         app,
@@ -480,24 +514,8 @@ pub(crate) fn request_mode_change(app: &mut App, requested_mode: &str) -> bool {
         return true;
     };
 
-    set_command_pending(app, None, Some(crate::app::PendingCommandAck::CurrentMode));
+    admit_control(app, "mode", None, conn.set_mode(sid.to_string(), requested_mode.to_owned()));
 
-    let tx = app.event_tx.clone();
-    let requested_mode_owned = requested_mode.to_owned();
-    let session_id = sid.to_string();
-    tokio::task::spawn_local(async move {
-        match conn.set_mode(session_id.clone(), requested_mode_owned) {
-            Ok(()) => {}
-            Err(e) => {
-                let _ = tx
-                    .send(ClientEvent::SlashCommandError {
-                        session_id: Some(session_id),
-                        message: format!("Failed to run /mode: {e}"),
-                    })
-                    .await;
-            }
-        }
-    });
     true
 }
 
@@ -515,24 +533,8 @@ fn handle_model_submit(app: &mut App, args: &[&str]) -> bool {
         return true;
     };
 
-    set_command_pending(app, None, Some(crate::app::PendingCommandAck::CurrentModel));
+    admit_control(app, "model", None, conn.set_model(sid.to_string(), model_name.to_owned()));
 
-    let tx = app.event_tx.clone();
-    let model_name = model_name.to_owned();
-    let session_id = sid.to_string();
-    tokio::task::spawn_local(async move {
-        match conn.set_model(session_id.clone(), model_name) {
-            Ok(()) => {}
-            Err(e) => {
-                let _ = tx
-                    .send(ClientEvent::SlashCommandError {
-                        session_id: Some(session_id),
-                        message: format!("Failed to run /model: {e}"),
-                    })
-                    .await;
-            }
-        }
-    });
     true
 }
 
@@ -545,24 +547,16 @@ fn handle_reload_submit(app: &mut App) -> bool {
         return true;
     };
 
-    set_command_pending(
-        app,
-        Some("Reloading skills and output styles..."),
-        Some(crate::app::PendingCommandAck::SkillsAndStylesReload),
-    );
-
-    let tx = app.event_tx.clone();
-    let session_id = sid.to_string();
-    tokio::task::spawn_local(async move {
-        if let Err(e) = conn.reload_skills_and_styles(session_id.clone()) {
-            let _ = tx
-                .send(ClientEvent::SlashCommandError {
-                    session_id: Some(session_id),
-                    message: format!("Failed to run /reload: {e}"),
-                })
-                .await;
+    match conn.reload_skills_and_styles(sid.to_string()) {
+        Ok(request_id) => {
+            app.pending_command = Some(crate::app::state::PendingCommand::Reload { request_id });
         }
-    });
+        Err(error) => crate::app::events::handle_local_slash_command_error(
+            app,
+            &format!("Failed to run /reload: {error}"),
+        ),
+    }
+
     true
 }
 
@@ -586,12 +580,6 @@ fn handle_export_submit(app: &mut App, text: &str) -> bool {
             return true;
         }
     };
-
-    set_command_pending(
-        app,
-        Some("Exporting conversation..."),
-        Some(crate::app::PendingCommandAck::HistoryExport),
-    );
 
     let tx = app.event_tx.clone();
     tokio::task::spawn_local(async move {
@@ -645,28 +633,13 @@ pub(crate) fn request_effort_change(app: &mut App, effort: Option<EffortLevel>) 
         return true;
     };
 
-    set_command_pending(
+    admit_control(
         app,
+        "effort",
         None,
-        Some(crate::app::PendingCommandAck::ConfigOption { option_id: "effortLevel".to_owned() }),
+        conn.set_effort(sid.to_string(), effort.map(|level| level.as_stored().to_owned())),
     );
 
-    let tx = app.event_tx.clone();
-    let session_id = sid.to_string();
-    let effort = effort.map(|level| level.as_stored().to_owned());
-    tokio::task::spawn_local(async move {
-        match conn.set_effort(session_id.clone(), effort) {
-            Ok(()) => {}
-            Err(e) => {
-                let _ = tx
-                    .send(ClientEvent::SlashCommandError {
-                        session_id: Some(session_id),
-                        message: format!("Failed to run /effort: {e}"),
-                    })
-                    .await;
-            }
-        }
-    });
     true
 }
 
@@ -683,19 +656,13 @@ fn handle_thinking_submit(app: &mut App, args: &[&str]) -> bool {
         ["off"] => Some(false),
         _ => None,
     };
-    set_command_pending(
+    admit_control(
         app,
+        "thinking",
         Some("Changing thinking..."),
-        Some(crate::app::PendingCommandAck::ConfigOption {
-            option_id: "alwaysThinkingEnabled".to_owned(),
-        }),
+        conn.set_thinking(sid.to_string(), enabled),
     );
-    if let Err(error) = conn.set_thinking(sid.to_string(), enabled) {
-        crate::app::events::handle_local_slash_command_error(
-            app,
-            &format!("Failed to run /thinking: {error}"),
-        );
-    }
+
     true
 }
 
@@ -714,19 +681,8 @@ fn handle_ultracode_submit(app: &mut App, args: &[&str]) -> bool {
     };
     let enabled = args == ["on"];
     let label = if enabled { "Enabling Ultracode..." } else { "Disabling Ultracode..." };
-    set_command_pending(app, Some(label), Some(crate::app::PendingCommandAck::Ultracode));
-    let tx = app.event_tx.clone();
-    let session_id = sid.to_string();
-    tokio::task::spawn_local(async move {
-        if let Err(error) = conn.set_ultracode(session_id.clone(), enabled) {
-            let _ = tx
-                .send(ClientEvent::SlashCommandError {
-                    session_id: Some(session_id),
-                    message: format!("Failed to run /ultracode: {error}"),
-                })
-                .await;
-        }
-    });
+    admit_control(app, "ultracode", Some(label), conn.set_ultracode(sid.to_string(), enabled));
+
     true
 }
 
@@ -783,20 +739,8 @@ fn handle_fast_submit(app: &mut App, args: &[&str]) -> bool {
         },
     };
     let label = if enabled { "Enabling fast mode..." } else { "Disabling fast mode..." };
-    set_command_pending(app, Some(label), Some(crate::app::PendingCommandAck::FastMode));
+    admit_control(app, "fast", Some(label), conn.set_fast_mode(sid.to_string(), enabled));
 
-    let tx = app.event_tx.clone();
-    let session_id = sid.to_string();
-    tokio::task::spawn_local(async move {
-        if let Err(e) = conn.set_fast_mode(session_id.clone(), enabled) {
-            let _ = tx
-                .send(ClientEvent::SlashCommandError {
-                    session_id: Some(session_id),
-                    message: format!("Failed to run /fast: {e}"),
-                })
-                .await;
-        }
-    });
     true
 }
 
@@ -816,27 +760,8 @@ fn handle_agent_submit(app: &mut App, args: &[&str]) -> bool {
 
     let agent = if requested_agent == "reset" { None } else { Some(requested_agent.to_owned()) };
 
-    set_command_pending(
-        app,
-        None,
-        Some(crate::app::PendingCommandAck::ConfigOption { option_id: "agent".to_owned() }),
-    );
+    admit_control(app, "agent", None, conn.set_agent(sid.to_string(), agent));
 
-    let tx = app.event_tx.clone();
-    let session_id = sid.to_string();
-    tokio::task::spawn_local(async move {
-        match conn.set_agent(session_id.clone(), agent) {
-            Ok(()) => {}
-            Err(e) => {
-                let _ = tx
-                    .send(ClientEvent::SlashCommandError {
-                        session_id: Some(session_id),
-                        message: format!("Failed to run /agent: {e}"),
-                    })
-                    .await;
-            }
-        }
-    });
     true
 }
 
@@ -847,8 +772,6 @@ fn handle_new_session_submit(app: &mut App) -> bool {
     else {
         return true;
     };
-
-    set_command_pending(app, Some("Starting new session..."), None);
 
     if let Err(e) = start_new_session(app, &conn, SessionStartReason::NewSession) {
         crate::app::events::handle_local_slash_command_error(
@@ -877,7 +800,7 @@ fn handle_rewind_submit(app: &mut App, args: &[&str]) -> bool {
         unreachable!("validated /rewind restore mode must be supported");
     };
     let Some(target) =
-        app.sdk_inventory.rewind_targets.iter().find(|target| target.uuid == target_uuid)
+        app.sdk_inventory.rewind.targets().iter().find(|target| target.uuid == target_uuid)
     else {
         push_system_message(app, format!("Unknown rewind target: {target_uuid}"));
         return true;
@@ -896,13 +819,17 @@ fn handle_rewind_submit(app: &mut App, args: &[&str]) -> bool {
         RewindRestoreMode::Code => "Restoring code...",
         RewindRestoreMode::Both => "Restoring code and conversation...",
     };
-    set_command_pending(app, Some(pending_label), None);
-    let session_id = session_id.to_string();
-    if let Err(e) = begin_rewind(app, &conn, session_id.clone(), target_uuid, restore_mode) {
-        crate::app::events::handle_local_slash_command_error(
+    match begin_rewind(app, &conn, session_id.to_string(), target_uuid, restore_mode) {
+        Ok(request_id) => {
+            app.pending_command = Some(crate::app::state::PendingCommand::Rewind {
+                request_id,
+                label: pending_label,
+            });
+        }
+        Err(error) => crate::app::events::handle_local_slash_command_error(
             app,
-            &format!("Failed to run /rewind: {e}"),
-        );
+            &format!("Failed to run /rewind: {error}"),
+        ),
     }
     true
 }

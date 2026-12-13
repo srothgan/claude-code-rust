@@ -15,7 +15,7 @@ mod executors;
 mod navigation;
 
 use super::{
-    App, AppStatus, ChatMessage, MessageBlock, MessageRole, SystemSeverity, TextBlock,
+    App, ChatMessage, MessageBlock, MessageRole, SystemSeverity, TextBlock,
     dialogs::dialog::DialogState,
 };
 use crate::agent::model;
@@ -191,15 +191,6 @@ fn require_active_session(
         return None;
     };
     Some((conn, session_id))
-}
-
-/// Block the input field while a slash command is in flight.
-///
-/// `label` is shown as the composer status; `None` keeps the command silent so the draft stays visible.
-fn set_command_pending(app: &mut App, label: Option<&str>, ack: Option<super::PendingCommandAck>) {
-    app.status = AppStatus::CommandPending;
-    app.turn.pending_command_label = label.map(str::to_owned);
-    app.turn.pending_command_ack = ack;
 }
 
 #[cfg(test)]

@@ -147,7 +147,7 @@ async fn process_side_questions_wait_for_host_finalization_and_keep_the_main_rep
     let mut app = App::test_default();
     app.session_runtime.conn = Some(Rc::new(connection.clone()));
     app.session_runtime.activate_session(model::SessionId::new("session-1"));
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     let stream = |app: &mut App, text: &str| {
         crate::app::handle_client_event(
             app,
@@ -227,7 +227,7 @@ async fn process_side_questions_wait_for_host_finalization_and_keep_the_main_rep
     assert!(before_position < card_position && card_position < after_position);
     assert!(!app.btw.has_active());
     assert!(app.pending_user_messages.is_empty());
-    assert!(matches!(app.status, AppStatus::Running));
+    assert!(matches!(app.status(), AppStatus::Running));
     bridge.shutdown_and_wait(Duration::from_secs(2)).await.unwrap();
     assert!(!fixture.commands().iter().any(|c| c["command"] == "prompt"));
 }
@@ -276,7 +276,7 @@ async fn initialization_deadline_includes_backpressured_pre_ready_delivery() {
     fixture.mark("ready").await;
     let connection = bridge.connection();
     let (tx, mut rx) = mpsc::channel(1);
-    tx.send(ClientEvent::LogoutCompleted).await.unwrap();
+    tx.send(ClientEvent::LogoutCompleted { request_id: "logout".into() }).await.unwrap();
     let mut connected = false;
     tokio::time::pause();
     {
@@ -303,7 +303,7 @@ async fn initialization_deadline_includes_backpressured_pre_ready_delivery() {
         );
     }
     tokio::time::resume();
-    assert!(matches!(rx.try_recv(), Ok(ClientEvent::LogoutCompleted)));
+    assert!(matches!(rx.try_recv(), Ok(ClientEvent::LogoutCompleted { .. })));
     assert!(rx.try_recv().is_err());
     bridge.shutdown_and_wait(Duration::from_secs(2)).await.unwrap();
 }
@@ -377,7 +377,7 @@ async fn shutdown_bounds_a_confirmed_unflushed_stdin_write_and_reaps_the_child()
 async fn shutdown_cancels_observed_failure_reporting_without_draining_the_full_queue() {
     let root = tempfile::tempdir().unwrap();
     let (tx, mut rx) = mpsc::channel(1);
-    tx.send(ClientEvent::LogoutCompleted).await.unwrap();
+    tx.send(ClientEvent::LogoutCompleted { request_id: "logout".into() }).await.unwrap();
     let params = StartConnectionParams {
         resume_operation_id: None,
         event_tx: tx,
@@ -398,7 +398,7 @@ async fn shutdown_cancels_observed_failure_reporting_without_draining_the_full_q
     );
     shutdown_tx.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(1), task).await.unwrap();
-    assert!(matches!(rx.try_recv(), Ok(ClientEvent::LogoutCompleted)));
+    assert!(matches!(rx.try_recv(), Ok(ClientEvent::LogoutCompleted { .. })));
     assert!(rx.try_recv().is_err());
 }
 
@@ -508,7 +508,7 @@ async fn control_delivery_proceeds_while_a_correlated_application_event_waits_fo
     fixture.mark("ready").await;
     let connection = bridge.connection();
     let (tx, mut rx) = mpsc::channel(1);
-    tx.send(ClientEvent::LogoutCompleted).await.unwrap();
+    tx.send(ClientEvent::LogoutCompleted { request_id: "logout".into() }).await.unwrap();
     let mut connected = false;
     {
         let dispatch = handle_bridge_event(
@@ -531,7 +531,7 @@ async fn control_delivery_proceeds_while_a_correlated_application_event_waits_fo
             json!({"command":"cancel_turn","request_id":"interrupt-id","session_id":"cancel-session-7"})
         );
         assert!(poll_once(dispatch.as_mut()).is_pending());
-        assert!(matches!(rx.recv().await, Some(ClientEvent::LogoutCompleted)));
+        assert!(matches!(rx.recv().await, Some(ClientEvent::LogoutCompleted { .. })));
         tokio::time::timeout(Duration::from_secs(1), dispatch).await.unwrap();
         assert!(
             matches!(rx.recv().await, Some(ClientEvent::AuthRequired { method_name, method_description }) if method_name == "selected-provider" && method_description == "safe login guidance")

@@ -1,4 +1,5 @@
 import { restoreResumedToolState } from "./history.js";
+import { PromptDelivery } from "./prompt_delivery.js";
 import { sessionPluginFolders } from "./plugin_inventory.js";
 import { randomUUID } from "node:crypto";
 import { resetMainAgentActivity, type MainAgentResponse } from "./activity.js";
@@ -196,11 +197,7 @@ export type SessionState = {
   pendingSystemNotices?: Array<{ severity: SystemNoticeSeverity; message: string }>;
   deferredAuthRequired?: { detail?: string };
   input: AsyncQueue<SDKUserMessage>;
-  /** In SDK handoff order. Starts can coalesce a prefix into the current execution. */
-  deliveredPrompts?: Array<{
-    uuid: string;
-    state: "delivered" | "queued" | "started" | "cancelled";
-  }>;
+  promptDelivery: PromptDelivery;
   connected: boolean;
   closing: boolean;
   connectEvent: ConnectEventKind;
@@ -325,16 +322,51 @@ export function sessionById(sessionId: string): SessionState | null {
   return sessions.get(sessionId) ?? null;
 }
 
-export function updateSessionId(session: SessionState, newSessionId: string): void {
-  if (session.sessionId === newSessionId) {
-    return;
+/** One query can mount a new conversation or receive a new session ID.
+ * A session replacement starts without a conversation discriminator in Rust. */
+export function resetPromptDelivery(
+  session: SessionState,
+  conversation?: string,
+  trigger?: string,
+): void {
+  session.input.discardBuffered();
+  session.promptDelivery.reset(
+    conversation ? { id: conversation, initialSessionId: session.sessionId } : undefined,
+    trigger,
+  );
+}
+
+// A prompt can cross the SDK init event in flight. Its previous route is
+// valid only for the exact conversation that mounted under that ID.
+export function promptSession(sessionId: string, conversationId?: string): SessionState | null {
+  const current = sessionById(sessionId);
+  if (current || !conversationId) return current;
+  for (const candidate of sessions.values()) {
+    if (
+      candidate.promptDelivery.initialSessionId === sessionId &&
+      candidate.promptDelivery.conversationId === conversationId
+    )
+      return candidate;
   }
-  resetMainAgentActivity(session);
-  closeSideQuestions(session.sessionId, session.query);
+  return null;
+}
+
+export function updateSessionId(session: SessionState, newSessionId: string): string | undefined {
+  if (session.sessionId === newSessionId) return;
+  const continuedConversation =
+    session.connected && session.promptDelivery.initialSessionId === session.sessionId
+      ? session.promptDelivery.conversationId
+      : undefined;
+  if (!continuedConversation) {
+    resetMainAgentActivity(session);
+    if (session.connected) resetPromptDelivery(session);
+    closeSideQuestions(session.sessionId, session.query);
+  }
   if (sessions.get(session.sessionId) === session) sessions.delete(session.sessionId);
   session.ultracode = undefined;
   session.sessionId = newSessionId;
   if (!session.deferConnect && !session.closing) sessions.set(newSessionId, session);
+  return continuedConversation;
 }
 
 export function beginSessionClose(session: SessionState): void {
@@ -713,6 +745,7 @@ export async function createSession(params: {
     query: queryHandle,
     effortLocked,
     input,
+    promptDelivery: new PromptDelivery(),
     connected: false,
     ...(params.deferConnect ? { deferConnect: true } : {}),
     ...(params.resumeDropsTurn ? { resumeDropsTurn: params.resumeDropsTurn } : {}),

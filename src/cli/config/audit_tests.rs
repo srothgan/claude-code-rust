@@ -16,7 +16,7 @@ impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
-        let project = root.path().join("project");
+        let project = crate::tests::absolute_project_root(root.path()).join("project");
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(project.join(".claude")).unwrap();
         Self { root, home, project }

@@ -265,6 +265,7 @@ function eventToolCallId(event: BridgeEvent): string | undefined {
     case "skills_and_styles_reload_expired":
     case "session_replaced":
     case "initialized":
+    case "control_settled":
     case "session_title_result":
     case "sessions_list_failed":
     case "sessions_listed":
@@ -334,6 +335,8 @@ function protocolEventLevel(event: BridgeEvent): LogLevel {
     case "user_message_started":
     case "turn_complete":
       return "trace";
+    case "control_settled":
+      return "debug";
     case "session_title_result":
       return event.error ? "warn" : "debug";
     case "sessions_list_failed":

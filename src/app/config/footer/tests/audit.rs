@@ -490,7 +490,7 @@ async fn startup_and_session_replacement_preserve_actual_footer_anchors_and_over
                 path: Some(path),
             },
         );
-        assert_eq!(app.status, crate::app::AppStatus::Connecting);
+        assert_eq!(app.status(), crate::app::AppStatus::Connecting);
         assert_footer_alignment(&app);
         let (connection, _commands) = crate::agent::client::AgentConnection::test_channel();
         app.session_runtime.conn = Some(std::rc::Rc::new(connection));
@@ -505,7 +505,7 @@ async fn startup_and_session_replacement_preserve_actual_footer_anchors_and_over
         crate::app::handle_client_event(
             &mut app,
             ClientEvent::Connected {
-                resume: None,
+                origin: crate::agent::events::SessionOrigin::Uncorrelated,
                 session_id: "session-1".into(),
                 cwd: directory.path().display().to_string(),
                 current_model: model::CurrentModel::new("opus", "Opus", "Opus"),
@@ -521,7 +521,7 @@ async fn startup_and_session_replacement_preserve_actual_footer_anchors_and_over
         crate::app::handle_client_event(
             &mut app,
             ClientEvent::SessionReplaced {
-                resume: None,
+                origin: crate::agent::events::SessionOrigin::Uncorrelated,
                 session_id: "session-2".into(),
                 cwd: directory.path().display().to_string(),
                 current_model: model::CurrentModel::new("sonnet", "Sonnet", "Sonnet"),

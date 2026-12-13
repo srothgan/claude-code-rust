@@ -24,9 +24,11 @@ export async function emitSessionTitle(
   // A later read, a replacement or a close supersedes both the title and any warning.
   const current = () =>
     !session.closing && session.sessionId === sessionId && session.titleReads === read;
-  let title: string | undefined;
+  let title: string | null;
   try {
-    title = (await getSessionInfo(sessionId, { dir: session.cwd }))?.customTitle;
+    const info = await getSessionInfo(sessionId, { dir: session.cwd });
+    if (!info) return;
+    title = info.customTitle ?? null;
   } catch (error) {
     bridgeLogger.warn({
       target: LOG_TARGETS.APP_SESSION,
@@ -45,7 +47,7 @@ export async function emitSessionTitle(
     }
     return;
   }
-  if (title === undefined || !current()) {
+  if (!current()) {
     return;
   }
   emitSessionUpdate(sessionId, { type: "session_title_update", title });

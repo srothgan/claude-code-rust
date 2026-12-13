@@ -5,7 +5,7 @@
 
 use crate::agent::client::AgentConnection;
 use crate::agent::error_handling::parse_turn_error_class;
-use crate::agent::events::ClientEvent;
+use crate::agent::events::{ClientEvent, SessionOrigin};
 use crate::agent::model;
 use crate::agent::types;
 use crate::agent::wire::EventEnvelope;
@@ -19,7 +19,7 @@ use super::type_converters::{
 };
 
 struct ConnectedEventData {
-    resume: Option<crate::agent::events::SessionResume>,
+    origin: SessionOrigin,
     session_id: String,
     cwd: String,
     current_model: types::CurrentModel,
@@ -39,10 +39,16 @@ pub(super) async fn handle_bridge_event(
     envelope: EventEnvelope,
 ) {
     let EventEnvelope { request_id, event } = envelope;
-    let resume = |source: Option<String>| {
-        source.zip(request_id.clone()).map(|(session_id, operation_id)| {
-            crate::agent::events::SessionResume { session_id, operation_id }
-        })
+    let origin = |source: Option<String>| match (source, request_id.clone()) {
+        (Some(session_id), Some(operation_id)) => {
+            Some(SessionOrigin::Resume(crate::agent::events::SessionResume {
+                session_id,
+                operation_id,
+            }))
+        }
+        (None, Some(id)) => Some(SessionOrigin::Command(id)),
+        (None, None) => Some(SessionOrigin::Uncorrelated),
+        (Some(_), None) => None,
     };
     match event {
         crate::agent::wire::BridgeEvent::Connected {
@@ -57,14 +63,14 @@ pub(super) async fn handle_bridge_event(
             ultracode,
             history_updates,
         } => {
-            if resume_source_id.is_some() && request_id.is_none() {
+            let Some(origin) = origin(resume_source_id) else {
                 return;
-            }
+            };
             handle_connected_event(
                 event_tx,
                 connected_once,
                 ConnectedEventData {
-                    resume: resume(resume_source_id),
+                    origin,
                     session_id,
                     cwd,
                     current_model,
@@ -140,10 +146,16 @@ pub(super) async fn handle_bridge_event(
             let _ = event_tx.send(ClientEvent::McpAuthRedirect { session_id, redirect }).await;
         }
         crate::agent::wire::BridgeEvent::McpOperationError { session_id, error } => {
-            let _ = event_tx.send(ClientEvent::McpOperationError { session_id, error }).await;
+            let _ = event_tx
+                .send(ClientEvent::McpOperationError { session_id, request_id, error })
+                .await;
         }
         crate::agent::wire::BridgeEvent::McpSetServersResult { session_id, result } => {
-            let _ = event_tx.send(ClientEvent::McpSetServersResult { session_id, result }).await;
+            if let Some(request_id) = request_id {
+                let _ = event_tx
+                    .send(ClientEvent::McpSetServersResult { session_id, request_id, result })
+                    .await;
+            }
         }
         crate::agent::wire::BridgeEvent::QueuedSendStatus { session_id, message_uuid, status } => {
             let _ = event_tx
@@ -236,9 +248,18 @@ pub(super) async fn handle_bridge_event(
                     .await;
             }
         }
+        crate::agent::wire::BridgeEvent::ControlSettled { session_id } => {
+            if let Some(request_id) = request_id {
+                let _ = event_tx.send(ClientEvent::ControlSettled { session_id, request_id }).await;
+            }
+        }
         crate::agent::wire::BridgeEvent::SlashError { session_id, message } => {
             let _ = event_tx
-                .send(ClientEvent::SlashCommandError { session_id: Some(session_id), message })
+                .send(ClientEvent::SlashCommandError {
+                    request_id,
+                    session_id: Some(session_id),
+                    message,
+                })
                 .await;
         }
         crate::agent::wire::BridgeEvent::SessionTitleResult { session_id, error } => {
@@ -305,12 +326,21 @@ pub(super) async fn handle_bridge_event(
             output_styles,
         } => {
             let _ = event_tx
-                .send(ClientEvent::SkillsAndStylesReloaded { session_id, skills, output_styles })
+                .send(ClientEvent::SkillsAndStylesReloaded {
+                    request_id,
+                    session_id,
+                    skills,
+                    output_styles,
+                })
                 .await;
         }
         crate::agent::wire::BridgeEvent::SkillsAndStylesReloadExpired { session_id, after_ms } => {
             let _ = event_tx
-                .send(ClientEvent::SkillsAndStylesReloadExpired { session_id, after_ms })
+                .send(ClientEvent::SkillsAndStylesReloadExpired {
+                    request_id,
+                    session_id,
+                    after_ms,
+                })
                 .await;
         }
         crate::agent::wire::BridgeEvent::SessionReplaced {
@@ -326,9 +356,9 @@ pub(super) async fn handle_bridge_event(
             history_updates,
             restored_input,
         } => {
-            if resume_source_id.is_some() && request_id.is_none() {
+            let Some(origin) = origin(resume_source_id) else {
                 return;
-            }
+            };
             let history_updates = history_updates
                 .unwrap_or_default()
                 .into_iter()
@@ -336,7 +366,7 @@ pub(super) async fn handle_bridge_event(
                 .collect();
             let _ = event_tx
                 .send(ClientEvent::SessionReplaced {
-                    resume: resume(resume_source_id),
+                    origin,
                     session_id: model::SessionId::new(session_id),
                     cwd,
                     current_model,
@@ -371,13 +401,23 @@ pub(super) async fn handle_bridge_event(
                 .await;
         }
         crate::agent::wire::BridgeEvent::ContextUsage { session_id, percentage } => {
-            let _ =
-                event_tx.send(ClientEvent::ContextUsageReceived { session_id, percentage }).await;
+            if let Some(request_id) = request_id {
+                let _ = event_tx
+                    .send(ClientEvent::ContextUsageReceived { request_id, session_id, percentage })
+                    .await;
+            }
         }
         crate::agent::wire::BridgeEvent::UsageSnapshot { session_id, snapshot, error } => {
-            let _ = event_tx
-                .send(ClientEvent::StructuredUsageReceived { session_id, snapshot, error })
-                .await;
+            if let Some(request_id) = request_id {
+                let _ = event_tx
+                    .send(ClientEvent::StructuredUsageReceived {
+                        request_id,
+                        session_id,
+                        snapshot,
+                        error,
+                    })
+                    .await;
+            }
         }
         crate::agent::wire::BridgeEvent::SubagentsListed { session_id, agent_ids, error } => {
             let _ =
@@ -440,9 +480,16 @@ pub(super) async fn handle_bridge_event(
                 .await;
         }
         crate::agent::wire::BridgeEvent::RewindTargets { session_id, targets, error } => {
-            let _ = event_tx
-                .send(ClientEvent::RewindTargetsReceived { session_id, targets, error })
-                .await;
+            if let Some(request_id) = request_id {
+                let _ = event_tx
+                    .send(ClientEvent::RewindTargetsReceived {
+                        request_id,
+                        session_id,
+                        targets,
+                        error,
+                    })
+                    .await;
+            }
         }
         crate::agent::wire::BridgeEvent::RewindResult {
             session_id,
@@ -453,6 +500,7 @@ pub(super) async fn handle_bridge_event(
         } => {
             let _ = event_tx
                 .send(ClientEvent::RewindResultReceived {
+                    request_id,
                     result: map_rewind_result(
                         session_id,
                         restore_mode,
@@ -472,6 +520,7 @@ pub(super) async fn handle_bridge_event(
         } => {
             let _ = event_tx
                 .send(ClientEvent::McpSnapshotReceived {
+                    request_id,
                     session_id,
                     servers,
                     auth_capabilities,
@@ -498,10 +547,10 @@ async fn handle_connected_event(
     // The bridge explicitly chooses connected or session_replaced for a resume.
     // Only the app can accept the operation. A stale reply must not classify
     // the next initial connection as a replacement.
-    if *connected_once && event.resume.is_none() {
+    if *connected_once && event.origin == SessionOrigin::Uncorrelated {
         let _ = event_tx
             .send(ClientEvent::SessionReplaced {
-                resume: event.resume,
+                origin: event.origin,
                 session_id: model::SessionId::new(event.session_id),
                 cwd: event.cwd,
                 current_model: event.current_model,
@@ -515,12 +564,12 @@ async fn handle_connected_event(
             })
             .await;
     } else {
-        if event.resume.is_none() {
+        if event.origin == SessionOrigin::Uncorrelated {
             *connected_once = true;
         }
         let _ = event_tx
             .send(ClientEvent::Connected {
-                resume: event.resume,
+                origin: event.origin,
                 session_id: model::SessionId::new(event.session_id),
                 cwd: event.cwd,
                 current_model: event.current_model,

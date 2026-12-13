@@ -386,7 +386,9 @@ mod tests {
         let mut uuid = None;
         while let Ok(envelope) = rx.try_recv() {
             match envelope.command {
-                BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes } => {
+                BridgeCommand::Prompt {
+                    session_id, message_uuid, chunks, inline_pastes, ..
+                } => {
                     assert!(uuid.is_none());
                     assert_eq!(session_id, "session-1");
                     assert!(inline_pastes.is_empty());
@@ -402,7 +404,7 @@ mod tests {
             }
         }
         let uuid = uuid.expect("prompt");
-        if !app.has_execution() {
+        if app.turn.is_awaiting(&uuid) {
             crate::app::test_support::start_prompt(app, &uuid);
         }
         uuid
@@ -802,7 +804,7 @@ mod tests {
         crate::app::events::handle_client_event(
             &mut app,
             ClientEvent::SessionReplaced {
-                resume: None,
+                origin: crate::agent::events::SessionOrigin::Uncorrelated,
                 session_id: "session-1".into(),
                 cwd: dir.path().to_string_lossy().into_owned(),
                 current_model: model::CurrentModel::new("model", "model", "model")

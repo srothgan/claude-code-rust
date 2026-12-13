@@ -554,7 +554,8 @@ readline
         if (message.command === 'resume_session') SESSION = message.launch_settings?.fork_session ? `${message.session_id}-fork` : message.session_id;
         if (message.continue_session) SESSION = 'fake-recent-session';
         send({
-          ...(message.command === 'resume_session' ? {request_id: message.request_id, resume_source_id: message.session_id} : {}),
+          request_id: message.request_id,
+          ...(message.command === 'resume_session' ? {resume_source_id: message.session_id} : {}),
           event: message.command === 'new_session' ? 'session_replaced' : 'connected',
           session_id: SESSION,
           cwd: message.cwd ?? cwd,
@@ -685,14 +686,14 @@ readline
         } else streamReply(message.message_uuid);
         break;
       case 'get_mcp_snapshot':
-        if (SCENARIO.startsWith('mcp-remove-')) sendMcpRemovalSnapshot('mcp_status');
+        if (SCENARIO.startsWith('mcp-remove-')) sendMcpRemovalSnapshot('mcp_status', message.request_id);
         break;
       case 'reload_plugins': {
         if (SCENARIO.startsWith('mcp-remove-')) {
           const confirmation = setInterval(() => {
             if (!fs.existsSync(RELEASE_FILE) || fs.readFileSync(RELEASE_FILE, 'utf8') !== 'mcp-confirm') return;
             clearInterval(confirmation);
-            sendMcpRemovalSnapshot('reload_plugins');
+            sendMcpRemovalSnapshot('reload_plugins', message.request_id);
             send({ event: 'runtime_reload_completed', session_id: SESSION, request_id: message.request_id, error_count: 0 });
           }, 20);
           break;
@@ -712,13 +713,13 @@ readline
       case 'reload_skills_and_styles':
         if (SCENARIO === 'reload-expired') {
           // The bridge's answer when an earlier request for the session held the reload too long.
-          send({ event: 'skills_and_styles_reload_expired', session_id: SESSION, after_ms: 10000 });
+          send({ request_id: message.request_id, event: 'skills_and_styles_reload_expired', session_id: SESSION, after_ms: 10000 });
           break;
         }
         // First reload succeeds; the second reloads skills and fails the output styles half.
         reloads++;
         send({
-          event: 'skills_and_styles_reloaded',
+          request_id: message.request_id, event: 'skills_and_styles_reloaded',
           session_id: SESSION,
           skills: { status: 'reloaded', names: reloads === 1 ? ['deploy', 'lint'] : ['deploy', 'lint', 'check'] },
           output_styles: reloads === 1
@@ -819,12 +820,12 @@ readline
 
 // Each scope has an independent document, so a wrong CLI scope cannot pass by
 // mutating the only fixture. Conflicting legacy scope exercises source precedence.
-function sendMcpRemovalSnapshot(source) {
+function sendMcpRemovalSnapshot(source, request_id) {
   const scope = SCENARIO.split('-')[2];
   const file = scope === 'user' ? path.join(process.env.CLAUDE_CONFIG_DIR, 'user-mcp.json')
     : path.join(cwd, scope === 'project' ? '.mcp.json' : 'local-mcp.json');
   const document = JSON.parse(fs.readFileSync(file, 'utf8'));
   const servers = Object.keys(document.mcpServers).map(name => ({ name, status: source === 'reload_plugins' ? 'disabled' : 'connected', source: scope,
     scope: scope === 'user' ? 'project' : 'user', config: { type: 'stdio', command: document.mcpServers[name].command }, tools: [] }));
-  send({ event: 'mcp_snapshot', session_id: SESSION, source, servers, auth_capabilities: { authenticate: false, clear_auth: false, submit_oauth_callback_url: false } });
+  send({ event: 'mcp_snapshot', request_id, session_id: SESSION, source, servers, auth_capabilities: { authenticate: false, clear_auth: false, submit_oauth_callback_url: false } });
 }

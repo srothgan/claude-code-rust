@@ -64,7 +64,7 @@ fn lifecycle_welcome_values_release_ordered_history_across_widths() {
         assert!(later.start_row >= welcome.end_row);
         assert!(notice.iter().any(|row| row.contains("NOTICE_AFTER_WELCOME")));
     }
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     let MessageBlock::Welcome(welcome) = &mut app.transcript.messages_mut()[0].blocks[0] else {
         panic!("welcome");
     };
@@ -225,7 +225,7 @@ fn lifecycle_narrow_layout_and_content_arrival_release_the_welcome_region() {
     assistant.blocks.push(MessageBlock::Text(block));
     app.push_message_tracked(assistant);
     app.bind_active_turn_assistant(app.transcript.messages().len() - 1);
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     let rows = rows_at(&mut app, 120, now + std::time::Duration::from_millis(100));
     let (segment, text) = output_region(&rows, &id);
     assert!(segment.commit_ready);

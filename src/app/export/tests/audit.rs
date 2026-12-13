@@ -191,7 +191,7 @@ fn explicit_completion_refuses_late_claims_and_missing_parents_but_writes_a_fres
                 assert!(!dir.path().join("missing").exists());
             }
         }
-        assert!(app.history_export.is_none());
+        assert!(app.pending_command.is_none());
         let names: Vec<_> = std::fs::read_dir(dir.path())
             .expect("dir")
             .map(|e| e.expect("entry").file_name())
@@ -258,7 +258,7 @@ fn bridge_failure_discards_collected_text_and_late_events_before_retry() {
         apply_chunk(&mut app, failure()),
         ExportProgress::Failed("history read failed: sentinel".to_owned())
     );
-    assert!(app.history_export.is_none());
+    assert!(app.pending_command.is_none());
     assert!(!dir.path().join("out.md").exists());
     let retry = begin(&mut app, "s-1", "out.md").expect("retry same target");
     assert_eq!(apply_chunk(&mut app, failure()), ExportProgress::Ignored);
@@ -328,7 +328,7 @@ fn occupied_explicit_files_and_directories_are_preserved_without_alternate_expor
         if directory {
             assert!(error.contains("file name"), "{error}");
         }
-        assert!(app.history_export.is_none());
+        assert!(app.pending_command.is_none());
         assert_eq!(std::fs::read(sentinel).expect("preserved"), b"independent bytes");
         assert_eq!(
             std::fs::read_dir(dir.path())

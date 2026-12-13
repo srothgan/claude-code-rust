@@ -23,7 +23,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 fn render_at(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let area = frame.area();
 
-    let selecting_turn = app.session_picker.turn_session_id.is_some();
+    let selecting_turn = app.sdk_inventory.rewind.picker_session().is_some();
     let outer = Block::default()
         .borders(Borders::ALL)
         .title(if selecting_turn { "Fork Before Message" } else { "Resume Session" })
@@ -90,17 +90,17 @@ fn render_at(frame: &mut Frame, app: &mut App, now: SystemTime) {
 }
 
 fn render_body(frame: &mut Frame, area: Rect, app: &mut App, now: SystemTime) {
-    let selecting_turn = app.session_picker.turn_session_id.is_some();
-    if selecting_turn && app.sdk_inventory.rewind_targets_in_flight {
+    let selecting_turn = app.sdk_inventory.rewind.picker_session().is_some();
+    if selecting_turn && app.sdk_inventory.rewind.loading() {
         frame.render_widget(
             Paragraph::new("Loading session messages...")
                 .style(Style::default().fg(theme::DIM))
                 .wrap(Wrap { trim: false }),
             area,
         );
-    } else if selecting_turn && app.sdk_inventory.rewind_targets_error.is_some() {
+    } else if selecting_turn && app.sdk_inventory.rewind.error().is_some() {
         frame.render_widget(
-            Paragraph::new(app.sdk_inventory.rewind_targets_error.as_deref().unwrap_or_default())
+            Paragraph::new(app.sdk_inventory.rewind.error().unwrap_or_default())
                 .style(Style::default().fg(theme::STATUS_ERROR))
                 .wrap(Wrap { trim: false }),
             area,
@@ -181,11 +181,11 @@ fn turn_text(
 }
 
 fn render_turn_reader(frame: &mut Frame, area: Rect, app: &mut App) {
-    let Some(target) = app.sdk_inventory.rewind_targets.get(app.session_picker.turn_selected)
+    let Some(target) = app.sdk_inventory.rewind.targets().get(app.session_picker.turn_selected)
     else {
         return;
     };
-    let number = app.sdk_inventory.rewind_targets.len() - app.session_picker.turn_selected;
+    let number = app.sdk_inventory.rewind.targets().len() - app.session_picker.turn_selected;
     let text = turn_text(target, number, true, area.width);
     let max_scroll = text.lines.len().saturating_sub(usize::from(area.height));
     app.session_picker.turn_read_scroll = app.session_picker.turn_read_scroll.min(max_scroll);
@@ -200,12 +200,13 @@ fn render_turn_reader(frame: &mut Frame, area: Rect, app: &mut App) {
 
 fn render_turn_list(frame: &mut Frame, area: Rect, app: &mut App) {
     const MAX_PREVIEW_LINES: usize = 4;
-    let count = app.sdk_inventory.rewind_targets.len();
+    let count = app.sdk_inventory.rewind.targets().len();
     // Reserve a row for the expansion hint when the viewport is short.
     let preview_limit = usize::from(area.height).saturating_sub(1).clamp(1, MAX_PREVIEW_LINES + 1);
     let previews = app
         .sdk_inventory
-        .rewind_targets
+        .rewind
+        .targets()
         .iter()
         .enumerate()
         .map(|(index, target)| {
@@ -336,7 +337,7 @@ fn footer_text(app: &App) -> &'static str {
         "Preparing session picker | Ctrl+Q to quit"
     } else if app.session_picker.turn_reading {
         "Up/Down scroll | Enter to fork before message | Left/Esc back to messages | Ctrl+Q to quit"
-    } else if app.session_picker.turn_session_id.is_some() {
+    } else if app.sdk_inventory.rewind.picker_session().is_some() {
         "Up/Down select | Right read message | Enter to fork before message | Left/Esc back | Ctrl+Q to quit"
     } else if app.session_runtime.session_id.is_none() && !app.startup.launch_completed() {
         "Type to search | Enter to resume | Right choose fork point | Ctrl+R retry | Esc start new | Ctrl+Q to quit"
@@ -663,7 +664,7 @@ mod tests {
             let selected = row_with(&shown, "> Message 1");
             assert!(shown[selected + 1].contains("Neighbor source"));
             assert_eq!(
-                app.sdk_inventory.rewind_targets[app.session_picker.turn_selected].uuid,
+                app.sdk_inventory.rewind.targets()[app.session_picker.turn_selected].uuid,
                 "short"
             );
         }
@@ -704,14 +705,16 @@ mod tests {
     #[test]
     fn fork_messages_wrap_the_full_input_and_preserve_paragraph_spacing() {
         let mut app = App::test_default();
-        app.session_picker.turn_session_id = Some("s1".into());
-        app.sdk_inventory.rewind_targets = vec![fork_target(
-            "user-1",
-            format!(
-                "{}continuation-marker\n\nSecond-paragraph",
-                "Read this message carefully. ".repeat(2)
-            ),
-        )];
+        app.sdk_inventory.rewind = crate::app::RewindInventory::Loaded {
+            session: crate::app::RewindSource::Picker("s1".into()),
+            targets: vec![fork_target(
+                "user-1",
+                format!(
+                    "{}continuation-marker\n\nSecond-paragraph",
+                    "Read this message carefully. ".repeat(2)
+                ),
+            )],
+        };
         let text = draw_text_with_size(&mut app, 60, 25);
         let rows = text.lines().collect::<Vec<_>>();
         let heading =
@@ -730,9 +733,11 @@ mod tests {
     #[test]
     fn fork_preview_removes_terminal_sequences_without_changing_the_stored_prompt() {
         let mut app = App::test_default();
-        app.session_picker.turn_session_id = Some("s1".into());
         let input = "\u{1b}[31mRed\u{1b}[0m plain\u{1b}]52;c;payload\u{7}\n\nKeep paragraphs";
-        app.sdk_inventory.rewind_targets = vec![fork_target("user-1", input.into())];
+        app.sdk_inventory.rewind = crate::app::RewindInventory::Loaded {
+            session: crate::app::RewindSource::Picker("s1".into()),
+            targets: vec![fork_target("user-1", input.into())],
+        };
         let text = draw_text_with_size(&mut app, 80, 20);
         let rows = text.lines().collect::<Vec<_>>();
         let heading =
@@ -740,7 +745,7 @@ mod tests {
         assert!(rows[heading + 1].contains("Red plain"));
         assert!(rows[heading + 3].contains("Keep paragraphs"));
         assert!(!rows[heading + 1].contains("31m") && !rows[heading + 1].contains("payload"));
-        assert_eq!(app.sdk_inventory.rewind_targets[0].input_text, input);
+        assert_eq!(app.sdk_inventory.rewind.targets()[0].input_text, input);
     }
 
     #[test]
@@ -756,9 +761,15 @@ mod tests {
             (false, None, "No resumable user messages"),
         ] {
             app.session_picker.reset_turn_navigation();
-            app.sdk_inventory.rewind_targets.clear();
-            app.sdk_inventory.rewind_targets_in_flight = loading;
-            app.sdk_inventory.rewind_targets_error = error.map(str::to_owned);
+            let session = crate::app::RewindSource::Picker("inspected".into());
+            app.sdk_inventory.rewind = if loading {
+                crate::app::RewindInventory::Loading { session, request_id: "loading".into() }
+            } else if let Some(message) = error {
+                crate::app::RewindInventory::Failed { session, message: message.to_owned() }
+            } else {
+                crate::app::RewindInventory::Loaded { session, targets: Vec::new() }
+            };
+
             redraw(&mut terminal, &mut app);
             let shown = rows(terminal.backend().buffer());
             assert!(row_with(&shown, body) < row_with(&shown, "Left/Esc"));
@@ -768,7 +779,10 @@ mod tests {
             }
             assert!(shown.iter().any(|r| r.contains("Ctrl+Q")));
         }
-        app.sdk_inventory.rewind_targets = vec![fork_target("new", "RECOVERED_BODY".into())];
+        app.sdk_inventory.rewind = crate::app::RewindInventory::Loaded {
+            session: crate::app::RewindSource::Picker("inspected".into()),
+            targets: vec![fork_target("new", "RECOVERED_BODY".into())],
+        };
         redraw(&mut terminal, &mut app);
         let shown = rows(terminal.backend().buffer());
         assert!(shown[row_with(&shown, "> Message 1") + 1].contains("RECOVERED_BODY"));
@@ -816,8 +830,10 @@ mod tests {
     fn turn_app(targets: Vec<crate::agent::model::RewindTarget>) -> App {
         let mut app = App::test_default();
         app.surface_mode = SurfaceMode::Fullscreen(FullscreenView::SessionPicker);
-        app.session_picker.turn_session_id = Some("inspected".into());
-        app.sdk_inventory.rewind_targets = targets;
+        app.sdk_inventory.rewind = crate::app::RewindInventory::Loaded {
+            session: crate::app::RewindSource::Picker("inspected".into()),
+            targets,
+        };
         app
     }
     fn assert_reader_scroll_slices() {
@@ -872,7 +888,7 @@ mod tests {
         let shown = rows(terminal.backend().buffer());
         assert!(shown[row_with(&shown, "> Message 1") + 1].contains("ROW_001"));
         assert_eq!(
-            app.sdk_inventory.rewind_targets[app.session_picker.turn_selected].uuid,
+            app.sdk_inventory.rewind.targets()[app.session_picker.turn_selected].uuid,
             "chosen"
         );
         key(&mut app, KeyCode::Right);

@@ -3,16 +3,13 @@ use super::*;
 
 #[allow(clippy::expect_used)]
 pub(super) fn fixture_project(project: &Path) -> PathBuf {
-    // Unix temp roots may be aliases (for example /var on macOS). Give the app
-    // the same physical cwd that its CLI child reports in registration metadata.
-    #[cfg(unix)]
-    {
-        project.canonicalize().expect("physical fixture project")
+    // Match the CLI child's project registration, including long Windows names.
+    let physical = project.canonicalize().expect("physical fixture project");
+    #[cfg(windows)]
+    if let Some(long) = physical.to_str().and_then(|path| path.strip_prefix(r"\\?\")) {
+        return long.into();
     }
-    #[cfg(not(unix))]
-    {
-        project.to_path_buf()
-    }
+    physical
 }
 
 #[allow(clippy::expect_used)]

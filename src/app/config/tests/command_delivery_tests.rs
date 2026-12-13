@@ -107,18 +107,20 @@ fn selected_mcp_actions_target_the_named_server_and_wait_for_authoritative_snaps
         }
         key(&mut app, KeyCode::Enter);
         assert_eq!(commands.try_recv().unwrap().command, expected);
+        let snapshot = commands.try_recv().unwrap();
         assert_eq!(
-            commands.try_recv().unwrap().command,
+            snapshot.command,
             BridgeCommand::GetMcpSnapshot { session_id: "mcp-session".into() }
         );
         assert!(commands.try_recv().is_err());
-        assert!(app.mcp.in_flight);
+        assert!(app.mcp.loading());
         assert!(app.mcp.servers.is_empty(), "refresh must not invent an optimistic server state");
         let mut updated = connected_mcp_server_status("chosen-server", "project", None);
         updated.status = reported;
         crate::app::events::handle_client_event(
             &mut app,
             crate::agent::events::ClientEvent::McpSnapshotReceived {
+                request_id: snapshot.request_id,
                 session_id: "mcp-session".into(),
                 servers: vec![updated, sibling.clone()],
                 auth_capabilities: crate::agent::model::McpAuthCapabilities::default(),

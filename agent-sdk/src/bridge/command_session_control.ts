@@ -42,7 +42,7 @@ import {
   ultracodeError,
   UltracodeVerificationError,
 } from "./ultracode.js";
-import { sessionById, type SessionState } from "./session_lifecycle.js";
+import { promptSession, sessionById, type SessionState } from "./session_lifecycle.js";
 
 type SessionControlCommand = Extract<
   BridgeCommand,
@@ -138,14 +138,14 @@ function handlePrompt(
   requestId: string | undefined,
   deps: SessionControlCommandDeps,
 ): void {
-  const session = sessionById(command.session_id);
-  if (!session) {
+  const session = promptSession(command.session_id, command.conversation_id);
+  if (!session || command.conversation_id !== session.promptDelivery.conversationId) {
     writeEvent(
       {
         event: "user_message_rejected",
         session_id: command.session_id,
         message_uuid: command.message_uuid,
-        reason: "unknown session",
+        reason: session ? "conversation changed" : "unknown session",
       },
       requestId,
     );
@@ -166,8 +166,9 @@ function handlePrompt(
   }
   if (
     !session.input.enqueue(message, () => {
-      session.deliveredPrompts ??= [];
-      session.deliveredPrompts.push({ uuid: command.message_uuid, state: "delivered" });
+      // Buffered input may span the SDK's post-reset session ID change.
+      message.session_id = session.sessionId;
+      session.promptDelivery.delivered(command.message_uuid);
     })
   ) {
     writeEvent(
@@ -189,6 +190,14 @@ function handlePrompt(
     },
     requestId,
   );
+}
+
+// Observations can also come from SDK init, usage and background refreshes.
+// This receipt ends a control even if a newer observation superseded its read.
+// Setting values always come from observations, never from this receipt.
+function controlSettled(session: SessionState, requestId: string | undefined): void {
+  if (requestId && !session.closing)
+    writeEvent({ event: "control_settled", session_id: session.sessionId }, requestId);
 }
 
 async function setModel(
@@ -235,6 +244,7 @@ async function setModel(
         current_model_display_long: session.currentModel?.display_name_long,
       },
     });
+    controlSettled(session, requestId);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     bridgeLogger.warn({
@@ -296,6 +306,7 @@ async function setMode(
       },
       requestId,
     );
+    controlSettled(session, requestId);
   } catch (error) {
     if (session.closing || session.sessionId !== command.session_id) return;
     const message = error instanceof Error ? error.message : String(error);
@@ -343,6 +354,7 @@ async function setEffort(
         "The effort change was accepted, but its applied level could not be verified.",
         requestId,
       );
+    else controlSettled(session, requestId);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     slashError(command.session_id, `failed to set effort: ${message}`, requestId);
@@ -359,7 +371,9 @@ async function setThinking(
   const current = thinkingObservations.begin(session);
   let accepted = false;
   try {
-    await session.query.applyFlagSettings({ alwaysThinkingEnabled: command.enabled });
+    await session.query.applyFlagSettings({
+      alwaysThinkingEnabled: command.enabled,
+    });
     accepted = true;
     const settings = await readQuerySettings(session.query);
     const effective = asRecordOrNull(settings.effective);
@@ -373,8 +387,10 @@ async function setThinking(
         option_id: "alwaysThinkingEnabled",
         value: value ?? null,
       });
+    controlSettled(session, requestId);
   } catch (error) {
-    if (!current()) return;
+    if (session.closing || session.sessionId !== command.session_id) return;
+    if (!current()) return controlSettled(session, requestId);
     if (accepted)
       emitSessionUpdate(session.sessionId, {
         type: "config_option_update",
@@ -405,6 +421,7 @@ async function setAgent(
     if (session.closing || session.sessionId !== sessionId) return;
     deps.emitAgentConfigOptionUpdate(session.sessionId, command.agent);
     await refreshModelControls(session);
+    controlSettled(session, requestId);
   } catch (error) {
     if (session.closing || session.sessionId !== sessionId) return;
     const message = error instanceof Error ? error.message : String(error);
@@ -439,20 +456,23 @@ async function handleUltracode(
   }
   try {
     const state = await applyUltracode(session.query, command.enabled);
-    if (!current()) return;
+    if (session.closing || session.sessionId !== command.session_id) return;
+    if (!current()) return controlSettled(session, requestId);
     session.ultracode = state;
     emitUltracodeUpdate(session);
     await refreshSessionEffort(session);
-    if (!current()) return;
-    if (command.enabled && !session.ultracode.effective) {
+    if (session.closing || session.sessionId !== command.session_id) return;
+    if (!current()) return controlSettled(session, requestId);
+    if (command.enabled && !state.effective) {
       slashError(
         command.session_id,
         "Cannot enable Ultracode: unavailable for this session. The SDK saved the request, but Ultracode remains inactive.",
         requestId,
       );
-    }
+    } else controlSettled(session, requestId);
   } catch (error) {
-    if (!current()) return;
+    if (session.closing || session.sessionId !== command.session_id) return;
+    if (!current()) return controlSettled(session, requestId);
     logUltracodeFailure(session, error);
     // An accepted change with a failed read invalidates the previous snapshot.
     if (error instanceof UltracodeVerificationError) {
@@ -534,6 +554,7 @@ async function setFastMode(
         reported_state: state,
       },
     });
+    controlSettled(session, requestId);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (session.closing || session.sessionId !== sessionId) return;

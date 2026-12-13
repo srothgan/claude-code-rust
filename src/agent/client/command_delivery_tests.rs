@@ -26,12 +26,12 @@ fn submit_lane(connection: &AgentConnection, control: bool, id: &str) -> anyhow:
     if control {
         connection.cancel(id.into())
     } else {
-        connection.set_model(id.into(), "chosen-model".into())
+        connection.set_model(id.into(), "chosen-model".into()).map(drop)
     }
 }
 
 fn assert_lane(envelope: &CommandEnvelope, control: bool, expected_id: &str) {
-    assert_eq!(envelope.request_id.is_some(), control);
+    assert!(envelope.request_id.is_some());
     match &envelope.command {
         BridgeCommand::CancelTurn { session_id, .. } if control => {
             assert_eq!(session_id, expected_id);

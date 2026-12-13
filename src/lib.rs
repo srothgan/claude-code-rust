@@ -298,7 +298,8 @@ impl Cli {
     }
 }
 
-/// An absolute `--dir` is used as given. A relative one is joined to the process directory
+/// Expand Windows short names once so SDK writes and discovery use the same project.
+/// An absolute `--dir` otherwise keeps its spelling. A relative one is joined to the process directory
 /// and resolved the way the platform resolves its own working directory, so `--dir .`
 /// names the same directory as no `--dir` at all: physically on Unix, where the process
 /// directory is already physical, and lexically on Windows, which keeps a mapped drive
@@ -309,14 +310,45 @@ fn resolve_working_dir(
     dir: Option<&std::path::Path>,
     process_cwd: impl FnOnce() -> std::io::Result<std::path::PathBuf>,
 ) -> std::io::Result<std::path::PathBuf> {
-    let Some(dir) = dir else {
-        return process_cwd();
+    let path = match dir {
+        None => process_cwd()?,
+        Some(dir) if dir.is_absolute() => dir.to_path_buf(),
+        Some(dir) => {
+            let joined = process_cwd()?.join(dir);
+            resolve_relative_dir(&joined).unwrap_or(joined)
+        }
     };
-    if dir.is_absolute() {
-        return Ok(dir.to_path_buf());
+    #[cfg(windows)]
+    if path.as_os_str().as_encoded_bytes().contains(&b'~') {
+        return Ok(long_directory_name(&path).unwrap_or(path));
     }
-    let joined = process_cwd()?.join(dir);
-    Ok(resolve_relative_dir(&joined).unwrap_or(joined))
+    Ok(path)
+}
+
+// Canonicalizing would also resolve junctions and mapped drives and introduce
+// a verbatim prefix. Expand only the Windows 8.3 spelling instead.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn long_directory_name(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLongPathNameW(input: *const u16, output: *mut u16, size: u32) -> u32;
+    }
+    let mut input: Vec<_> = path.as_os_str().encode_wide().collect();
+    if input.contains(&0) {
+        return None;
+    }
+    input.push(0);
+    // SAFETY: input is NUL terminated. A zero capacity queries the required size.
+    let size = unsafe { GetLongPathNameW(input.as_ptr(), std::ptr::null_mut(), 0) };
+    if size == 0 {
+        return None;
+    }
+    let mut output = vec![0; size as usize];
+    // SAFETY: output has room for size UTF-16 units including the terminator.
+    let len = unsafe { GetLongPathNameW(input.as_ptr(), output.as_mut_ptr(), size) };
+    (len > 0 && len < size).then(|| std::ffi::OsString::from_wide(&output[..len as usize]).into())
 }
 
 #[cfg(windows)]

@@ -581,7 +581,7 @@ mod tests {
         use std::time::Duration;
         for selected in [false, true] {
             let mut app = App::test_default();
-            app.status = AppStatus::Running;
+            app.seed_status(AppStatus::Running);
             let mut response = add_question(
                 &mut app,
                 "idle-question",
@@ -740,7 +740,7 @@ mod tests {
             ),
         ] {
             let (mut app, mut commands) = app_with_connection();
-            app.status = crate::app::AppStatus::Running;
+            app.seed_status(crate::app::AppStatus::Running);
             let mut receiver = admitted_question(&mut app, "target", multi, None, true);
             let mut peer = admitted_question(&mut app, "peer", false, None, false);
             app.input.set_text("unrelated draft");
@@ -763,7 +763,7 @@ mod tests {
             assert!(commands.try_recv().is_err());
         }
         let (mut app, _commands) = app_with_connection();
-        app.status = crate::app::AppStatus::Running;
+        app.seed_status(crate::app::AppStatus::Running);
         let mut receiver = admitted_question(&mut app, "blank", false, None, true);
         press(&mut app, KeyCode::End);
         press(&mut app, KeyCode::Tab);
@@ -776,7 +776,7 @@ mod tests {
     fn unicode_note_edits_follow_scalar_boundaries_and_reach_only_the_addressed_question() {
         use crate::app::test_support::{app_with_connection, assert_pending, press};
         let (mut app, mut commands) = app_with_connection();
-        app.status = crate::app::AppStatus::Running;
+        app.seed_status(crate::app::AppStatus::Running);
         let mut receiver = admitted_question(&mut app, "edit", false, None, true);
         let mut peer = admitted_question(&mut app, "neighbor", false, None, false);
         app.input.set_text("draft unchanged");
@@ -830,7 +830,7 @@ mod tests {
         use crate::app::test_support::{EventClock, app_with_connection, assert_pending, press};
         let clock = EventClock::new();
         let (mut app, mut commands) = app_with_connection();
-        app.status = crate::app::AppStatus::Running;
+        app.seed_status(crate::app::AppStatus::Running);
         let mut receiver = admitted_question(&mut app, "renew", false, Some(60_000), true);
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Tab);
@@ -856,7 +856,7 @@ mod tests {
         for fullscreen in [false, true] {
             let clock = EventClock::new();
             let (mut app, mut commands) = app_with_connection();
-            app.status = crate::app::AppStatus::Running;
+            app.seed_status(crate::app::AppStatus::Running);
             let mut receiver = admitted_question(&mut app, "pause", false, Some(60_000), true);
             press(&mut app, KeyCode::Right);
             press(&mut app, KeyCode::Tab);

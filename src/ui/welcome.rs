@@ -76,7 +76,7 @@ pub(crate) fn ferris_phase(
     }
     // A welcome whose values are loading is never commit-ready, so the loop
     // can never be frozen into scrollback mid-step.
-    if app.status == AppStatus::Connecting && !welcome_values_ready(welcome) {
+    if app.status() == AppStatus::Connecting && !welcome_values_ready(welcome) {
         return FerrisPhase::Connecting { spinner_frame: app.spinner_frame };
     }
     hello_beat(app, width, now).map_or(FerrisPhase::Rest, |elapsed| FerrisPhase::Hello { elapsed })

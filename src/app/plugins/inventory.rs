@@ -7,7 +7,7 @@ use super::selection::clamp_selection;
 const INVENTORY_REFRESH_TTL: Duration = Duration::from_secs(5);
 
 pub(crate) fn request_inventory_refresh_if_needed(app: &mut App) {
-    if app.plugins.loading {
+    if app.plugins.loading() {
         return;
     }
     if app
@@ -22,15 +22,20 @@ pub(crate) fn request_inventory_refresh_if_needed(app: &mut App) {
 }
 
 pub(crate) fn request_inventory_refresh_manual(app: &mut App) {
-    app.plugins.runtime_reload_after_refresh = true;
-    request_inventory_refresh(app);
+    start_inventory_refresh(app, true);
 }
 
 pub(crate) fn request_inventory_refresh(app: &mut App) {
+    start_inventory_refresh(app, false);
+}
+
+fn start_inventory_refresh(app: &mut App, reload: bool) {
     if tokio::runtime::Handle::try_current().is_err() {
         return;
     }
-    app.plugins.loading = true;
+    let Some(request_id) = app.plugins.begin_inventory(reload) else {
+        return;
+    };
     app.plugins.clear_feedback();
     app.plugins.status_message = Some("Refreshing plugin inventory...".to_owned());
     app.request_active_surface_repaint();
@@ -43,6 +48,7 @@ pub(crate) fn request_inventory_refresh(app: &mut App) {
             Ok((snapshot, claude_path)) => {
                 let _ = event_tx
                     .send(crate::agent::events::ClientEvent::PluginsInventoryUpdated {
+                        request_id,
                         cwd_raw: cwd_context,
                         snapshot,
                         claude_path,
@@ -52,6 +58,7 @@ pub(crate) fn request_inventory_refresh(app: &mut App) {
             Err(message) => {
                 let _ = event_tx
                     .send(crate::agent::events::ClientEvent::PluginsInventoryRefreshFailed {
+                        request_id,
                         cwd_raw: cwd_context,
                         message,
                     })
@@ -65,12 +72,11 @@ pub(crate) fn apply_inventory_refresh_success(
     app: &mut App,
     snapshot: PluginsInventorySnapshot,
     claude_path: PathBuf,
+    should_reload_runtime: bool,
 ) {
-    let should_reload_runtime = std::mem::take(&mut app.plugins.runtime_reload_after_refresh);
     app.plugins.installed = snapshot.installed;
     app.plugins.marketplace = snapshot.marketplace;
     app.plugins.marketplaces = snapshot.marketplaces;
-    app.plugins.loading = false;
     app.plugins.last_error = None;
     app.plugins.last_inventory_refresh_at = Some(Instant::now());
     app.plugins.claude_path = Some(claude_path);
@@ -86,18 +92,14 @@ pub(crate) fn apply_inventory_refresh_success(
 }
 
 pub(crate) fn apply_inventory_refresh_failure(app: &mut App, message: String) {
-    app.plugins.loading = false;
-    app.plugins.runtime_reload_after_refresh = false;
-    app.plugins.pending_runtime_reload_success_message = None;
     app.plugins.status_message = None;
     app.plugins.last_error = Some(message);
 }
 
 pub(crate) fn reset_for_session_change(app: &mut App) {
     app.plugins.session_plugins.clear();
-    app.plugins.pending_reload = None;
+    app.plugins.reset_operation();
     app.plugins.session_selected_index = 0;
-    app.plugins.loading = false;
     app.plugins.status_message = None;
     app.plugins.last_error = None;
     app.plugins.last_inventory_refresh_at = None;
@@ -105,7 +107,5 @@ pub(crate) fn reset_for_session_change(app: &mut App) {
     app.plugins.marketplace.clear();
     app.plugins.marketplaces.clear();
     app.plugins.claude_path = None;
-    app.plugins.runtime_reload_after_refresh = false;
-    app.plugins.pending_runtime_reload_success_message = None;
     clamp_selection(app);
 }

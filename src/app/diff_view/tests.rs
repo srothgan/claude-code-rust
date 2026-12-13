@@ -208,7 +208,7 @@ fn region(buffer: &Buffer, area: Rect) -> String {
 fn open_repo(repo: &Repo) -> App {
     let mut app = App::test_default();
     app.cwd_raw = repo.path().to_string_lossy().into_owned();
-    app.status = crate::app::AppStatus::Running;
+    app.seed_status(crate::app::AppStatus::Running);
     let (connection, mut commands) = crate::agent::client::AgentConnection::test_channel();
     app.session_runtime.conn = Some(std::rc::Rc::new(connection));
     app.session_runtime.session_id = Some(crate::agent::model::SessionId::new("active-session"));
@@ -297,7 +297,7 @@ fn keyboard_flow_selects_only_files_and_scrolls_the_focused_pane() {
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.surface_mode, SurfaceMode::Chat);
     assert!(app.diff_view.is_none());
-    assert_eq!(app.status, crate::app::AppStatus::Running);
+    assert_eq!(app.status(), crate::app::AppStatus::Running);
     assert!(commands.try_recv().is_err());
 }
 

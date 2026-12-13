@@ -16,7 +16,7 @@ mod turn;
 
 use super::{
     App, AppStatus, ChatMessage, ChatMessageId, FullscreenView, MessageBlock, MessageRole,
-    PendingCommandAck, SurfaceMode, SystemSeverity, TerminalSize, TerminalSizeChange, TextBlock,
+    SurfaceMode, SystemSeverity, TerminalSize, TerminalSizeChange, TextBlock,
     TranscriptUpdateSource,
 };
 use crate::agent::model;
@@ -172,7 +172,7 @@ fn handle_resize(app: &mut App, width: u16, height: u16) -> bool {
         TerminalSizeChange::Changed { .. } => match app.terminal_lifecycle {
             super::TerminalLifecycleState::Running(super::SurfaceMode::Chat) => {
                 app.request_chat_purge_replay_rebuild(super::ChatPurgeReplayOptions::resize());
-                if matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
+                if matches!(app.status(), AppStatus::Thinking | AppStatus::Running) {
                     app.chat_render.mark_resize_purge_replay_during_turn();
                 }
                 active_surface_repaint = true;
@@ -313,14 +313,6 @@ fn dispatch_paste_by_view(app: &mut App, text: &str) -> bool {
 }
 
 fn handle_session_update_event(app: &mut App, update: model::SessionUpdate) {
-    if matches!(
-        &update,
-        model::SessionUpdate::AgentResponseStarted
-            | model::SessionUpdate::AgentMessageChunk(_)
-            | model::SessionUpdate::ToolCall(_)
-    ) {
-        turn::start_pending_on_output(app);
-    }
     // Replay uses handle_session_update directly and must never start live activity.
     if matches!(&update, model::SessionUpdate::AgentResponseStarted) {
         streaming::begin_live_assistant_response(app);
@@ -346,6 +338,12 @@ fn handle_session_update(
     source: TranscriptUpdateSource,
 ) {
     match update {
+        model::SessionUpdate::SessionIdChanged { conversation_id, new_session_id } => {
+            if source == TranscriptUpdateSource::Live {
+                app.session_runtime
+                    .continue_conversation(&conversation_id, model::SessionId::new(new_session_id));
+            }
+        }
         model::SessionUpdate::ConversationReset {
             new_conversation_id,
             trigger,
@@ -403,12 +401,7 @@ fn handle_session_update(
             handle_external_message_update(app, &update);
         }
         model::SessionUpdate::AgentActivityUpdate(phase) => {
-            if matches!(app.status, AppStatus::Thinking | AppStatus::Running) {
-                app.status = match phase {
-                    model::AgentActivityPhase::Working => AppStatus::Running,
-                    model::AgentActivityPhase::Thinking => AppStatus::Thinking,
-                };
-            }
+            app.turn.observe_phase(phase);
         }
         model::SessionUpdate::AvailableCommandsUpdate(cmds) => {
             tracing::debug!(
@@ -447,23 +440,14 @@ fn handle_session_update(
             if mode_changed {
                 app.request_chat_repaint();
             }
-            if matches!(app.turn.pending_command_ack, Some(PendingCommandAck::CurrentMode)) {
-                session::clear_pending_command(app);
-            }
         }
         model::SessionUpdate::CurrentModelUpdate(update) => {
             let next_resolved_id = update.current_model.resolved_id.clone();
             let next_display_short = update.current_model.display_name_short.clone();
             let next_display_long = update.current_model.display_name_long.clone();
-            let pending_ack_before = format!("{:?}", app.turn.pending_command_ack);
             app.session_runtime.current_model = Some(update.current_model);
             if app.slash.is_visible() {
                 super::slash::sync_with_cursor(app);
-            }
-            let clearing_pending =
-                matches!(app.turn.pending_command_ack, Some(PendingCommandAck::CurrentModel));
-            if matches!(app.turn.pending_command_ack, Some(PendingCommandAck::CurrentModel)) {
-                session::clear_pending_command(app);
             }
             tracing::debug!(
                 target: crate::logging::targets::APP_SESSION,
@@ -473,8 +457,6 @@ fn handle_session_update(
                 resolved_id = %next_resolved_id,
                 display_name_short = %next_display_short,
                 display_name_long = %next_display_long,
-                clearing_pending = clearing_pending,
-                pending_ack_before = %pending_ack_before,
             );
         }
         model::SessionUpdate::ConfigOptionUpdate(config) => {
@@ -482,18 +464,12 @@ fn handle_session_update(
         }
         model::SessionUpdate::UltracodeUpdate { ultracode } => {
             app.session_runtime.ultracode = ultracode;
-            if matches!(app.turn.pending_command_ack, Some(PendingCommandAck::Ultracode)) {
-                session::clear_pending_command(app);
-            }
         }
         model::SessionUpdate::FastModeUpdate { state, disabled_reason } => {
             let previous_reason = app.session_runtime.fast_mode_disabled_reason.clone();
             app.session_runtime.fast_mode_state = state;
             app.session_runtime.fast_mode_disabled_reason.clone_from(&disabled_reason);
             session::maybe_emit_fast_mode_disabled_notice(app, previous_reason.as_deref());
-            if matches!(app.turn.pending_command_ack, Some(PendingCommandAck::FastMode)) {
-                session::clear_pending_command(app);
-            }
         }
         model::SessionUpdate::RateLimitUpdate(update) => {
             rate_limit::handle_rate_limit_update(app, &update);
@@ -517,13 +493,7 @@ fn handle_session_update(
         model::SessionUpdate::SessionTitleUpdate(title) => {
             let selected = super::dialogs::session_picker::selected_session(app)
                 .map(|session| session.session_id.clone());
-            if let Some(id) = app.session_runtime.session_id.as_ref()
-                && let Some(listed) =
-                    app.recent_sessions.iter_mut().find(|session| session.session_id == id.as_str())
-            {
-                listed.custom_title.clone_from(&title);
-            }
-            app.session_runtime.session_title = title;
+            app.apply_session_title(title);
             super::dialogs::session_picker::reconcile_selection(app, selected.as_deref());
         }
         model::SessionUpdate::PromptSuggestionUpdate(suggestion) => {
@@ -531,7 +501,7 @@ fn handle_session_update(
                 (!suggestion.trim().is_empty()).then_some(suggestion);
         }
         model::SessionUpdate::RuntimeSessionStateUpdate(state) => {
-            handle_runtime_session_state_update(app, state);
+            app.observe_runtime(state);
         }
         model::SessionUpdate::SettingsParseError { file, path, message } => {
             handle_settings_parse_error(app, file.as_deref(), &path, &message);
@@ -601,24 +571,6 @@ fn handle_external_message_update(app: &mut App, update: &model::ExternalMessage
         origin_from_mode = ?origin.from_mode,
         source_message_uuid = ?update.source_message_uuid,
     );
-}
-
-fn handle_runtime_session_state_update(app: &mut App, state: model::RuntimeSessionState) {
-    app.session_runtime.runtime_session_state = Some(state);
-    match state {
-        model::RuntimeSessionState::Running => {
-            if app.status == AppStatus::Ready {
-                app.status = AppStatus::Running;
-            }
-            if matches!(app.status, AppStatus::Running | AppStatus::Thinking) {
-                app.begin_turn_activity(crate::app::session::activity::now());
-            }
-        }
-        model::RuntimeSessionState::RequiresAction => {}
-        model::RuntimeSessionState::Idle => {
-            app.settle_sdk_only_activity();
-        }
-    }
 }
 
 fn handle_settings_parse_error(app: &mut App, file: Option<&str>, path: &str, message: &str) {
@@ -719,13 +671,6 @@ fn handle_config_option_update(app: &mut App, config: model::ConfigOptionUpdate)
         option_id = %option_id,
         value_kind,
     );
-
-    if matches!(
-        app.turn.pending_command_ack.as_ref(),
-        Some(PendingCommandAck::ConfigOption { option_id: expected }) if expected == &option_id
-    ) {
-        session::clear_pending_command(app);
-    }
 }
 
 #[cfg(test)]

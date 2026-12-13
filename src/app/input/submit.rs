@@ -62,7 +62,7 @@ pub(in crate::app) fn submit_input(app: &mut App) {
 
 impl App {
     pub(crate) fn queued_send_target(&self) -> Option<&str> {
-        if self.turn.interrupt.is_some() || !self.can_cancel_turn() {
+        if self.is_cancelling() || !self.can_cancel_turn() {
             return None;
         }
         self.pending_user_messages.send_now_target()
@@ -79,7 +79,7 @@ pub(super) fn send_queued_now(app: &mut App) {
     };
     let request = uuid::Uuid::new_v4();
     match conn.send_queued_now(session.to_string(), target.to_owned(), request.to_string()) {
-        Ok(()) => app.pending_user_messages.request_send_now(request),
+        Ok(()) => app.pending_user_messages.request_send_now(request, &app.turn),
         Err(_) => crate::app::events::push_submission_feedback(
             app,
             crate::app::SystemSeverity::Error,
@@ -93,7 +93,7 @@ pub(in crate::app) fn request_cancel(app: &mut App) -> Result<(), String> {
         return Ok(());
     }
 
-    if app.turn.interrupt.is_some() {
+    if app.is_cancelling() {
         return Ok(());
     }
 
@@ -106,10 +106,9 @@ pub(in crate::app) fn request_cancel(app: &mut App) -> Result<(), String> {
 
     let session_id = sid.to_string();
     let request_id = uuid::Uuid::new_v4().to_string();
-    let target = app.interrupt_target();
-    conn.interrupt(session_id.clone(), target.clone(), request_id.clone())
-        .map_err(|e| e.to_string())?;
-    app.turn.interrupt = Some(crate::app::state::Interrupt::Requested { request_id, target });
+    let target = app.turn.interrupt_target().map(str::to_owned);
+    conn.interrupt(session_id.clone(), target, request_id.clone()).map_err(|e| e.to_string())?;
+    app.record_interrupt(crate::app::state::Interrupt::Requested(request_id));
     app.request_active_surface_repaint();
     tracing::info!(
         target: crate::logging::targets::APP_INPUT,
@@ -124,7 +123,7 @@ pub(in crate::app) fn request_cancel(app: &mut App) -> Result<(), String> {
 pub(in crate::app) fn maybe_submit_initial_prompt(app: &mut App) {
     if app.surface_mode != crate::app::SurfaceMode::Chat
         || app.update_prompt.is_some()
-        || !matches!(app.status, AppStatus::Ready)
+        || !matches!(app.status(), AppStatus::Ready)
         || !app.composer_access().can_submit()
     {
         return;
@@ -153,6 +152,7 @@ fn send_prompt_turn(app: &mut App, draft: InputSnapshot) -> bool {
     };
     let response = conn.prompt_with_images_and_pastes(
         sid.to_string(),
+        app.session_runtime.conversation_id.clone(),
         id.clone(),
         pending.text.clone(),
         pending.draft.images(),
@@ -169,7 +169,7 @@ fn send_prompt_turn(app: &mut App, draft: InputSnapshot) -> bool {
     }
 
     if admission == PromptAdmission::Immediate {
-        app.status = AppStatus::Running;
+        app.turn.await_prompt(id);
         app.begin_turn_activity(crate::app::session::activity::now());
         crate::app::session::runtime::request_context_usage_refresh(app);
     }
@@ -197,7 +197,7 @@ mod tests {
 
         const IMAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
         let (mut app, mut rx) = app_with_connection();
-        app.status = AppStatus::Running;
+        app.seed_status(AppStatus::Running);
         app.input.set_text("next draft [Image #1]");
         crate::app::test_support::insert_fixture_images(
             &mut app.input,
@@ -275,7 +275,7 @@ mod tests {
         let (mut app, mut rx) = app_with_connection();
         app.startup = crate::app::state::StartupState::from_cli(&cli);
         app.input.set_text("draft typed while connecting");
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         maybe_submit_initial_prompt(&mut app);
         assert!(rx.try_recv().is_err(), "picker has not selected a session");
         app.startup.complete_launch();
@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(session_id, "session-1");
         assert_eq!(chunks[0].value, serde_json::json!("initial prompt"));
         assert_eq!(app.input.text(), "draft typed while connecting");
-        app.status = AppStatus::Ready;
+        app.seed_status(AppStatus::Ready);
         maybe_submit_initial_prompt(&mut app);
         while let Ok(envelope) = rx.try_recv() {
             assert!(
@@ -328,7 +328,7 @@ mod tests {
         pastes: &[String],
         image: bool,
     ) -> String {
-        let BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes } =
+        let BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes, .. } =
             rx.try_recv().expect("prompt").command
         else {
             panic!("expected prompt")
@@ -588,9 +588,9 @@ mod tests {
             assert_ne!(first, next);
             deliver_main_text(&mut app, "new response");
             assert_eq!(assistant_text(&app, next), "new response");
-            assert_eq!(
-                app.session_runtime.runtime_session_state,
-                Some(model::RuntimeSessionState::Idle)
+            assert!(
+                app.activity_presentation(std::time::Instant::now()).is_some(),
+                "idle on the previous reply cannot suppress work on the next prompt"
             );
         }
     }
@@ -615,7 +615,7 @@ mod tests {
         for failure in [true, false] {
             let (mut app, mut rx) = app_with_connection();
             start_main_turn(&mut app, &mut rx);
-            let target = app.turn.execution_uuid.clone().unwrap();
+            let target = app.turn.interrupt_target().unwrap().to_owned();
             let issue = |app: &mut App, rx: &mut crate::agent::client::CommandReceiver| {
                 request_cancel(app).unwrap();
                 let envelope = rx.try_recv().unwrap();
@@ -697,12 +697,47 @@ mod tests {
             }
             start_queued(&mut app, &id);
             assert!(app.idle_command_allowed());
-            assert_eq!(app.status, AppStatus::Ready);
+            assert_eq!(app.status(), AppStatus::Ready);
             assert!(user_sources(&app).is_empty());
             assert_eq!(app.input.snapshot(), draft);
             assert!(app.pending_user_messages.recovered.is_empty());
             assert!(rx.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn withdrawal_follows_its_draft_across_an_autonomous_reply() {
+        use crate::app::events::handle_client_event;
+        let (mut app, mut rx) = app_with_connection();
+        app.input.set_text("withdraw me");
+        submit_input(&mut app);
+        let id = expect_prompt(&mut rx, "withdraw me", &[], false);
+        drain_context_only(&mut rx);
+        request_cancel(&mut app).unwrap();
+        let request = rx.try_recv().unwrap().request_id.unwrap();
+        request_cancel(&mut app).unwrap();
+        assert!(rx.try_recv().is_err());
+        deliver_main_text(&mut app, "task finished");
+        let owner = app.active_turn_assistant_idx().unwrap();
+        assert!(!app.is_cancelling());
+        request_cancel(&mut app).unwrap();
+        let autonomous = rx.try_recv().unwrap();
+        assert!(matches!(autonomous.command, BridgeCommand::CancelTurn { message_uuid: None, .. }));
+        handle_client_event(&mut app, interrupt_receipt("stale".into(), None, Some(id.clone())));
+        handle_client_event(
+            &mut app,
+            interrupt_receipt(request.clone(), None, Some("wrong".into())),
+        );
+        assert!(app.input.is_empty());
+        handle_client_event(&mut app, interrupt_receipt(request, None, Some(id)));
+        assert_eq!(app.input.text(), "withdraw me");
+        assert!(app.pending_user_messages.is_empty());
+        assert!(app.is_cancelling());
+        assert_eq!(app.active_turn_assistant_idx(), Some(owner));
+        assert_eq!(assistant_text(&app, owner), "task finished");
+        finish_main_turn(&mut app);
+        assert!(!app.is_cancelling());
+        assert!(user_sources(&app).is_empty());
     }
 
     #[test]
@@ -778,7 +813,7 @@ mod tests {
                 terminal_reason: None,
             },
         );
-        assert!(matches!(app.status, AppStatus::Ready));
+        assert!(matches!(app.status(), AppStatus::Ready));
         assert_eq!(app.active_turn_assistant_idx(), None);
     }
 
@@ -1144,7 +1179,7 @@ mod tests {
                     [("new question".into(), "new conversation answer".into())]
                 );
             } else {
-                assert!(matches!(app.status, AppStatus::Error));
+                assert!(matches!(app.status(), AppStatus::Error));
                 assert!(app.session_runtime.session_id.is_none());
                 assert!(feedback(&app).iter().any(|s| s.contains("bridge exited during BTW")));
             }
@@ -1252,7 +1287,7 @@ mod tests {
                 }
                 assert!(rx.try_recv().is_err(), "local or blocked command must not dispatch");
                 if between_turns {
-                    assert!(matches!(app.status, AppStatus::Ready));
+                    assert!(matches!(app.status(), AppStatus::Ready));
                     assert_eq!(assistant_text(&app, owner), "Original answer");
                     start_queued(&mut app, &pending_id);
                     let next = app.active_turn_assistant_idx().unwrap();
@@ -1326,14 +1361,48 @@ mod tests {
                 deliver_main_text(&mut app, " still streaming");
                 assert_eq!(app.active_turn_assistant_idx(), Some(owner));
                 assert_eq!(assistant_text(&app, owner), "Preserved response still streaming");
-                assert!(matches!(app.status, AppStatus::Running));
+                assert!(matches!(app.status(), AppStatus::Running));
             } else {
                 assert_eq!(assistant_text(&app, owner), "Preserved response");
                 assert!(app.active_turn_assistant_idx().is_none());
-                assert!(matches!(app.status, AppStatus::Ready));
+                assert!(matches!(app.status(), AppStatus::Ready));
                 assert!(app.turn.activity.is_none());
             }
         }
+    }
+
+    #[test]
+    fn late_send_now_receipt_cannot_interrupt_a_different_autonomous_reply() {
+        use crate::agent::types::QueuedSendStatus as Status;
+        use crate::app::events::handle_client_event;
+        let (mut app, mut rx) = app_with_connection();
+        deliver_main_text(&mut app, "first autonomous reply");
+        app.input.set_text("queued prompt");
+        submit_input(&mut app);
+        let id = expect_prompt(&mut rx, "queued prompt", &[], false);
+        handle_client_event(
+            &mut app,
+            ClientEvent::UserMessageQueued {
+                session_id: "session-1".into(),
+                message_uuid: id.clone(),
+            },
+        );
+        let receipt = |request_id, status| ClientEvent::QueuedSendStatus {
+            session_id: "session-1".into(),
+            message_uuid: id.clone(),
+            request_id,
+            status,
+        };
+        handle_client_event(&mut app, receipt(None, Status::Available));
+        send_queued_now(&mut app);
+        let request = rx.try_recv().unwrap();
+        assert!(matches!(request.command, BridgeCommand::SendQueuedNow { .. }));
+        finish_main_turn(&mut app);
+        deliver_main_text(&mut app, "second autonomous reply");
+        handle_client_event(&mut app, receipt(request.request_id, Status::Stopped));
+        assert!(!app.is_cancelling());
+        assert!(user_sources(&app).is_empty());
+        assert_eq!(app.pending_user_messages.iter().next().unwrap().uuid, id);
     }
 
     #[test]
@@ -1420,7 +1489,9 @@ mod tests {
             if outcome == Status::Stopped {
                 finish_main_turn(&mut app);
             }
-            start_queued(&mut app, &ids[3]);
+            for id in &ids {
+                start_queued(&mut app, id);
+            }
             start_queued(&mut app, &ids[3]);
             handle_client_event(&mut app, receipt(command.request_id, Status::Stopped));
             assert!(app.turn.interrupt.is_none());
@@ -1491,8 +1562,75 @@ mod tests {
         );
         crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Tab);
         assert_eq!(app.input.text(), "Write focused tests");
-        assert!(matches!(app.status, AppStatus::Ready));
+        assert!(matches!(app.status(), AppStatus::Ready));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn clear_then_session_id_change_preserves_early_prompt_and_draft() {
+        use crate::app::events::handle_client_event;
+        let (mut app, mut rx) = app_with_connection();
+        let update = |update| ClientEvent::SessionUpdate { session_id: "session-1".into(), update };
+        handle_client_event(
+            &mut app,
+            update(model::SessionUpdate::ConversationReset {
+                new_conversation_id: "fresh".into(),
+                trigger: Some("clear".into()),
+                timestamp: None,
+                user_message_uuid: None,
+            }),
+        );
+        app.input.set_text("EARLY-F2");
+        submit_input(&mut app);
+        let id = expect_prompt(&mut rx, "EARLY-F2", &[], false);
+        handle_client_event(
+            &mut app,
+            ClientEvent::UserMessageQueued {
+                session_id: "session-1".into(),
+                message_uuid: id.clone(),
+            },
+        );
+        app.input.set_text("keep draft");
+        for conversation in ["obsolete", "fresh"] {
+            handle_client_event(
+                &mut app,
+                update(model::SessionUpdate::SessionIdChanged {
+                    conversation_id: conversation.into(),
+                    new_session_id: format!("session-{conversation}"),
+                }),
+            );
+        }
+        handle_client_event(
+            &mut app,
+            ClientEvent::UserMessageStarted {
+                session_id: "session-fresh".into(),
+                message_uuid: id.clone(),
+                source: crate::agent::types::UserMessageStartSource::StreamEvent,
+            },
+        );
+        handle_client_event(
+            &mut app,
+            ClientEvent::SessionUpdate {
+                session_id: "session-fresh".into(),
+                update: model::SessionUpdate::AgentMessageChunk(model::ContentChunk::new(
+                    model::ContentBlock::Text(model::TextContent::new("response")),
+                )),
+            },
+        );
+        let owner = app.active_turn_assistant_idx().unwrap();
+        handle_client_event(
+            &mut app,
+            ClientEvent::TurnComplete {
+                session_id: "session-fresh".into(),
+                queued_turn_count: None,
+                terminal_reason: None,
+            },
+        );
+        assert_eq!(assistant_text(&app, owner), "response");
+        assert_eq!(user_sources(&app), [("EARLY-F2".into(), vec![id])]);
+        assert_eq!(app.input.text(), "keep draft");
+        assert!(app.pending_user_messages.is_empty());
+        assert!(matches!(app.status(), AppStatus::Ready));
     }
 
     #[test]
@@ -1515,7 +1653,7 @@ mod tests {
                 },
             );
             drain_context_only(&mut rx);
-            assert!(matches!(app.status, AppStatus::Ready));
+            assert!(matches!(app.status(), AppStatus::Ready));
             app.input.set_text("third turn");
             submit_input(&mut app);
             let third = expect_prompt(&mut rx, "third turn", &[], false);
@@ -1565,7 +1703,7 @@ mod tests {
                 method_description: "Authenticate to continue".into(),
             },
         );
-        assert!(matches!(app.status, AppStatus::Ready));
+        assert!(matches!(app.status(), AppStatus::Ready));
         assert!(app.session_runtime.session_id.is_none());
         complex_draft(&mut app);
         app.session_runtime.prompt_suggestion = Some("previous suggestion".into());

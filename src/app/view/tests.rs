@@ -5,7 +5,7 @@ use crate::app::{FullscreenView, SurfaceMode};
 fn connected_view_app() -> (tempfile::TempDir, App, crate::agent::client::CommandReceiver) {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, commands) = crate::app::test_support::app_with_connection();
-    app.status = crate::app::AppStatus::Ready;
+    app.seed_status(crate::app::AppStatus::Ready);
     app.settings_home_override = Some(directory.path().join("home"));
     app.cwd_raw = directory.path().to_string_lossy().into_owned();
     app.cwd = app.cwd_raw.clone();
@@ -220,7 +220,7 @@ fn prepare_interrupt_view(app: &mut App, directory: &tempfile::TempDir, view: Fu
             crate::app::handle_terminal_event(app, crossterm::event::Event::Paste("Cedar".into()));
             assert_eq!(app.session_picker.query, "Cedar");
             routed_key(app, KeyCode::Right);
-            assert_eq!(app.session_picker.turn_session_id.as_deref(), Some("picker-cedar"));
+            assert_eq!(app.sdk_inventory.rewind.picker_session(), Some("picker-cedar"));
         }
         FullscreenView::Update => {
             app.update_prompt = Some(
@@ -288,7 +288,7 @@ fn ctrl_c_dismisses_real_config_diff_picker_update_and_untrusted_views() {
         } else {
             if view == FullscreenView::SessionPicker {
                 crate::app::dialogs::session_picker::open(&mut app);
-                assert!(app.session_picker.turn_session_id.is_none());
+                assert!(app.sdk_inventory.rewind.picker_session().is_none());
                 assert!(app.session_picker.query.is_empty());
                 interrupt_view(&mut app);
             }
@@ -317,7 +317,7 @@ async fn set_surface_mode_same_view_is_noop() {
             app.session_runtime.conn = Some(std::rc::Rc::new(connection));
             app.session_runtime.session_id =
                 Some(crate::agent::model::SessionId::new("same-surface"));
-            app.status = crate::app::AppStatus::Ready;
+            app.seed_status(crate::app::AppStatus::Ready);
             handle_terminal_event(&mut app, Event::Paste("ACCEPTED_DRAFT".into()));
             set_surface_mode(&mut app, SurfaceMode::Chat);
             crate::app::finalize_pending_paste_event(&mut app);

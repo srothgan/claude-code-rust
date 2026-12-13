@@ -227,23 +227,45 @@ function startLaunchBridge(fixtureEnv: Record<string, string>) {
       barrier,
       title,
       releaseHeld: () => writeFileSync(release, "release"),
-      async turn(uuid: string, text: string, id = SESSION_ID) {
+      async turn(uuid: string, text: string, id = SESSION_ID, expectReplacement = false) {
         const start = events.length;
         send({
           command: "prompt",
           session_id: id,
+          conversation_id: (
+            [...events]
+              .reverse()
+              .find(
+                (event) =>
+                  event.session_id === id &&
+                  (event.update as Envelope)?.type === "conversation_reset",
+              )?.update as Envelope | undefined
+          )?.new_conversation_id,
           message_uuid: uuid,
           chunks: [{ kind: "text", value: text }],
         });
         await waitCall(
           (entry) => entry.method === "prompt" && entry.uuid === uuid && entry.text === text,
         );
+        if (expectReplacement) {
+          await readUntil(
+            (event) =>
+              event.event === "session_replaced" && event.session_id === CLEARED_SESSION_ID,
+            start,
+          );
+          return;
+        }
         await readUntil(
           (event) =>
-            event.event === "turn_complete" &&
-            event.session_id === (text === "/clear" ? CLEARED_SESSION_ID : id),
+            (text === "/test-reset-conversation"
+              ? (event.update as Envelope)?.type === "conversation_reset"
+              : text === "/clear"
+                ? (event.update as Envelope)?.type === "session_id_changed" &&
+                  (event.update as Envelope).new_session_id === CLEARED_SESSION_ID
+                : event.event === "turn_complete") && event.session_id === id,
           start,
         );
+        if (text === "/test-reset-conversation" || text === "/clear") return;
         assert.ok(
           events
             .slice(start)
@@ -639,7 +661,7 @@ test("pending title reads cannot publish after a real close or identity replacem
           start,
         );
       } else {
-        await bridge.turn("replacement-turn", "/clear");
+        await bridge.turn("replacement-turn", "/clear", SESSION_ID, true);
         await bridge.readUntil(
           (event) => isTitleUpdate(event) && event.session_id === CLEARED_SESSION_ID,
           start,

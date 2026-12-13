@@ -53,7 +53,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     );
     render_top_region(frame, sections[2], app);
     if blocks.is_empty() {
-        let loading = app.plugins.loading;
+        let loading = app.plugins.loading();
         let body = if loading {
             "Waiting for the plugin inventory."
         } else if !app.plugins.search_query_for(app.plugins.active_tab).is_empty() {
@@ -239,7 +239,7 @@ fn plugins_content(app: &App) -> Vec<Vec<Line<'static>>> {
 
 fn marketplace_content(app: &App) -> Vec<Vec<Line<'static>>> {
     let entries = visible_marketplaces(&app.plugins);
-    if entries.is_empty() && app.plugins.loading {
+    if entries.is_empty() && app.plugins.loading() {
         return Vec::new();
     }
     let mut blocks = entries

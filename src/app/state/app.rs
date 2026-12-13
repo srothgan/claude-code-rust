@@ -7,8 +7,6 @@ use crate::agent::events::SessionResume;
 pub struct App {
     pub surface_mode: SurfaceMode,
     pub(crate) copy_picker: Option<crate::app::copy::CopyPicker>,
-    /// The `/export` waiting for its history from the bridge.
-    pub(crate) history_export: Option<Box<crate::app::export::PendingExport>>,
     pub(crate) diff_view: Option<Box<crate::app::diff_view::DiffView>>,
     /// `/agents` view state; subagent status itself stays in `sdk_inventory.tasks`.
     /// Boxed so `App` stays within the future-size bound of the async tests that own it.
@@ -25,9 +23,8 @@ pub struct App {
     pub session_runtime: SessionRuntimeState,
     pub sdk_inventory: SdkInventoryState,
     pub input: InputState,
-    pub status: AppStatus,
-    /// Authoritative source and request identity for an in-flight session resume.
-    pub(crate) pending_session_resume: Option<SessionResume>,
+    pub(crate) availability: Availability,
+    pub(crate) pending_command: Option<PendingCommand>,
     /// Whether the synthetic session overview is eligible for chat transcript output.
     pub(crate) show_session_overview: bool,
     pub(crate) shutdown: ShutdownState,
@@ -120,11 +117,21 @@ pub struct App {
 
 impl App {
     #[must_use]
+    pub fn status(&self) -> AppStatus {
+        match self.availability {
+            Availability::Error => AppStatus::Error,
+            Availability::Connecting => AppStatus::Connecting,
+            Availability::Ready if self.pending_command.is_some() => AppStatus::CommandPending,
+            Availability::Ready => self.turn.execution_status(),
+        }
+    }
+
+    #[must_use]
     pub(crate) fn composer_access(&self) -> ComposerAccess {
         if self.shutdown_requested() {
             return ComposerAccess::Blocked(ComposerBlockReason::Shutdown);
         }
-        match self.status {
+        match self.status() {
             AppStatus::Connecting => ComposerAccess::DraftOnly,
             AppStatus::CommandPending => {
                 ComposerAccess::Blocked(ComposerBlockReason::CommandPending)
@@ -138,8 +145,8 @@ impl App {
     /// the internal `CommandPending` state without displaying it.
     #[must_use]
     pub(crate) fn displayed_pending_command_label(&self) -> Option<&str> {
-        if self.status == AppStatus::CommandPending {
-            self.turn.pending_command_label.as_deref()
+        if self.status() == AppStatus::CommandPending {
+            self.pending_command.as_ref().and_then(PendingCommand::label)
         } else {
             None
         }
@@ -148,7 +155,7 @@ impl App {
     /// Status as presented to the user; a silent pending command presents as `Ready`.
     #[must_use]
     pub(crate) fn displayed_status(&self) -> AppStatus {
-        match self.status {
+        match self.status() {
             AppStatus::CommandPending if self.displayed_pending_command_label().is_none() => {
                 AppStatus::Ready
             }
@@ -180,20 +187,53 @@ impl App {
         self.shutdown.is_forced()
     }
 
-    pub(crate) fn set_pending_session_resume(&mut self, session_id: String, operation_id: String) {
-        self.pending_session_resume = Some(SessionResume { session_id, operation_id });
+    pub(crate) fn set_pending_session_resume(
+        &mut self,
+        session_id: String,
+        operation_id: String,
+        fork: bool,
+    ) {
+        let label = if fork {
+            "Forking before selected message...".to_owned()
+        } else {
+            format!("Resuming session {session_id}...")
+        };
+        self.pending_command = Some(PendingCommand::Resume {
+            operation: SessionResume { session_id, operation_id },
+            label,
+        });
     }
 
-    pub(crate) fn clear_pending_session_resume(&mut self) {
-        self.pending_session_resume = None;
+    pub(crate) fn accepts_session_origin(
+        &self,
+        origin: &crate::agent::events::SessionOrigin,
+    ) -> bool {
+        use crate::agent::events::SessionOrigin;
+        match &self.pending_command {
+            Some(PendingCommand::Resume { operation, .. }) => {
+                matches!(origin, SessionOrigin::Resume(reply) if operation == reply)
+            }
+            Some(
+                PendingCommand::NewSession { request_id, .. }
+                | PendingCommand::Rewind { request_id, .. },
+            ) => matches!(origin, SessionOrigin::Command(id) if request_id == id),
+            _ => matches!(origin, SessionOrigin::Uncorrelated),
+        }
+    }
+
+    pub(crate) fn pending_session_resume(&self) -> Option<&SessionResume> {
+        match &self.pending_command {
+            Some(PendingCommand::Resume { operation, .. }) => Some(operation),
+            _ => None,
+        }
     }
 
     pub(crate) fn pending_session_resume_id(&self) -> Option<&str> {
-        self.pending_session_resume.as_ref().map(|pending| pending.session_id.as_str())
+        self.pending_session_resume().map(|pending| pending.session_id.as_str())
     }
 
     pub(crate) fn pending_resume_operation_id(&self) -> Option<&str> {
-        self.pending_session_resume.as_ref().map(|pending| pending.operation_id.as_str())
+        self.pending_session_resume().map(|pending| pending.operation_id.as_str())
     }
 
     #[must_use]
@@ -257,8 +297,8 @@ impl App {
             session_runtime: SessionRuntimeState::test_default(),
             sdk_inventory: SdkInventoryState::default(),
             input: InputState::new(),
-            status: AppStatus::Ready,
-            pending_session_resume: None,
+            availability: Availability::Ready,
+            pending_command: None,
             show_session_overview: true,
             turn: TurnState::default(),
             shutdown: ShutdownState::Running,
@@ -282,7 +322,6 @@ impl App {
             code_rows_cache: crate::ui::CodeRowsCache::default(),
             assistant_handoff_memo: crate::ui::AssistantHandoffMemo::default(),
             copy_picker: None,
-            history_export: None,
             diff_view: None,
             agents: Box::default(),
             mention: None,

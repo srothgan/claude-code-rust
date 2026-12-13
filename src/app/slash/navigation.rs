@@ -58,38 +58,22 @@ fn replacement_range(slash: &SlashState, chars: &[char]) -> Option<(usize, usize
     }
 }
 
+fn is_rewind_target(detection: &SlashDetection) -> bool {
+    matches!(&detection.context, SlashContext::Argument { command, arg_index: 0, .. } if command == "/rewind")
+}
+
 fn request_rewind_targets_for_active_argument(app: &mut App, detection: &SlashDetection) {
-    let SlashContext::Argument { command, arg_index, .. } = &detection.context else {
-        return;
-    };
-    if command != "/rewind" || *arg_index != 0 || app.sdk_inventory.rewind_targets_in_flight {
+    if !is_rewind_target(detection) || app.sdk_inventory.rewind.picker_session().is_some() {
         return;
     }
     let Some(session_id) = app.session_runtime.session_id.clone() else {
         return;
     };
-    if app.sdk_inventory.rewind_targets_session_id.as_ref() == Some(&session_id) {
+    if app.sdk_inventory.rewind.slash_session() == Some(&session_id) {
         return;
     }
-    let Some(conn) = app.session_runtime.conn.clone() else {
-        return;
-    };
-    let session_id_text = session_id.to_string();
-    app.sdk_inventory.rewind_targets_in_flight = true;
-    app.sdk_inventory.rewind_targets.clear();
-    app.sdk_inventory.rewind_targets_session_id = None;
-    app.sdk_inventory.rewind_targets_request_session_id = Some(session_id.clone());
-    if let Err(err) = conn.get_rewind_targets(session_id_text.clone()) {
-        app.sdk_inventory.rewind_targets_in_flight = false;
-        app.sdk_inventory.rewind_targets_request_session_id = None;
-        tracing::warn!(
-            target: crate::logging::targets::APP_SESSION,
-            event_name = "rewind_targets_request_failed",
-            message = "failed to request rewind targets",
-            outcome = "failure",
-            session_id = %session_id_text,
-            error_message = %err,
-        );
+    if let Some(conn) = app.session_runtime.conn.as_ref() {
+        app.sdk_inventory.rewind.request(conn, crate::app::state::RewindSource::Slash(session_id));
     }
 }
 
@@ -144,6 +128,12 @@ pub(crate) fn request_completion(app: &mut App) -> bool {
     app.slash.clear();
     let detection =
         detect_slash_at_cursor(app.input.lines(), app.input.cursor_row(), app.input.cursor_col());
+    if detection.as_ref().is_some_and(is_rewind_target)
+        && app.sdk_inventory.rewind.error().is_some()
+        && app.sdk_inventory.rewind.slash_session().is_some()
+    {
+        app.sdk_inventory.clear_rewind_targets();
+    }
     sync_completion(app, detection, CompletionRequest::Arguments);
     if !app.slash.is_visible() {
         return false;

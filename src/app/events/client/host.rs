@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{App, notices, session};
+use super::super::{App, notices};
 use crate::agent::events::ClientEvent;
 use crate::agent::types::ReloadOutcome;
-use crate::app::{PendingCommandAck, SystemSeverity};
+use crate::app::SystemSeverity;
 
 fn reload_outcome_phrase(label: &str, outcome: &ReloadOutcome) -> String {
     match outcome {
@@ -62,7 +62,6 @@ fn apply_skills_and_styles_reloaded(
     skills: &ReloadOutcome,
     output_styles: &ReloadOutcome,
 ) {
-    release_pending_reload(app);
     let (severity, text) = reload_notice(skills, output_styles);
     notices::emit_system_notice(app, severity, &text);
 }
@@ -70,7 +69,6 @@ fn apply_skills_and_styles_reloaded(
 /// The bridge skips a `/reload` that waited `after_ms` behind earlier requests for its session,
 /// so nothing will reload later and the input it held is released now.
 fn apply_skills_and_styles_reload_expired(app: &mut App, after_ms: u64) {
-    release_pending_reload(app);
     let text = format!(
         "Reload did not start within {} s because an earlier request for this session has not finished. Nothing was reloaded; run /reload again later.",
         after_ms / 1000
@@ -78,10 +76,13 @@ fn apply_skills_and_styles_reload_expired(app: &mut App, after_ms: u64) {
     notices::emit_system_notice(app, SystemSeverity::Error, &text);
 }
 
-fn release_pending_reload(app: &mut App) {
-    if matches!(app.turn.pending_command_ack, Some(PendingCommandAck::SkillsAndStylesReload)) {
-        session::clear_pending_command(app);
+fn release_pending_reload(app: &mut App, id: Option<&str>) -> bool {
+    if matches!(&app.pending_command, Some(crate::app::state::PendingCommand::Reload {request_id}) if Some(request_id.as_str()) == id)
+    {
+        app.pending_command = None;
+        return true;
     }
+    false
 }
 
 pub(super) fn handle(app: &mut App, event: ClientEvent) {
@@ -136,50 +137,71 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
         ClientEvent::RuntimeReloadFailed { request_id, message, .. } => {
             crate::app::plugins::fail_reload(app, request_id.as_deref(), &message);
         }
-        ClientEvent::SkillsAndStylesReloaded { session_id: _, skills, output_styles } => {
+        ClientEvent::SkillsAndStylesReloaded {
+            request_id,
+            session_id: _,
+            skills,
+            output_styles,
+        } => {
+            if !release_pending_reload(app, request_id.as_deref()) {
+                return;
+            }
             apply_skills_and_styles_reloaded(app, &skills, &output_styles);
         }
-        ClientEvent::SkillsAndStylesReloadExpired { session_id: _, after_ms } => {
+        ClientEvent::SkillsAndStylesReloadExpired { request_id, session_id: _, after_ms } => {
+            if !release_pending_reload(app, request_id.as_deref()) {
+                return;
+            }
             apply_skills_and_styles_reload_expired(app, after_ms);
         }
-        ClientEvent::UsageRefreshStarted { epoch } => {
-            if app.session_runtime.session_scope_epoch == epoch {
-                crate::app::usage::apply_refresh_started(app);
-            }
+        ClientEvent::StructuredUsageReceived { request_id, snapshot, error, .. } => {
+            crate::app::usage::apply_structured_sdk_result(app, request_id, snapshot, error);
         }
-        ClientEvent::StructuredUsageReceived { session_id: _, snapshot, error } => {
-            crate::app::usage::apply_structured_sdk_result(app, snapshot, error);
-        }
-        ClientEvent::UsageSnapshotReceived { epoch, snapshot } => {
-            if app.session_runtime.session_scope_epoch == epoch {
+        ClientEvent::UsageSnapshotReceived { request_id, snapshot } => {
+            if matches!(&app.usage.pending,Some(crate::app::state::UsageRequest::Host(id)) if id == &request_id)
+            {
                 crate::app::usage::apply_refresh_success(app, snapshot);
             }
         }
-        ClientEvent::UsageRefreshFailed { epoch, message, source } => {
-            if app.session_runtime.session_scope_epoch == epoch {
+        ClientEvent::UsageRefreshFailed { request_id, message, source } => {
+            if matches!(&app.usage.pending,Some(crate::app::state::UsageRequest::Host(id)) if id == &request_id)
+            {
                 crate::app::usage::apply_refresh_failure(app, message, source);
             }
         }
-        ClientEvent::PluginsInventoryUpdated { cwd_raw, snapshot, claude_path } => {
-            if app.cwd_raw == cwd_raw {
-                crate::app::plugins::apply_inventory_refresh_success(app, snapshot, claude_path);
+        _ => unreachable!("client event family routed a non-host event to the host handler"),
+    }
+}
+
+pub(super) fn handle_plugin_cli(app: &mut App, event: ClientEvent) {
+    match event {
+        ClientEvent::PluginsInventoryUpdated { request_id, cwd_raw, snapshot, claude_path } => {
+            if app.cwd_raw == cwd_raw
+                && let Some(reload) = app.plugins.finish_inventory(request_id)
+            {
+                crate::app::plugins::apply_inventory_refresh_success(
+                    app,
+                    snapshot,
+                    claude_path,
+                    reload,
+                );
             }
         }
-        ClientEvent::PluginsInventoryRefreshFailed { cwd_raw, message } => {
-            if app.cwd_raw == cwd_raw {
+        ClientEvent::PluginsInventoryRefreshFailed { request_id, cwd_raw, message } => {
+            if app.cwd_raw == cwd_raw && app.plugins.finish_inventory(request_id).is_some() {
                 crate::app::plugins::apply_inventory_refresh_failure(app, message);
             }
         }
-        ClientEvent::PluginsCliActionSucceeded { cwd_raw, result } => {
-            if app.cwd_raw == cwd_raw {
+        ClientEvent::PluginsCliActionSucceeded { request_id, cwd_raw, result } => {
+            if app.cwd_raw == cwd_raw && app.plugins.finish_mutation(request_id) {
                 crate::app::plugins::apply_cli_action_success(app, result);
             }
         }
-        ClientEvent::PluginsCliActionFailed { cwd_raw, message } => {
-            if app.cwd_raw == cwd_raw {
+        ClientEvent::PluginsCliActionFailed { request_id, cwd_raw, message } => {
+            if app.cwd_raw == cwd_raw && app.plugins.finish_mutation(request_id) {
                 crate::app::plugins::apply_cli_action_failure(app, message);
             }
         }
-        _ => unreachable!("client event family routed a non-host event to the host handler"),
+        _ => unreachable!("expected a plugin CLI result"),
     }
 }

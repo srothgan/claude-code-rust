@@ -84,10 +84,6 @@ impl App {
         self.transcript.tool_call_index.insert(id, (msg_idx, block_idx));
     }
 
-    pub fn clear_tool_call_index(&mut self) {
-        self.transcript.tool_call_index.clear();
-    }
-
     #[must_use]
     pub fn has_tool_call(&self, id: &str) -> bool {
         self.lookup_tool_call(id).is_some()

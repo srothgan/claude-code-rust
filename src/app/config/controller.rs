@@ -26,6 +26,7 @@ pub(crate) fn open_tab(app: &mut App, tab: ConfigTab) -> Result<(), String> {
     app.config.read_only.reset();
     view::set_fullscreen_view(app, FullscreenView::Config);
     request_active_tab_side_effects(app);
+    crate::app::plugins::present_held_reload(app);
     Ok(())
 }
 

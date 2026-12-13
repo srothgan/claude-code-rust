@@ -94,7 +94,7 @@ fn runtime_badges_replace_old_values_and_unset_mode_exposes_only_relevant_status
         (AppStatus::Running, Some("WORKING")),
         (AppStatus::Error, Some("ERROR")),
     ] {
-        app.status = status;
+        app.seed_status(status);
         let buffer = draw(&app, &fields, 80);
         region(&buffer, "FAST:?");
         for label in ["CONNECTING", "READY", "WORKING", "ERROR"] {
@@ -346,7 +346,7 @@ fn running_agent_count_has_its_own_region_and_disappears_at_zero() {
 #[test]
 fn permission_notices_outrank_working_status_until_actual_interactions_resolve() {
     let mut app = App::test_default();
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     app.session_runtime.mode = None;
     app.session_runtime.session_id = Some("footer-session".into());
     let (response_tx, _response_rx) = oneshot::channel();

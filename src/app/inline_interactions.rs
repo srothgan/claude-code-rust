@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{App, FocusTarget, HistoryOutputId, MessageBlock, ToolCallInfo};
-use crossterm::event::{KeyCode, KeyEvent};
 
 /// The focused answer and the surface on which the terminal must show it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -373,37 +372,12 @@ pub(super) fn pop_next_valid_interaction_id(app: &mut App) -> Option<String> {
     (!app.pending_interaction_ids.is_empty()).then(|| app.pending_interaction_ids.remove(0))
 }
 
-pub(super) fn handle_interaction_focus_cycle(
-    app: &mut App,
-    key: KeyEvent,
-    interaction_has_focus: bool,
-    blocks_vertical_navigation: bool,
-) -> Option<bool> {
-    if !interaction_has_focus {
-        return None;
-    }
-    if !matches!(key.code, KeyCode::Up | KeyCode::Down) {
-        return None;
-    }
-    if app.pending_interaction_ids.len() <= 1 {
-        if blocks_vertical_navigation {
-            return None;
-        }
-        return Some(true);
-    }
-
+pub(super) fn cycle_interaction_focus(app: &mut App, forward: bool) {
     set_interaction_focused(app, 0, false);
-
-    if key.code == KeyCode::Down {
-        let first = app.pending_interaction_ids.remove(0);
-        app.pending_interaction_ids.push(first);
+    if forward {
+        app.pending_interaction_ids.rotate_left(1);
     } else {
-        let Some(last) = app.pending_interaction_ids.pop() else {
-            return Some(false);
-        };
-        app.pending_interaction_ids.insert(0, last);
+        app.pending_interaction_ids.rotate_right(1);
     }
-
     set_interaction_focused(app, 0, true);
-    Some(true)
 }

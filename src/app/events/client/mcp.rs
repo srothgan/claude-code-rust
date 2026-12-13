@@ -24,14 +24,28 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
         ClientEvent::McpAuthRedirect { session_id: _, redirect } => {
             crate::app::config::present_mcp_auth_redirect(app, redirect);
         }
-        ClientEvent::McpOperationError { session_id: _, error } => {
+        ClientEvent::McpOperationError { session_id: _, request_id, error } => {
+            if error.operation == "set-servers"
+                && request_id.as_deref().is_none_or(|id| app.mcp.dynamic_request() != Some(id))
+            {
+                return;
+            }
             crate::app::config::handle_mcp_operation_error(app, &error);
         }
-        ClientEvent::McpSetServersResult { session_id: _, result } => {
+        ClientEvent::McpSetServersResult { session_id: _, request_id, result } => {
+            if app.mcp.dynamic_request() != Some(&request_id) {
+                return;
+            }
             crate::app::config::handle_mcp_set_servers_result(app, &result);
         }
-        ClientEvent::McpConfigRemoveSucceeded { cwd_raw, server_name, scope, claude_path } => {
-            if app.cwd_raw == cwd_raw {
+        ClientEvent::McpConfigRemoveSucceeded {
+            request_id,
+            cwd_raw,
+            server_name,
+            scope,
+            claude_path,
+        } => {
+            if app.cwd_raw == cwd_raw && app.mcp.finish_persisted_removal(request_id) {
                 crate::app::config::apply_mcp_config_remove_success(
                     app,
                     &server_name,
@@ -40,8 +54,8 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
                 );
             }
         }
-        ClientEvent::McpConfigRemoveFailed { cwd_raw, server_name, scope, message } => {
-            if app.cwd_raw == cwd_raw {
+        ClientEvent::McpConfigRemoveFailed { request_id, cwd_raw, server_name, scope, message } => {
+            if app.cwd_raw == cwd_raw && app.mcp.finish_persisted_removal(request_id) {
                 crate::app::config::apply_mcp_config_remove_failure(
                     app,
                     &server_name,
@@ -51,13 +65,27 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
             }
         }
         ClientEvent::McpSnapshotReceived {
+            request_id,
             session_id,
             servers,
             auth_capabilities,
             source,
             error,
         } => {
-            apply_snapshot(app, &session_id, servers, auth_capabilities, source, error);
+            use crate::agent::types::McpSnapshotSource as Source;
+            let accepted = match (source, request_id.as_deref()) {
+                (Some(Source::McpStatus), Some(id)) => app.mcp.finish_snapshot(id),
+                (Some(Source::McpSetServers), Some(id)) => app.mcp.dynamic_request() == Some(id),
+                (Some(Source::ReloadPlugins), Some(id)) => {
+                    crate::app::plugins::reload_matches(app, Some(id))
+                }
+                // SDK init and background status observations never settle a host request.
+                (Some(Source::McpStatus) | None, None) | (Some(Source::Init), _) => true,
+                _ => false,
+            };
+            if accepted {
+                apply_snapshot(app, &session_id, servers, auth_capabilities, source, error);
+            }
         }
         _ => unreachable!("client event family routed a non-MCP event to the MCP handler"),
     }
@@ -92,7 +120,9 @@ fn apply_snapshot(
     let server_diagnostics = server_diagnostic_summaries(&servers);
     app.mcp.servers = servers;
     app.mcp.auth_capabilities = auth_capabilities;
-    app.mcp.in_flight = false;
+    if source == Some(crate::agent::types::McpSnapshotSource::McpSetServers) {
+        app.mcp.finish_dynamic_removal();
+    }
     app.mcp.last_error = error;
     app.config.mcp_selected_server_index =
         app.config.mcp_selected_server_index.min(app.mcp.servers.len().saturating_sub(1));

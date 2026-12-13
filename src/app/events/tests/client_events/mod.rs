@@ -13,15 +13,17 @@ mod picker_audit;
 fn connected_updates_cwd_and_clears_resuming_marker() {
     let mut app = make_test_app();
     app.push_message_tracked(ChatMessage::welcome(env!("CARGO_PKG_VERSION"), None, "/test", None));
-    app.set_pending_session_resume("resume-123".into(), "resume-at-1".into());
+    app.set_pending_session_resume("resume-123".into(), "resume-at-1".into(), false);
 
     handle_client_event(
         &mut app,
         ClientEvent::Connected {
-            resume: Some(crate::agent::events::SessionResume {
-                session_id: "resume-123".into(),
-                operation_id: "resume-at-1".into(),
-            }),
+            origin: crate::agent::events::SessionOrigin::Resume(
+                crate::agent::events::SessionResume {
+                    session_id: "resume-123".into(),
+                    operation_id: "resume-at-1".into(),
+                },
+            ),
             session_id: model::SessionId::new("session-cwd"),
             cwd: "/changed".into(),
             current_model: test_current_model("claude-updated"),
@@ -36,7 +38,7 @@ fn connected_updates_cwd_and_clears_resuming_marker() {
 
     assert_eq!(app.cwd_raw, "/changed");
     assert_eq!(app.cwd, "/changed");
-    assert!(app.pending_session_resume.is_none());
+    assert!(app.pending_session_resume().is_none());
     let Some(first) = app.transcript.messages().first() else {
         panic!("missing welcome message");
     };
@@ -58,7 +60,7 @@ fn session_handoff_isolates_plugin_reload_and_account_context() {
 
         let event = if replacement {
             ClientEvent::SessionReplaced {
-                resume: None,
+                origin: crate::agent::events::SessionOrigin::Uncorrelated,
                 session_id: model::SessionId::new("test-session"),
                 cwd: "/test".into(),
                 current_model: test_current_model("claude-updated"),
@@ -75,19 +77,19 @@ fn session_handoff_isolates_plugin_reload_and_account_context() {
         };
         handle_client_event(&mut app, event);
 
-        assert!(matches!(app.status, AppStatus::Ready));
+        assert!(matches!(app.status(), AppStatus::Ready));
         assert!(app.usage.snapshot.is_none());
         assert!(app.session_runtime.account_info.is_none());
         assert!(app.plugins.installed.is_empty());
         assert!(app.config.pending_session_title_change.is_none());
-        assert!(app.session_runtime.session_title.is_none());
+        assert!(app.active_session_custom_title().is_none());
         assert_eq!(
             app.input.text(),
             if replacement { "" } else { "old session draft" },
             "initial connection preserves the composer; replacement discards the old draft"
         );
         assert!(app.plugins.session_plugins.is_empty());
-        assert!(app.plugins.pending_reload.is_none());
+        assert!(app.plugins.pending_reload().is_none());
         crate::app::test_support::drain_session_refreshes(&mut commands, "test-session");
         begin_reset_folder(&mut app, "new-folder");
         let request = commands.try_recv().expect("new local reload");
@@ -115,11 +117,7 @@ fn session_handoff_isolates_plugin_reload_and_account_context() {
         );
         assert!(app.plugins.session_plugins.is_empty());
         assert_eq!(
-            app.plugins
-                .pending_reload
-                .as_ref()
-                .expect("new operation survives old outcomes")
-                .request_id,
+            app.plugins.pending_reload().expect("new operation survives old outcomes").request_id,
             current
         );
         handle_client_event(
@@ -139,7 +137,7 @@ fn session_handoff_isolates_plugin_reload_and_account_context() {
             },
         );
         assert_eq!(app.plugins.session_plugins, reset_attachment("new"));
-        assert!(app.plugins.pending_reload.is_none());
+        assert!(app.plugins.pending_reload().is_none());
         assert!(app.config.overlay.is_none());
     }
 }
@@ -156,7 +154,7 @@ fn reset_attachment(name: &str) -> Vec<crate::agent::types::SessionPlugin> {
 fn session_reset_fixture() -> (App, crate::agent::client::CommandReceiver) {
     let (mut app, commands) = app_with_bridge_connection();
     app.push_message_tracked(user_msg("hello"));
-    app.status = AppStatus::Running;
+    app.seed_status(AppStatus::Running);
     app.usage.snapshot = Some(UsageSnapshot {
         source: UsageSourceKind::Oauth,
         fetched_at: std::time::SystemTime::now(),
@@ -189,7 +187,7 @@ fn session_reset_fixture() -> (App, crate::agent::client::CommandReceiver) {
         });
     // The previous session's name; the bridge sends the connected one's.
     app.session_runtime.session_id = Some(model::SessionId::new("old-session"));
-    app.session_runtime.session_title = Some("Old session name".to_owned());
+    app.apply_session_title(Some("Old session name".to_owned()));
 
     (app, commands)
 }
@@ -215,7 +213,7 @@ fn auth_required_sets_hint_without_prefilling_login_command() {
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Ready));
+    assert!(matches!(app.status(), AppStatus::Ready));
     assert_eq!(app.input.text(), "keep me");
     let Some(hint) = &app.session_runtime.login_hint else {
         panic!("expected login hint");
@@ -287,7 +285,7 @@ fn replacement_snapshot_owns_fast_mode_before_and_after_stale_updates() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("new-session"),
             cwd: "/replacement".into(),
             current_model: test_current_model("claude"),
@@ -325,7 +323,7 @@ fn unrelated_slash_command_error_does_not_clear_rewind_target_loading_state() {
     let (mut app, mut rx) = crate::app::test_support::app_with_connection();
     request_picker_targets(&mut app, &mut rx, "session-1");
     handle_client_event(&mut app, slash_command_error("Unrelated settings failure".into()));
-    assert!(app.sdk_inventory.rewind_targets_in_flight);
+    assert!(app.sdk_inventory.rewind.loading());
     deliver_picker_target(
         &mut app,
         "session-1",
@@ -364,34 +362,49 @@ fn unrelated_slash_error_cannot_settle_a_title_request() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn non_matching_config_option_update_keeps_pending() {
-    Box::pin(tokio::task::LocalSet::new().run_until(async {
-        let (mut app,mut commands)=crate::app::test_support::app_with_connection();app.status=AppStatus::Ready;
-        assert!(crate::app::slash::try_handle_submit(&mut app,"/effort high"));
-        let command=tokio::time::timeout(Duration::from_secs(3),commands.recv_envelope()).await.unwrap().unwrap();
-        assert!(matches!(command.command,crate::agent::wire::BridgeCommand::SetEffort {session_id,effort} if session_id=="session-1" && effort.as_deref()==Some("high")));
-        for (option,value,matching) in [("max_thinking_tokens",serde_json::json!(2048),false),("effortLevel",serde_json::json!("high"),true)] {
-            let event=crate::app::connect::dispatch_test_event(serde_json::json!({"event":"session_update","session_id":"session-1","update":{"type":"config_option_update","option_id":option,"value":value}})).await;
-            handle_client_event(&mut app,event);
-            assert_eq!(app.session_runtime.config_options.get(option),Some(&value));
-            if matching {assert_eq!(app.status,AppStatus::Ready);assert!(app.turn.pending_command_ack.is_none());}
-            else {assert_eq!(app.status,AppStatus::CommandPending);assert!(matches!(app.turn.pending_command_ack.as_ref(),Some(PendingCommandAck::ConfigOption {option_id}) if option_id=="effortLevel"));}
-            app.input.set_text("follow-up draft");crate::app::test_support::press(&mut app,KeyCode::Enter);
-            if matching {
-                let command=tokio::time::timeout(Duration::from_secs(3),commands.recv_envelope()).await.unwrap().unwrap();
-                assert!(matches!(command.command,crate::agent::wire::BridgeCommand::Prompt {session_id,..} if session_id=="session-1"));
-                assert!(app.input.text().is_empty());
-            } else {assert_eq!(app.input.text(),"follow-up draft");assert!(commands.try_recv().is_err());}
-        }
-        assert_eq!(app.session_runtime.config_options.get("max_thinking_tokens"),Some(&serde_json::json!(2048)));
-    })).await;
+async fn config_telemetry_never_settles_a_control_without_its_receipt() {
+    use crate::agent::wire::BridgeCommand;
+    use crate::app::connect::dispatch_test_event;
+    use serde_json::json;
+    let (mut app, mut commands) = crate::app::test_support::app_with_connection();
+    assert!(crate::app::slash::try_handle_submit(&mut app, "/effort high"));
+    let command = commands.try_recv().unwrap();
+    assert!(
+        matches!(command.command, BridgeCommand::SetEffort {session_id,effort} if session_id=="session-1" && effort.as_deref()==Some("high"))
+    );
+    for (option, value) in [("max_thinking_tokens", json!(2048)), ("effortLevel", json!("high"))] {
+        let event = dispatch_test_event(json!({
+            "event": "session_update",
+            "session_id": "session-1",
+            "update": {"type":"config_option_update", "option_id":option, "value":value}
+        }))
+        .await;
+        handle_client_event(&mut app, event);
+        assert_eq!(app.session_runtime.config_options.get(option), Some(&value));
+        assert_eq!(app.status(), AppStatus::CommandPending);
+        app.input.set_text("follow-up draft");
+        crate::app::test_support::press(&mut app, KeyCode::Enter);
+        assert_eq!(app.input.text(), "follow-up draft");
+        assert!(commands.try_recv().is_err());
+    }
+    let receipt = dispatch_test_event(json!({
+        "event":"control_settled", "session_id":"session-1", "request_id":command.request_id
+    }))
+    .await;
+    handle_client_event(&mut app, receipt);
+    assert_eq!(app.status(), AppStatus::Ready);
+    crate::app::test_support::press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(commands.try_recv().unwrap().command,BridgeCommand::Prompt {session_id,..} if session_id=="session-1")
+    );
+    assert!(app.input.text().is_empty());
+    assert_eq!(app.session_runtime.config_options.get("max_thinking_tokens"), Some(&json!(2048)));
 }
 
 #[test]
 fn session_replaced_restores_input_after_loading_history() {
     let mut app = make_test_app();
-    app.turn.pending_command_label = Some("Rewinding conversation...".to_owned());
-    app.status = AppStatus::CommandPending;
+    app.seed_status(AppStatus::CommandPending);
     let history_updates = vec![model::SessionUpdate::AgentMessageChunk(model::ContentChunk::new(
         model::ContentBlock::Text(model::TextContent::new("assistant reply")),
     ))];
@@ -399,7 +412,7 @@ fn session_replaced_restores_input_after_loading_history() {
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: model::SessionId::new("rewound"),
             cwd: "/replacement".into(),
             current_model: test_current_model("new-model"),
@@ -414,8 +427,8 @@ fn session_replaced_restores_input_after_loading_history() {
     );
 
     assert_eq!(app.input.text(), "selected prompt");
-    assert!(app.turn.pending_command_label.is_none());
-    assert!(matches!(app.status, AppStatus::Ready));
+    assert!(app.displayed_pending_command_label().is_none());
+    assert!(matches!(app.status(), AppStatus::Ready));
     assert!(canonical_messages_contain_text(&app, "assistant reply"));
 }
 
@@ -437,7 +450,7 @@ fn ultracode_lifecycle_preserves_conversation_state_and_rejects_stale_sessions()
     handle_client_event(
         &mut app,
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: "replacement-session".into(),
             cwd: "/replacement".to_owned(),
             current_model: test_current_model("opus"),
@@ -472,33 +485,12 @@ fn ultracode_lifecycle_preserves_conversation_state_and_rejects_stale_sessions()
 }
 
 #[test]
-fn session_title_follows_the_child_until_another_session_connects() {
-    let mut app = make_test_app();
-    app.session_runtime.session_id = Some(model::SessionId::new("current-session"));
-    let update =
-        |update| ClientEvent::SessionUpdate { session_id: "current-session".to_owned(), update };
-
-    handle_client_event(
-        &mut app,
-        update(model::SessionUpdate::SessionTitleUpdate(Some("probe-e2e".to_owned()))),
-    );
-    assert_eq!(app.session_runtime.session_title.as_deref(), Some("probe-e2e"));
-
-    // Reconnecting the same session keeps it.
-    app.session_runtime.activate_session(model::SessionId::new("current-session"));
-    assert_eq!(app.session_runtime.session_title.as_deref(), Some("probe-e2e"));
-
-    app.session_runtime.activate_session(model::SessionId::new("other-session"));
-    assert_eq!(app.session_runtime.session_title, None);
-}
-
-#[test]
 fn title_update_clears_the_matching_listed_title() {
     let mut app = make_test_app();
     app.session_runtime.session_id = Some(model::SessionId::new("active"));
     let mut listed = listed_session("active", "Independent summary");
     listed.custom_title = Some("Old name".to_owned());
-    handle_client_event(&mut app, ClientEvent::SessionListing(Ok(vec![listed])));
+    handle_client_event(&mut app, ClientEvent::SessionListing(Ok(vec![listed.clone()])));
     handle_client_event(
         &mut app,
         ClientEvent::SessionUpdate {
@@ -506,8 +498,13 @@ fn title_update_clears_the_matching_listed_title() {
             update: model::SessionUpdate::SessionTitleUpdate(None),
         },
     );
+    handle_client_event(&mut app, ClientEvent::SessionListing(Ok(vec![listed.clone()])));
     assert_eq!(app.active_session_custom_title(), None);
     assert_eq!(app.recent_sessions[0].custom_title, None);
+    app.apply_session_title(Some("Renamed".into()));
+    handle_client_event(&mut app, ClientEvent::SessionListing(Ok(vec![listed])));
+    assert_eq!(app.active_session_custom_title(), Some("Renamed"));
+    assert_eq!(app.recent_sessions[0].custom_title.as_deref(), Some("Renamed"));
     assert_eq!(app.recent_sessions[0].summary, "Independent summary");
 }
 
@@ -518,23 +515,50 @@ fn reloaded(names: &[&str]) -> crate::agent::types::ReloadOutcome {
 }
 
 #[test]
+fn autonomous_completion_does_not_acknowledge_a_pending_model_change() {
+    let mut app = make_test_app();
+    app.seed_status(AppStatus::CommandPending);
+    handle_client_event(
+        &mut app,
+        ClientEvent::TurnComplete {
+            session_id: "test-session".into(),
+            queued_turn_count: None,
+            terminal_reason: None,
+        },
+    );
+    assert_eq!(app.status(), AppStatus::CommandPending);
+    assert!(!app.composer_access().can_submit());
+    handle_client_event(
+        &mut app,
+        ClientEvent::SessionUpdate {
+            session_id: "test-session".into(),
+            update: model::SessionUpdate::CurrentModelUpdate(model::CurrentModelUpdate::new(
+                test_current_model("opus"),
+            )),
+        },
+    );
+    assert!(!app.composer_access().can_submit());
+    crate::app::test_support::acknowledge_control(&mut app);
+    assert!(app.composer_access().can_submit());
+}
+
+#[test]
 fn skills_and_styles_reload_result_leaves_an_unrelated_pending_command_alone() {
     let mut app = make_test_app();
-    app.status = AppStatus::CommandPending;
-    app.turn.pending_command_label = Some("Switching mode...".into());
-    app.turn.pending_command_ack = Some(PendingCommandAck::CurrentMode);
+    app.seed_status(AppStatus::CommandPending);
 
     handle_client_event(
         &mut app,
         ClientEvent::SkillsAndStylesReloaded {
+            request_id: Some("reload".into()),
             session_id: "test-session".to_owned(),
             skills: reloaded(&[]),
             output_styles: reloaded(&[]),
         },
     );
 
-    assert!(matches!(app.status, AppStatus::CommandPending));
-    assert!(matches!(app.turn.pending_command_ack, Some(PendingCommandAck::CurrentMode)));
+    assert!(matches!(app.status(), AppStatus::CommandPending));
+    assert!(app.pending_command.is_some());
 }
 
 #[test]
@@ -542,9 +566,8 @@ fn expired_reload_releases_input_even_while_a_title_change_is_pending() {
     // The title request is the kind of earlier session request that can hold /reload in the
     // bridge queue; a slash error would be taken as its failure and leave the input blocked.
     let mut app = make_test_app();
-    app.status = AppStatus::CommandPending;
-    app.turn.pending_command_label = Some("Reloading skills and output styles...".into());
-    app.turn.pending_command_ack = Some(PendingCommandAck::SkillsAndStylesReload);
+    app.pending_command =
+        Some(crate::app::state::PendingCommand::Reload { request_id: "reload".into() });
     app.config.pending_session_title_change =
         Some(crate::app::config::PendingSessionTitleChangeState {
             request_id: "title-request".into(),
@@ -556,13 +579,14 @@ fn expired_reload_releases_input_even_while_a_title_change_is_pending() {
     handle_client_event(
         &mut app,
         ClientEvent::SkillsAndStylesReloadExpired {
+            request_id: Some("reload".into()),
             session_id: "test-session".to_owned(),
             after_ms: 10_000,
         },
     );
 
-    assert!(matches!(app.status, AppStatus::Ready), "the composer is released");
-    assert!(app.turn.pending_command_ack.is_none());
+    assert!(matches!(app.status(), AppStatus::Ready), "the composer is released");
+    assert!(app.pending_command.is_none());
     assert!(app.config.pending_session_title_change.is_some(), "the title request is untouched");
     assert_eq!(app.transcript.messages().len(), before + 1, "exactly one notice");
     let Some(MessageBlock::Notice(notice)) =
@@ -635,7 +659,7 @@ fn session_authority_rejects_stale_updates_and_accepts_current_outcomes() {
                     app.session_runtime.fast_mode_state,
                     if accepted { model::FastModeState::Cooldown } else { before_fast }
                 ),
-                3 => assert_eq!(matches!(app.status, AppStatus::Ready), accepted),
+                3 => assert_eq!(matches!(app.status(), AppStatus::Ready), accepted),
                 _ => assert_eq!(
                     app.mcp.servers[0].name,
                     if accepted { "accepted-server" } else { "seed-server" }
@@ -670,6 +694,7 @@ fn handoff_servers(name: &str) -> Vec<model::McpServerStatus> {
 }
 fn handoff_mcp(session: &str, name: &str) -> ClientEvent {
     ClientEvent::McpSnapshotReceived {
+        request_id: None,
         session_id: session.into(),
         auth_capabilities: model::McpAuthCapabilities::default(),
         servers: handoff_servers(name),
@@ -683,7 +708,7 @@ fn initial_connection_preserves_editable_source_cursor_and_image_payload() {
     use crate::app::test_support::*;
     let directory = tempfile::tempdir().unwrap();
     let (mut app, mut rx) = app_with_connection();
-    app.status = AppStatus::Connecting;
+    app.seed_status(AppStatus::Connecting);
     app.session_runtime.session_id = None;
     app.input.set_text("before |after [Image #1]");
     app.input.set_cursor(0, 7);
@@ -718,9 +743,9 @@ fn replacement_isolates_pending_source_and_releases_old_mcp_removal_guards() {
                 "user".into(),
                 "reusable-server".into(),
             ),
-            crate::app::state::types::RemovedMcpServerGuard {
-                expected_source: crate::agent::types::McpSnapshotSource::ReloadPlugins,
-            },
+            crate::app::state::types::RemovedMcpServerGuard::ConfirmWith(
+                crate::agent::types::McpSnapshotSource::ReloadPlugins,
+            ),
         );
         let history = vec![
             source_chunk("New historical user", "new-user", true),
@@ -834,9 +859,11 @@ fn picker_rows(app: &mut App) -> Vec<String> {
         .collect()
 }
 fn deliver_picker_target(app: &mut App, session: &str, uuid: &str, text: &str) {
+    let request_id = crate::app::test_support::rewind_request(app);
     handle_client_event(
         app,
         ClientEvent::RewindTargetsReceived {
+            request_id,
             session_id: session.into(),
             targets: vec![handoff_target(uuid, text)],
             error: None,
@@ -874,7 +901,7 @@ fn picker_handoff_rejects_old_results_then_renders_and_activates_new_target() {
     request_picker_targets(&mut app, &mut rx, "replacement");
     deliver_picker_target(&mut app, "session-1", "old-target", "Old selectable source");
     assert!(!picker_rows(&mut app).iter().any(|r| r.contains("Old selectable source")));
-    assert!(app.sdk_inventory.rewind_targets_in_flight);
+    assert!(app.sdk_inventory.rewind.loading());
     deliver_picker_target(&mut app, "replacement", "new-target", "New selectable source");
     assert!(picker_rows(&mut app).iter().any(|r| r.contains("New selectable source")));
     activate_picker_target(&mut app, &mut rx, "replacement", "new-target");
@@ -884,9 +911,11 @@ fn picker_handoff_rejects_old_results_then_renders_and_activates_new_target() {
 fn picker_target_failure_is_local_and_retry_can_activate_a_turn() {
     let (mut app, mut rx) = crate::app::test_support::app_with_connection();
     request_picker_targets(&mut app, &mut rx, "listed-session");
+    let request_id = crate::app::test_support::rewind_request(&app);
     handle_client_event(
         &mut app,
         ClientEvent::RewindTargetsReceived {
+            request_id,
             session_id: "listed-session".into(),
             targets: vec![],
             error: Some("History fixture unavailable".into()),
@@ -932,11 +961,61 @@ fn resume_at_failure_settles_only_the_requested_source_and_operation() {
         },
     );
     assert!(canonical_messages_contain_text(&app, "Selected conversation changed"));
-    assert!(app.pending_session_resume.is_none());
+    assert!(app.pending_session_resume().is_none());
     assert!(app.composer_access().can_submit());
     assert_eq!(app.input.text(), "Next unsent source");
     crate::app::input::submit::submit_input(&mut app);
     expect_session_prompt(&mut rx, "session-1", "Next unsent source", &[], &[]);
+}
+
+#[test]
+fn retry_after_failed_switch_accepts_only_the_new_operation_and_destination() {
+    use crate::app::test_support::*;
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, mut rx) = app_with_connection();
+    let start = |app: &mut App, rx: &mut crate::agent::client::CommandReceiver| {
+        request_picker_targets(app, rx, "source");
+        deliver_picker_target(app, "source", "target", "Selected source");
+        activate_picker_target(app, rx, "source", "target")
+    };
+    let replacement = |operation: &str, session: &str, text: &str| {
+        let history = vec![source_chunk(text, "reply", false)];
+        let mut event = session_replacement(session, directory.path(), history, None);
+        let ClientEvent::SessionReplaced { origin, .. } = &mut event else { unreachable!() };
+        *origin =
+            crate::agent::events::SessionOrigin::Resume(crate::agent::events::SessionResume {
+                session_id: "source".into(),
+                operation_id: operation.into(),
+            });
+        event
+    };
+    let first = start(&mut app, &mut rx);
+    app.input.set_text("Unsent draft");
+    handle_client_event(
+        &mut app,
+        ClientEvent::SessionResumeFailed {
+            session_id: "source".into(),
+            operation_id: first.clone(),
+            message: "Failed to switch".into(),
+        },
+    );
+    assert_eq!(app.input.text(), "Unsent draft");
+    assert!(transcript_region(&mut app, 0).contains("Failed to switch"));
+    let retry = start(&mut app, &mut rx);
+    handle_client_event(&mut app, replacement(&first, "discarded", "Stale history"));
+    assert_eq!(app.input.text(), "Unsent draft");
+    assert!(rx.try_recv().is_err());
+    handle_client_event(&mut app, replacement(&retry, "fork", "Destination history"));
+    drain_session_refreshes(&mut rx, "fork");
+    deliver_update(&mut app, source_chunk("Late source reply", "old", false));
+    assert!(app.input.is_empty());
+    assert!(transcript_region(&mut app, 1).contains("Destination history"));
+    for stale in ["Failed to switch", "Stale history", "Late source reply"] {
+        assert!(!canonical_messages_contain_text(&app, stale));
+    }
+    app.input.set_text("New question");
+    press(&mut app, KeyCode::Enter);
+    expect_session_prompt(&mut rx, "fork", "New question", &[], &[]);
 }
 
 #[test]
@@ -953,17 +1032,27 @@ fn slash_target_failure_preserves_an_actual_running_turn() {
     assert!(
         matches!(rx.try_recv().unwrap().command,crate::agent::wire::BridgeCommand::GetRewindTargets {session_id} if session_id=="session-1")
     );
+    let request_id = crate::app::test_support::rewind_request(&app);
     handle_client_event(
         &mut app,
         ClientEvent::RewindTargetsReceived {
+            request_id,
             session_id: "session-1".into(),
             targets: vec![],
             error: Some("Target history unavailable".into()),
         },
     );
     assert_eq!(app.active_turn_assistant_idx(), owner);
-    assert!(matches!(app.status, AppStatus::Running));
+    assert!(matches!(app.status(), AppStatus::Running));
     assert!(canonical_messages_contain_text(&app, "Target history unavailable"));
+    crate::app::slash::sync_with_cursor(&mut app);
+    assert!(rx.try_recv().is_err(), "a failure must not poll history in a loop");
+    crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Tab);
+    assert!(matches!(
+        rx.try_recv().expect("explicit retry").command,
+        crate::agent::wire::BridgeCommand::GetRewindTargets { .. }
+    ));
+    assert!(rx.try_recv().is_err());
     assert_eq!(app.input.text(), "/rewind ");
     deliver_update(&mut app, source_chunk(" and continued", "running-answer", false));
     assert_eq!(app.active_turn_assistant_idx(), owner);
@@ -1115,9 +1204,11 @@ fn picker_list_and_reader_activation_carry_the_selected_user_and_launch_options(
         let mut chosen = handoff_target("chosen-user", "Chosen message source");
         chosen.previous_assistant_uuid = Some("previous-assistant".into());
         chosen.resume_anchor_uuid = Some("different-anchor".into());
+        let request_id = crate::app::test_support::rewind_request(&app);
         handle_client_event(
             &mut app,
             ClientEvent::RewindTargetsReceived {
+                request_id,
                 session_id: "listed-source".into(),
                 targets: vec![handoff_target("other-user", "Other source"), chosen],
                 error: None,
@@ -1173,13 +1264,13 @@ fn reported_dynamic_removal_is_reversed_by_a_contradictory_authoritative_snapsho
     };
     app.mcp.servers = vec![target.clone()];
     remove_mcp_server_from_config(&mut app, "chosen", McpConfigScope::Dynamic);
-    assert!(matches!(
-        rx.try_recv().unwrap().command,
-        crate::agent::wire::BridgeCommand::McpSetServers { .. }
-    ));
+    let envelope = rx.try_recv().unwrap();
+    let request_id = envelope.request_id.unwrap();
+    assert!(matches!(envelope.command, crate::agent::wire::BridgeCommand::McpSetServers { .. }));
     handle_client_event(
         &mut app,
         ClientEvent::McpSetServersResult {
+            request_id: request_id.clone(),
             session_id: "guard-session".into(),
             result: McpSetServersResult { removed: vec!["chosen".into()], ..Default::default() },
         },
@@ -1193,6 +1284,8 @@ fn reported_dynamic_removal_is_reversed_by_a_contradictory_authoritative_snapsho
         handle_client_event(
             &mut app,
             ClientEvent::McpSnapshotReceived {
+                request_id: (source == McpSnapshotSource::McpSetServers)
+                    .then(|| request_id.clone()),
                 session_id: session.into(),
                 servers: vec![target.clone()],
                 auth_capabilities: model::McpAuthCapabilities::default(),
@@ -1276,4 +1369,140 @@ fn lifecycle_reconnection_keeps_the_welcome_settled_after_the_first_hello() {
             }
         }
     }
+}
+
+#[test]
+fn command_receipts_never_erase_execution_errors_or_settle_a_newer_request() {
+    let (mut app, mut commands) = crate::app::test_support::app_with_connection();
+    assert!(crate::app::slash::try_handle_submit(&mut app, "/effort high"));
+    let first = commands.try_recv().unwrap().request_id.unwrap();
+    let receipt =
+        |id: String| ClientEvent::ControlSettled { session_id: "session-1".into(), request_id: id };
+    handle_client_event(&mut app, receipt(first.clone()));
+    assert!(crate::app::slash::try_handle_submit(&mut app, "/effort high"));
+    let second = commands.try_recv().unwrap().request_id.unwrap();
+    assert_ne!(first, second);
+    handle_client_event(&mut app, receipt(first.clone()));
+    for request_id in [Some(first), None] {
+        handle_client_event(
+            &mut app,
+            ClientEvent::SlashCommandError {
+                session_id: Some("session-1".into()),
+                request_id,
+                message: "unrelated error".into(),
+            },
+        );
+        assert!(!app.composer_access().can_submit());
+    }
+    crate::app::test_support::deliver_update(
+        &mut app,
+        crate::app::test_support::source_chunk("background", "reply", false),
+    );
+    handle_client_event(
+        &mut app,
+        ClientEvent::TurnError {
+            session_id: "session-1".into(),
+            message: "unexpected failure".into(),
+            queued_turn_count: None,
+            api_error_status: None,
+            terminal_reason: None,
+        },
+    );
+    handle_client_event(&mut app, receipt(second));
+    assert!(app.pending_command.is_none());
+    assert_eq!(app.status(), AppStatus::Error);
+    assert!(!app.composer_access().can_edit());
+}
+
+#[test]
+fn finishing_a_turn_does_not_close_another_sessions_history() {
+    let (mut app, mut rx) = crate::app::test_support::app_with_connection();
+    request_picker_targets(&mut app, &mut rx, "other");
+    handle_client_event(
+        &mut app,
+        ClientEvent::TurnComplete {
+            session_id: "session-1".into(),
+            queued_turn_count: None,
+            terminal_reason: None,
+        },
+    );
+    deliver_picker_target(&mut app, "other", "target", "Inspected history");
+    assert!(picker_rows(&mut app).iter().any(|row| row.contains("Inspected history")));
+}
+
+#[test]
+fn previous_rewind_request_cannot_supply_a_reopened_picker_for_the_same_session() {
+    let (mut app, mut rx) = crate::app::test_support::app_with_connection();
+    request_picker_targets(&mut app, &mut rx, "session-1");
+    let old = crate::app::test_support::rewind_request(&app);
+    crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Esc);
+    crate::app::test_support::press(&mut app, crossterm::event::KeyCode::Right);
+    let next = rx.try_recv().expect("second read").request_id.unwrap();
+    assert_ne!(old, next);
+    handle_client_event(
+        &mut app,
+        ClientEvent::RewindTargetsReceived {
+            session_id: "session-1".into(),
+            request_id: old,
+            targets: vec![handoff_target("old", "old")],
+            error: None,
+        },
+    );
+    assert!(app.sdk_inventory.rewind.loading());
+    handle_client_event(
+        &mut app,
+        ClientEvent::RewindTargetsReceived {
+            session_id: "session-1".into(),
+            request_id: next,
+            targets: vec![handoff_target("new", "new")],
+            error: None,
+        },
+    );
+    assert_eq!(app.sdk_inventory.rewind.targets()[0].uuid, "new");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn same_session_clear_retires_both_sdk_usage_requests_before_fallback() {
+    let (mut app, mut rx) = crate::app::test_support::app_with_connection();
+    let request = |app: &mut App, rx: &mut crate::agent::client::CommandReceiver| {
+        crate::app::session::runtime::request_context_usage_refresh(app);
+        let context = rx.try_recv().unwrap().request_id.unwrap();
+        crate::app::usage::request_refresh(app);
+        let usage = rx.try_recv().unwrap().request_id.unwrap();
+        (context, usage)
+    };
+    let (old_context, old_usage) = request(&mut app, &mut rx);
+    crate::app::test_support::deliver_update(
+        &mut app,
+        model::SessionUpdate::ConversationReset {
+            new_conversation_id: "replacement".into(),
+            trigger: None,
+            timestamp: None,
+            user_message_uuid: None,
+        },
+    );
+    let (current_context, current_usage) = request(&mut app, &mut rx);
+    let context = |request_id, percent| ClientEvent::ContextUsageReceived {
+        session_id: "session-1".into(),
+        request_id,
+        percentage: Some(percent),
+    };
+    let usage = |request_id, success: bool| ClientEvent::StructuredUsageReceived {
+        session_id: "session-1".into(),
+        request_id,
+        snapshot: success.then(|| {
+            serde_json::from_value(serde_json::json!({"five_hour":{"utilization":12}})).unwrap()
+        }),
+        error: (!success).then(|| "obsolete failure".into()),
+    };
+    handle_client_event(&mut app, context(old_context, 93));
+    handle_client_event(&mut app, usage(old_usage.clone(), true));
+    handle_client_event(&mut app, usage(old_usage, false));
+    assert!(app.usage.snapshot.is_none());
+    assert!(app.session_runtime.session_usage.context_usage_percent.is_none());
+    handle_client_event(&mut app, context(current_context, 8));
+    handle_client_event(&mut app, usage(current_usage, true));
+    assert_eq!(app.session_runtime.session_usage.context_usage_percent, Some(8));
+    assert!(app.usage.snapshot.is_some());
+    assert!(app.usage.pending.is_none());
 }

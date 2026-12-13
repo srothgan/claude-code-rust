@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::app::App;
+use crate::app::AppStatus;
 use serde_json::json;
 
 // Re-import submodule items needed by tests
@@ -213,25 +214,27 @@ fn rewind_argument_candidates_use_cached_targets() {
     let mut app = App::test_default();
     let session_id = model::SessionId::new("session-1");
     app.session_runtime.session_id = Some(session_id.clone());
-    app.sdk_inventory.rewind_targets_session_id = Some(session_id);
-    app.sdk_inventory.rewind_targets = vec![
-        model::RewindTarget {
-            uuid: "user-1".to_owned(),
-            first_text: "first prompt".to_owned(),
-            input_text: "first prompt".to_owned(),
-            index: 0,
-            previous_assistant_uuid: None,
-            resume_anchor_uuid: None,
-        },
-        model::RewindTarget {
-            uuid: "user-2".to_owned(),
-            first_text: "second prompt".to_owned(),
-            input_text: "second prompt".to_owned(),
-            index: 3,
-            previous_assistant_uuid: Some("assistant-1".to_owned()),
-            resume_anchor_uuid: Some("assistant-1".to_owned()),
-        },
-    ];
+    app.sdk_inventory.rewind = crate::app::state::RewindInventory::Loaded {
+        session: crate::app::state::RewindSource::Slash(session_id),
+        targets: vec![
+            model::RewindTarget {
+                uuid: "user-1".to_owned(),
+                first_text: "first prompt".to_owned(),
+                input_text: "first prompt".to_owned(),
+                index: 0,
+                previous_assistant_uuid: None,
+                resume_anchor_uuid: None,
+            },
+            model::RewindTarget {
+                uuid: "user-2".to_owned(),
+                first_text: "second prompt".to_owned(),
+                input_text: "second prompt".to_owned(),
+                index: 3,
+                previous_assistant_uuid: Some("assistant-1".to_owned()),
+                resume_anchor_uuid: Some("assistant-1".to_owned()),
+            },
+        ],
+    };
     app.input.set_text("/rewind second");
     let _ = app.input.set_cursor(0, "/rewind second".chars().count());
 
@@ -256,15 +259,17 @@ fn rewind_argument_candidates_use_cached_targets() {
 fn rewind_argument_candidates_hide_stale_targets() {
     let mut app = App::test_default();
     app.session_runtime.session_id = Some(model::SessionId::new("session-1"));
-    app.sdk_inventory.rewind_targets_session_id = Some(model::SessionId::new("old-session"));
-    app.sdk_inventory.rewind_targets = vec![model::RewindTarget {
-        uuid: "user-1".to_owned(),
-        first_text: "first prompt".to_owned(),
-        input_text: "first prompt".to_owned(),
-        index: 0,
-        previous_assistant_uuid: None,
-        resume_anchor_uuid: None,
-    }];
+    app.sdk_inventory.rewind = crate::app::state::RewindInventory::Loaded {
+        session: crate::app::state::RewindSource::Slash(model::SessionId::new("old-session")),
+        targets: vec![model::RewindTarget {
+            uuid: "user-1".to_owned(),
+            first_text: "first prompt".to_owned(),
+            input_text: "first prompt".to_owned(),
+            index: 0,
+            previous_assistant_uuid: None,
+            resume_anchor_uuid: None,
+        }],
+    };
 
     let candidates = argument_candidates(&app, "/rewind", 0);
 
@@ -393,7 +398,7 @@ async fn effort_reset_and_thinking_wait_for_session_acknowledgement() {
                 let previous = app.session_runtime.config_options.get(option).cloned();
                 app.input.set_text(input);
                 crate::app::input::submit::submit_input(&mut app);
-                assert_eq!(app.status, AppStatus::CommandPending);
+                assert_eq!(app.status(), AppStatus::CommandPending);
                 assert_eq!(app.session_runtime.config_options.get(option), previous.as_ref());
                 tokio::task::yield_now().await;
                 assert_eq!(commands.try_recv().expect("session choice").command, expected);
@@ -406,7 +411,8 @@ async fn effort_reset_and_thinking_wait_for_session_acknowledgement() {
                         },
                     )),
                 );
-                assert_eq!(app.status, AppStatus::Ready);
+                crate::app::test_support::acknowledge_control(&mut app);
+                assert_eq!(app.status(), AppStatus::Ready);
                 assert_eq!(app.session_runtime.config_options.get(option), Some(&acknowledged));
             }
         }))
@@ -422,7 +428,7 @@ async fn explicit_fast_retry_recovers_unknown_state_after_acknowledgement() {
             app.session_runtime.session_id = Some("sess-1".into());
             app.session_runtime.fast_mode_state = model::FastModeState::Unknown;
             assert!(try_handle_submit(&mut app, "/fast off"));
-            assert_eq!(app.status, AppStatus::CommandPending);
+            assert_eq!(app.status(), AppStatus::CommandPending);
             assert_eq!(app.session_runtime.fast_mode_state, model::FastModeState::Unknown);
             tokio::task::yield_now().await;
             assert!(matches!(
@@ -436,7 +442,8 @@ async fn explicit_fast_retry_recovers_unknown_state_after_acknowledgement() {
                     disabled_reason: None,
                 }),
             );
-            assert_eq!(app.status, AppStatus::Ready);
+            crate::app::test_support::acknowledge_control(&mut app);
+            assert_eq!(app.status(), AppStatus::Ready);
             assert_eq!(app.session_runtime.fast_mode_state, model::FastModeState::Off);
         })
         .await;
@@ -455,8 +462,8 @@ async fn export_to_an_existing_file_is_refused_without_asking_the_bridge() {
 
             assert!(try_handle_submit(&mut app, "/export out.md"));
 
-            assert_eq!(app.status, AppStatus::Ready);
-            assert!(app.history_export.is_none());
+            assert_eq!(app.status(), AppStatus::Ready);
+            assert!(app.pending_command.is_none());
             tokio::task::yield_now().await;
             assert!(commands.try_recv().is_err(), "no history request for a refused target");
             assert_eq!(
@@ -487,7 +494,7 @@ fn invalid_login_submission_preserves_conversation_without_starting_authenticati
     submit_input(&mut app);
     assert!(app.input.is_empty());
     assert_eq!(app.surface_mode, crate::app::SurfaceMode::Chat);
-    assert!(matches!(app.status, AppStatus::Ready));
+    assert!(matches!(app.status(), AppStatus::Ready));
     assert_eq!(app.session_runtime.session_id.as_ref().unwrap().to_string(), "session-1");
     assert_eq!(app.transcript.messages()[0].id, previous_id);
     assert!(
@@ -520,7 +527,7 @@ fn advertised_command_and_alias_submit_exact_source_while_unknown_command_stays_
         assert!(app.input.is_empty());
         if command == "/unknown-command" {
             assert!(rx.try_recv().is_err());
-            assert!(matches!(app.status, AppStatus::Ready));
+            assert!(matches!(app.status(), AppStatus::Ready));
             let last = app.transcript.messages().last().unwrap();
             assert!(last.blocks.iter().any(
                 |b| matches!(b, MessageBlock::Text(t) if t.text.contains("/unknown-command") && t.text.contains("not yet supported"))
@@ -531,7 +538,7 @@ fn advertised_command_and_alias_submit_exact_source_while_unknown_command_stays_
             );
             assert!(app.active_turn_assistant_idx().is_none());
         } else {
-            let BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes } =
+            let BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes, .. } =
                 rx.try_recv().expect("advertised prompt").command
             else {
                 panic!("prompt")
@@ -607,9 +614,11 @@ fn live_turn_view_submissions_open_the_requested_pane_and_preserve_response_owne
         app.config.active_tab = ConfigTab::Settings;
         // A fresh controlled inventory keeps this navigation test independent of host plugins.
         let cwd_raw = app.cwd_raw.clone();
+        let request_id = app.plugins.begin_inventory(false).unwrap();
         crate::app::events::handle_client_event(
             &mut app,
             ClientEvent::PluginsInventoryUpdated {
+                request_id,
                 cwd_raw,
                 snapshot: crate::app::plugins::PluginsInventorySnapshot {
                     installed: vec![crate::app::plugins::InstalledPluginEntry {
@@ -633,7 +642,7 @@ fn live_turn_view_submissions_open_the_requested_pane_and_preserve_response_owne
         assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::Config));
         assert_eq!(app.config.active_tab, tab);
         assert!(app.input.is_empty());
-        assert!(matches!(app.status, AppStatus::Running));
+        assert!(matches!(app.status(), AppStatus::Running));
         assert!(app.turn.interrupt.is_none());
         match tab {
             ConfigTab::Status => assert!(

@@ -2,69 +2,13 @@
 
 use super::super::{App, SystemSeverity, notices, session};
 use crate::agent::events::ClientEvent;
+use crate::app::events::session_reset::{SessionStart, install_session};
+use crate::app::state::SessionSnapshot;
 
 pub(super) fn handle(app: &mut App, event: ClientEvent) {
     match event {
         ClientEvent::SettingsResultReceived { request_id, result, .. } => {
             crate::app::config::apply_settings_result(app, request_id.as_deref(), result);
-        }
-        ClientEvent::Connected {
-            resume: _,
-            session_id,
-            cwd,
-            current_model,
-            available_models,
-            mode,
-            fast_mode_state,
-            fast_mode_disabled_reason,
-            ultracode,
-            history_updates,
-        } => {
-            session::handle_connected_client_event(
-                app,
-                session::ConnectedEventData {
-                    session_id,
-                    cwd,
-                    current_model,
-                    available_models,
-                    mode,
-                    fast_mode_state,
-                    fast_mode_disabled_reason,
-                    ultracode,
-                    history_updates,
-                },
-            );
-            refresh_session_snapshots(app);
-        }
-        ClientEvent::SessionReplaced {
-            resume: _,
-            session_id,
-            cwd,
-            current_model,
-            available_models,
-            mode,
-            fast_mode_state,
-            fast_mode_disabled_reason,
-            ultracode,
-            history_updates,
-            restored_input,
-        } => {
-            session::handle_session_replaced_event(
-                app,
-                session::SessionReplacedEventData {
-                    session_id,
-                    cwd,
-                    current_model,
-                    available_models,
-                    mode,
-                    fast_mode_state,
-                    fast_mode_disabled_reason,
-                    ultracode,
-                    history_updates,
-                    restored_input,
-                },
-            );
-            refresh_session_snapshots(app);
         }
         ClientEvent::SessionTitleResult { session_id, request_id, error } => {
             session::handle_session_title_result(app, &session_id, &request_id, error);
@@ -82,24 +26,50 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
         ClientEvent::ServiceStatus { severity, message } => {
             session::handle_service_status_event(app, severity, &message);
         }
-        ClientEvent::AuthCompleted { conn } => {
+        ClientEvent::AuthCompleted { conn, request_id } => {
+            if !matches!(&app.pending_command,Some(crate::app::state::PendingCommand::Login {request_id:id}) if id==&request_id)
+            {
+                return;
+            }
             session::handle_auth_completed_event(app, &conn);
         }
-        ClientEvent::LogoutCompleted => session::handle_logout_completed_event(app),
+        ClientEvent::LogoutCompleted { request_id } => {
+            if matches!(&app.pending_command,Some(crate::app::state::PendingCommand::Logout {request_id:id}) if id==&request_id)
+            {
+                session::handle_logout_completed_event(app);
+            }
+        }
         ClientEvent::StatusSnapshotReceived { session_id, account } => {
             apply_status_snapshot(app, &session_id, account);
         }
-        ClientEvent::ContextUsageReceived { session_id: _, percentage } => {
-            crate::app::session::runtime::apply_context_usage_snapshot(app, percentage);
+        ClientEvent::ContextUsageReceived { request_id, session_id: _, percentage } => {
+            crate::app::session::runtime::apply_context_usage_snapshot(
+                app,
+                &request_id,
+                percentage,
+            );
         }
-        ClientEvent::RewindTargetsReceived { session_id, targets, error } => {
-            apply_rewind_targets(app, session_id, targets, error);
+        ClientEvent::RewindTargetsReceived { session_id, request_id, targets, error } => {
+            if app.sdk_inventory.rewind.complete(&session_id, &request_id, targets, error) {
+                if app.sdk_inventory.rewind.picker_session() == Some(&session_id) {
+                    app.session_picker.reset_turn_navigation();
+                } else {
+                    if let Some(message) = app.sdk_inventory.rewind.error().map(str::to_owned) {
+                        notices::emit_system_notice(app, SystemSeverity::Error, &message);
+                    }
+                    crate::app::slash::sync_with_cursor(app);
+                }
+            }
         }
         ClientEvent::SessionHistoryChunk { session_id: _, chunk } => {
             apply_history_export_chunk(app, chunk);
         }
-        ClientEvent::RewindResultReceived { result } => {
-            session::handle_rewind_result_event(app, &result);
+        ClientEvent::RewindResultReceived { request_id, result } => {
+            if matches!(&app.pending_command, Some(crate::app::state::PendingCommand::Rewind {request_id: id, ..}) if Some(id) == request_id.as_ref())
+            {
+                app.pending_command = None;
+                session::handle_rewind_result_event(app, &result);
+            }
         }
         ClientEvent::FatalError(error) => session::handle_fatal_error_event(app, error),
         _ => unreachable!("client event family routed a non-session event to the session handler"),
@@ -118,7 +88,6 @@ fn apply_history_export_chunk_with(
         crate::agent::events::HistoryChunk,
     ) -> crate::app::export::ExportProgress,
 ) {
-    use crate::app::PendingCommandAck;
     use crate::app::export::ExportProgress;
 
     let (severity, message) = match apply(app, chunk) {
@@ -128,57 +97,7 @@ fn apply_history_export_chunk_with(
             (SystemSeverity::Info, format!("Exported the conversation to {}", path.display()))
         }
     };
-    if matches!(app.turn.pending_command_ack, Some(PendingCommandAck::HistoryExport)) {
-        session::clear_pending_command(app);
-    }
     notices::emit_system_notice(app, severity, &message);
-}
-
-fn apply_rewind_targets(
-    app: &mut App,
-    session_id: String,
-    targets: Vec<crate::agent::model::RewindTarget>,
-    error: Option<String>,
-) {
-    let expected_session_id = app
-        .sdk_inventory
-        .rewind_targets_request_session_id
-        .as_ref()
-        .map(crate::agent::model::SessionId::as_str);
-    if !app.sdk_inventory.rewind_targets_in_flight
-        || expected_session_id != Some(session_id.as_str())
-    {
-        tracing::debug!(
-            target: crate::logging::targets::APP_SESSION,
-            event_name = "rewind_targets_result_dropped",
-            message = "rewind targets result dropped for a stale request",
-            outcome = "dropped",
-            session_id = %session_id,
-        );
-        return;
-    }
-    let picker_owns_request =
-        app.session_picker.turn_session_id.as_deref() == Some(session_id.as_str());
-    app.sdk_inventory.rewind_targets = targets;
-    app.sdk_inventory.rewind_targets_session_id =
-        error.is_none().then(|| crate::agent::model::SessionId::new(session_id));
-    app.sdk_inventory.rewind_targets_in_flight = false;
-    app.sdk_inventory.rewind_targets_request_session_id = None;
-    if let Some(message) = error.as_deref()
-        && !picker_owns_request
-    {
-        super::super::notices::emit_system_notice(app, SystemSeverity::Error, message);
-    }
-    app.sdk_inventory.rewind_targets_error = error;
-    app.session_picker.reset_turn_navigation();
-    crate::app::slash::sync_with_cursor(app);
-}
-
-fn refresh_session_snapshots(app: &mut App) {
-    crate::app::config::refresh_mcp_snapshot(app);
-    crate::app::session::runtime::request_status_snapshot_refresh(app);
-    crate::app::session::runtime::request_context_usage_refresh(app);
-    crate::app::config::request_settings(app);
 }
 
 fn apply_status_snapshot(
@@ -208,6 +127,71 @@ fn apply_status_snapshot(
         api_key_source = ?api_key_source,
         api_provider = ?api_provider,
     );
+}
+
+pub(super) fn install(app: &mut App, event: ClientEvent) {
+    match event {
+        ClientEvent::Connected {
+            origin,
+            session_id,
+            cwd,
+            current_model,
+            available_models,
+            mode,
+            fast_mode_state,
+            fast_mode_disabled_reason,
+            ultracode,
+            history_updates,
+        } => {
+            install_session(
+                app,
+                &origin,
+                SessionStart::InitialConnection,
+                cwd,
+                SessionSnapshot {
+                    session_id,
+                    current_model,
+                    mode,
+                    fast_mode_state,
+                    fast_mode_disabled_reason,
+                    ultracode,
+                },
+                available_models,
+                history_updates,
+            );
+        }
+        ClientEvent::SessionReplaced {
+            origin,
+            session_id,
+            cwd,
+            current_model,
+            available_models,
+            mode,
+            fast_mode_state,
+            fast_mode_disabled_reason,
+            ultracode,
+            history_updates,
+            restored_input,
+        } => {
+            install_session(
+                app,
+                &origin,
+                SessionStart::Replacement { restored_input },
+                cwd,
+                SessionSnapshot {
+                    session_id,
+                    current_model,
+                    mode,
+                    fast_mode_state,
+                    fast_mode_disabled_reason,
+                    ultracode,
+                },
+                available_models,
+                history_updates,
+            );
+        }
+        _ => unreachable!("expected a session installation"),
+    }
 }
 
 #[cfg(test)]

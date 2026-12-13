@@ -43,7 +43,7 @@ fn remove_persisted_mcp_server_from_config(
     ];
     let event_tx = app.event_tx.clone();
 
-    app.mcp.in_flight = true;
+    let request_id = app.mcp.begin_persisted_removal();
     app.mcp.last_error = None;
     app.config.last_error = None;
     app.config.status_message =
@@ -60,6 +60,7 @@ fn remove_persisted_mcp_server_from_config(
             Ok(claude_path) => {
                 let _ = event_tx
                     .send(ClientEvent::McpConfigRemoveSucceeded {
+                        request_id,
                         cwd_raw,
                         server_name,
                         scope: scope_name,
@@ -70,6 +71,7 @@ fn remove_persisted_mcp_server_from_config(
             Err(message) => {
                 let _ = event_tx
                     .send(ClientEvent::McpConfigRemoveFailed {
+                        request_id,
                         cwd_raw,
                         server_name,
                         scope: scope_name,
@@ -82,7 +84,7 @@ fn remove_persisted_mcp_server_from_config(
 }
 
 fn remove_dynamic_mcp_server_from_config(app: &mut App, server_name: &str) {
-    if app.mcp.pending_dynamic_config_removal.is_some() {
+    if app.mcp.dynamic_request().is_some() {
         let formatted = format!(
             "Failed to remove MCP server {server_name} from dynamic config: Another dynamic MCP removal is still in progress."
         );
@@ -122,15 +124,14 @@ fn remove_dynamic_mcp_server_from_config(app: &mut App, server_name: &str) {
         }
     };
 
-    app.mcp.in_flight = true;
     app.mcp.last_error = None;
     app.config.last_error = None;
     app.config.status_message =
         Some(format!("Removing MCP server {server_name} from dynamic config..."));
-    app.mcp.pending_dynamic_config_removal = Some(server_name.to_owned());
 
     match conn.set_mcp_servers(session_id.clone(), remaining_servers) {
-        Ok(()) => {
+        Ok(request_id) => {
+            app.mcp.begin_dynamic_removal(request_id, server_name.to_owned());
             tracing::info!(
                 target: crate::logging::targets::APP_CONFIG,
                 event_name = "mcp_dynamic_remove_requested",
@@ -141,7 +142,6 @@ fn remove_dynamic_mcp_server_from_config(app: &mut App, server_name: &str) {
             );
         }
         Err(error) => {
-            app.mcp.pending_dynamic_config_removal = None;
             tracing::warn!(
                 target: crate::logging::targets::APP_CONFIG,
                 event_name = "mcp_dynamic_remove_request_failed",
@@ -308,18 +308,14 @@ pub(crate) fn apply_mcp_config_remove_success(
         app,
         server_name,
         &scope_name,
-        Some(types::McpSnapshotSource::ReloadPlugins),
+        Some(RemovedMcpServerGuard::AwaitingReload),
     );
     match crate::app::session::runtime::request_runtime_reload(app) {
         crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {
-            app.mcp.in_flight = true;
             app.mcp.last_error = None;
         }
-        crate::app::session::runtime::RuntimeReloadRequestOutcome::Unavailable => {
-            app.mcp.in_flight = false;
-        }
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Unavailable => {}
         crate::app::session::runtime::RuntimeReloadRequestOutcome::Failed => {
-            app.mcp.in_flight = false;
             app.mcp.last_error = Some("failed to request session runtime plugin reload".to_owned());
         }
     }
@@ -330,18 +326,18 @@ fn apply_mcp_dynamic_config_remove_success(app: &mut App, server_name: &str) {
         app,
         server_name,
         McpConfigScope::Dynamic.cli_arg(),
-        Some(types::McpSnapshotSource::McpSetServers),
+        Some(RemovedMcpServerGuard::ConfirmWith(types::McpSnapshotSource::McpSetServers)),
     );
 }
 
 pub(crate) fn handle_mcp_set_servers_result(app: &mut App, result: &types::McpSetServersResult) {
-    let Some(server_name) = app.mcp.pending_dynamic_config_removal.clone() else {
+    let Some(server_name) = app.mcp.pending_dynamic_server().map(str::to_owned) else {
         return;
     };
     if let Some((_, message)) =
         result.errors.iter().find(|(name, _)| name.eq_ignore_ascii_case(&server_name))
     {
-        app.mcp.pending_dynamic_config_removal = None;
+        app.mcp.finish_dynamic_removal();
         apply_mcp_config_remove_failure(
             app,
             &server_name,
@@ -362,14 +358,13 @@ pub(crate) fn handle_mcp_set_servers_result(app: &mut App, result: &types::McpSe
             removed_count = result.removed.len(),
             error_count = result.errors.len(),
         );
-        app.mcp.in_flight = true;
         app.config.status_message = Some(format!(
             "Removing MCP server {server_name} from dynamic config... Waiting for SDK confirmation."
         ));
         return;
     }
 
-    app.mcp.pending_dynamic_config_removal = None;
+    app.mcp.report_dynamic_removal();
     tracing::info!(
         target: crate::logging::targets::APP_CONFIG,
         event_name = "mcp_dynamic_remove_completed",
@@ -393,7 +388,7 @@ pub(crate) fn pending_dynamic_mcp_removal_confirmation_from_snapshot(
         return None;
     }
 
-    let server_name = app.mcp.pending_dynamic_config_removal.as_ref()?.clone();
+    let server_name = app.mcp.pending_dynamic_server()?.to_owned();
     if let Some(message) = error {
         return Some(PendingDynamicMcpRemovalConfirmation::Failed {
             server_name,
@@ -423,14 +418,6 @@ pub(crate) fn apply_pending_dynamic_mcp_removal_confirmation(
 
     match confirmation {
         PendingDynamicMcpRemovalConfirmation::Confirmed { server_name } => {
-            if app
-                .mcp
-                .pending_dynamic_config_removal
-                .as_deref()
-                .is_some_and(|pending| mcp_server_name_eq(pending, &server_name))
-            {
-                app.mcp.pending_dynamic_config_removal = None;
-            }
             tracing::info!(
                 target: crate::logging::targets::APP_CONFIG,
                 event_name = "mcp_dynamic_remove_confirmed",
@@ -446,14 +433,6 @@ pub(crate) fn apply_pending_dynamic_mcp_removal_confirmation(
             );
         }
         PendingDynamicMcpRemovalConfirmation::Failed { server_name, message } => {
-            if app
-                .mcp
-                .pending_dynamic_config_removal
-                .as_deref()
-                .is_some_and(|pending| mcp_server_name_eq(pending, &server_name))
-            {
-                app.mcp.pending_dynamic_config_removal = None;
-            }
             tracing::warn!(
                 target: crate::logging::targets::APP_CONFIG,
                 event_name = "mcp_dynamic_remove_confirmation_failed",
@@ -476,10 +455,12 @@ pub(super) fn apply_mcp_config_remove_success_state(
     app: &mut App,
     server_name: &str,
     scope_name: &str,
-    expected_source: Option<types::McpSnapshotSource>,
+    guard: Option<RemovedMcpServerGuard>,
 ) {
-    if let Some(expected_source) = expected_source {
-        remember_removed_config_mcp_server(app, scope_name, server_name, expected_source);
+    if let Some(guard) = guard {
+        app.mcp
+            .removed_config_servers
+            .insert(normalized_removed_config_key(scope_name, server_name), guard);
     }
     remove_matching_mcp_server_from_snapshot(app, scope_name, server_name);
     if app
@@ -496,18 +477,6 @@ pub(super) fn apply_mcp_config_remove_success_state(
     app.config.status_message = Some(format!(
         "Removed MCP server {server_name} from {scope_name} config. You might need to run /new-session to apply MCP changes."
     ));
-}
-
-fn remember_removed_config_mcp_server(
-    app: &mut App,
-    scope: &str,
-    server_name: &str,
-    expected_source: types::McpSnapshotSource,
-) {
-    app.mcp.removed_config_servers.insert(
-        normalized_removed_config_key(scope, server_name),
-        RemovedMcpServerGuard { expected_source },
-    );
 }
 
 fn remove_matching_mcp_server_from_snapshot(app: &mut App, scope: &str, server_name: &str) {
@@ -567,7 +536,6 @@ pub(crate) fn apply_mcp_config_remove_failure(
     scope: &str,
     message: &str,
 ) {
-    app.mcp.in_flight = false;
     let formatted =
         format!("Failed to remove MCP server {server_name} from {scope} config: {message}");
     app.mcp.last_error = Some(formatted.clone());

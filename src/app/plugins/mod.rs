@@ -21,7 +21,10 @@ pub(crate) use inventory::{
     request_inventory_refresh_if_needed, reset_for_session_change,
 };
 pub(crate) use keyboard::{handle_key, handle_paste};
-pub(crate) use local::{apply_plugin_inventory, complete_reload, fail_reload, hold_reload};
+pub(crate) use local::{
+    apply_plugin_inventory, complete_reload, fail_reload, hold_reload, present_held_reload,
+    reload_matches,
+};
 pub(crate) use overlays::{
     handle_installed_overlay_key, handle_marketplace_overlay_key,
     handle_plugin_install_overlay_key, handle_plugin_source_overlay_key,
@@ -35,7 +38,6 @@ pub(crate) use selection::{
     visible_marketplaces,
 };
 pub(crate) use text::display_label;
-pub(crate) use types::PendingPluginReload;
 pub use types::{
     InstalledPluginEntry, MarketplaceEntry, MarketplaceSourceEntry, PluginsCliActionSuccess,
     PluginsInventorySnapshot, PluginsState, PluginsViewTab,

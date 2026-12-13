@@ -35,7 +35,7 @@ fn restore_to(cwd: &str, writer: &mut impl Write) {
     write_osc2_title(folder_name(cwd), writer);
 }
 
-/// Update the terminal tab title to reflect the current app status.
+/// Update the terminal tab title to reflect the current application status.
 ///
 /// Called every frame tick during animating states, and on state transitions
 /// for static states (Ready, Error).
@@ -54,7 +54,7 @@ fn title(app: &crate::app::App) -> String {
         pulse_char(app.spinner_frame)
     };
 
-    match &app.status {
+    match &app.status() {
         AppStatus::Connecting
         | AppStatus::CommandPending
         | AppStatus::Thinking

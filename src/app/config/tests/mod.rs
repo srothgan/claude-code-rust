@@ -44,7 +44,7 @@ fn app_with_status_connection() -> (TempDir, App, crate::agent::client::CommandR
     let rx = attach_test_connection(&mut app);
     app.session_runtime.session_id = Some(crate::agent::model::SessionId::new("session-1"));
     // The live title the bridge reported; the listed one may lag behind it.
-    app.session_runtime.session_title = Some("Current custom title".to_owned());
+    app.apply_session_title(Some("Current custom title".to_owned()));
     app.config.active_tab = ConfigTab::Status;
     app.recent_sessions = vec![crate::app::RecentSessionInfo {
         session_id: "session-1".to_owned(),
@@ -228,7 +228,7 @@ async fn clear_rechecks_the_session_that_replaces_a_saved_one() {
             crate::app::handle_client_event(
                 &mut app,
                 crate::agent::events::ClientEvent::SessionReplaced {
-                    resume: None,
+                    origin: crate::agent::events::SessionOrigin::Uncorrelated,
                     session_id: crate::agent::model::SessionId::new("session-2"),
                     cwd,
                     current_model: crate::agent::model::CurrentModel::new(
@@ -282,8 +282,8 @@ fn unknown_plugin_owned_mcp_server_does_not_call_set_servers_for_dynamic_remove(
     );
 
     assert!(rx.try_recv().is_err());
-    assert!(app.mcp.pending_dynamic_config_removal.is_none());
-    assert!(!app.mcp.in_flight);
+    assert!(app.mcp.dynamic_request().is_none());
+    assert!(!app.mcp.loading());
     assert_eq!(
         app.mcp.servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(),
         vec!["plugin:Unknown:unknown"]

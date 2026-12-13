@@ -836,6 +836,7 @@ mod launch_command_tests {
         std::fs::create_dir(project.path().join("docs")).expect("docs directory");
         let dir = project.path().to_str().expect("UTF-8 path");
         let shared_dir = shared.path().to_str().expect("UTF-8 path");
+        let expected_project = crate::tests::absolute_project_root(project.path());
         let created = startup_command(&[
             "claude-rs",
             "-C",
@@ -849,7 +850,7 @@ mod launch_command_tests {
             created["launch_settings"],
             json!({
                 "additional_directories": [
-                    project.path().join("docs").to_str().expect("UTF-8 path"),
+                    expected_project.join("docs").to_str().expect("UTF-8 path"),
                     shared_dir,
                 ]
             })

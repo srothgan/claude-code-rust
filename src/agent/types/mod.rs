@@ -329,6 +329,10 @@ pub enum SessionUpdate {
         duration_ms: f64,
         api_duration_ms: Option<f64>,
     },
+    SessionIdChanged {
+        conversation_id: String,
+        new_session_id: String,
+    },
     ConversationReset {
         new_conversation_id: String,
         trigger: Option<String>,
@@ -420,7 +424,7 @@ pub enum SessionUpdate {
         suggestion: String,
     },
     SessionTitleUpdate {
-        title: String,
+        title: Option<String>,
     },
     RuntimeSessionStateUpdate {
         state: RuntimeSessionState,

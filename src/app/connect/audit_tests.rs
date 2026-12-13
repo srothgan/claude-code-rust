@@ -55,9 +55,10 @@ fn startup_resolves_parent_components_without_changing_profile_data() {
 #[tokio::test]
 async fn startup_and_replacement_abbreviate_only_home_directory_components() {
     let root = tempfile::tempdir().unwrap();
-    let home = root.path().join("simon");
+    let base = crate::tests::absolute_project_root(root.path());
+    let home = base.join("simon");
     let descendant = home.join("project");
-    let sibling = root.path().join("simon-old/project");
+    let sibling = base.join("simon-old/project");
     for path in [&home, &descendant, &sibling] {
         std::fs::create_dir_all(path).unwrap();
     }

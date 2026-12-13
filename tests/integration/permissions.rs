@@ -193,9 +193,9 @@ async fn confirmed_task_and_mode_inventory_survives_completion_and_accepts_next_
             model::ContentBlock::Text(model::TextContent::new("First turn answer")),
         ))),
     );
-    assert_ne!(app.status, AppStatus::Ready);
+    assert_ne!(app.status(), AppStatus::Ready);
     send_client_event(&mut app, turn_complete());
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
     assert_eq!(app.sdk_inventory.tasks, original);
     assert_mode(&app, &mode);
     send_client_event(&mut app, session_update(model::SessionUpdate::AgentResponseStarted));
@@ -223,7 +223,7 @@ async fn confirmed_task_and_mode_inventory_survives_completion_and_accepts_next_
     assert_mode(&app, &replacement);
     send_client_event(&mut app, turn_complete());
     assert_mode(&app, &replacement);
-    assert_eq!(app.status, AppStatus::Ready);
+    assert_eq!(app.status(), AppStatus::Ready);
 }
 
 fn assert_mode(app: &claude_code_rust::app::App, expected: &claude_code_rust::app::ModeState) {

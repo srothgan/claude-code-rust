@@ -13,6 +13,7 @@ import {
   mapSessionMessagesToUpdates,
 } from "../bridge.js";
 import { replaceProtocolEventWriter } from "./events.js";
+import { PromptDelivery } from "./prompt_delivery.js";
 import type { SessionState } from "./session_lifecycle.js";
 import type { BridgeEvent, Json, SessionUpdate, ToolResultPresentation } from "../types.js";
 
@@ -132,6 +133,7 @@ function resultPresentation(
 function sessionFixture(sessionId: string): SessionState {
   return {
     sessionId,
+    promptDelivery: new PromptDelivery(),
     cwd: process.cwd(),
     connected: true,
     closing: false,

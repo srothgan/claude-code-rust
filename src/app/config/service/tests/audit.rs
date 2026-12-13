@@ -183,6 +183,66 @@ fn language_snapshot(app: &App, value: &str, revision: &str) -> SettingsSnapshot
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn pending_save_survives_clear_but_not_replacement_with_the_same_session_id() {
+    use crate::agent::model::SessionUpdate;
+    use crate::app::{handle_client_event, test_support::session_replacement};
+
+    for replacement in [false, true] {
+        let mut h = fixture();
+        seed(&mut h.app, SettingsScope::Local, "language", json!("German"));
+        select(&mut h.app, "language", SettingsScope::Local);
+        press(&mut h.app, KeyCode::Char(' '));
+        replace_input(&mut h.app, "Greek");
+        press(&mut h.app, KeyCode::Enter);
+        let request = mutation(
+            &mut h,
+            "language",
+            SettingsScope::Local,
+            "local-r1",
+            SettingsOperation::Set,
+            Some(json!("Greek")),
+        )
+        .await;
+        let saved = language_snapshot(&h.app, "Greek", "local-r2");
+        if replacement {
+            let fresh = language_snapshot(&h.app, "French", "local-r3");
+            handle_client_event(
+                &mut h.app,
+                session_replacement("settings-session", h.scratch.path(), vec![], None),
+            );
+            let refresh = inspection(&mut h, "settings-session").await;
+            ack(&mut h.app, &request, saved);
+            assert!(h.app.config.saved_value("language").is_none());
+            deliver(
+                &mut h.app,
+                "settings-session",
+                Some(&refresh),
+                SettingsPersistence::NotRequested,
+                Some(fresh),
+                None,
+            );
+            assert_eq!(h.app.config.saved_value("language"), Some(&json!("French")));
+        } else {
+            handle_client_event(
+                &mut h.app,
+                ClientEvent::SessionUpdate {
+                    session_id: "settings-session".into(),
+                    update: SessionUpdate::ConversationReset {
+                        new_conversation_id: "new-conversation".into(),
+                        trigger: Some("clear".into()),
+                        timestamp: None,
+                        user_message_uuid: None,
+                    },
+                },
+            );
+            ack(&mut h.app, &request, saved);
+            assert_eq!(h.app.config.saved_value("language"), Some(&json!("Greek")));
+            assert!(h.app.config.overlay.is_none());
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn stale_settings_results_preserve_pending_work_and_matching_results_can_retry() {
     tokio::task::LocalSet::new()
         .run_until(Box::pin(async {
@@ -397,7 +457,7 @@ async fn authentication_loads_profiled_settings_beside_the_usable_local_footer()
             let mut h = fixture();
             h.app.config.snapshot = None;
             h.app.session_runtime.session_id = None;
-            h.app.status = crate::app::AppStatus::Connecting;
+            h.app.seed_status(crate::app::AppStatus::Connecting);
             crate::app::handle_client_event(
                 &mut h.app,
                 ClientEvent::AuthRequired {
@@ -419,7 +479,7 @@ async fn authentication_loads_profiled_settings_beside_the_usable_local_footer()
             crate::app::handle_client_event(
                 &mut h.app,
                 ClientEvent::Connected {
-                    resume: None,
+                    origin: crate::agent::events::SessionOrigin::Uncorrelated,
                     session_id: "settings-session".into(),
                     cwd: h.scratch.path().to_string_lossy().into_owned(),
                     current_model: crate::agent::model::CurrentModel::new("opus", "Opus", "Opus"),

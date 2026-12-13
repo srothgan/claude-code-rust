@@ -408,6 +408,7 @@ export type SessionUpdate =
       source_message_uuid?: string;
     }
   | { type: "turn_timing"; duration_ms: number; api_duration_ms?: number }
+  | { type: "session_id_changed"; conversation_id: string; new_session_id: string }
   | {
       type: "conversation_reset";
       new_conversation_id: string;
@@ -469,7 +470,7 @@ export type SessionUpdate =
       error: ApiRetryError;
     }
   | { type: "prompt_suggestion_update"; suggestion: string }
-  | { type: "session_title_update"; title: string }
+  | { type: "session_title_update"; title: string | null }
   | { type: "runtime_session_state_update"; state: RuntimeSessionState }
   | ({ type: "settings_parse_error" } & SettingsParseErrorUpdate)
   | { type: "session_status_update"; status: "requesting" | "idle" }
@@ -985,6 +986,7 @@ export type BridgeCommand =
   | {
       command: "prompt";
       session_id: string;
+      conversation_id?: string;
       message_uuid: string;
       chunks: PromptChunk[];
       inline_pastes?: string[];
@@ -1354,6 +1356,7 @@ export type BridgeEvent =
       api_error_status?: number;
       terminal_reason?: TerminalReason;
     }
+  | { event: "control_settled"; session_id: string }
   | { event: "slash_error"; session_id: string; message: string }
   | {
       event: "session_resume_failed";

@@ -10,7 +10,7 @@ import { elapsedNumber, messageMetadata, turnTiming } from "./presentation_metad
 import { refreshUltracode } from "./ultracode.js";
 import { observeSessionEffort, refreshSessionEffort } from "./effort.js";
 import { emitSessionTitle } from "./session_title.js";
-import { observeSessionModel } from "./session_model.js";
+import { invalidateContextModelRead, observeSessionModel } from "./session_model.js";
 import type { HookEvent, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   BridgeCommand,
@@ -30,6 +30,7 @@ import {
   emitSystemNoticeUpdate,
   emitConnectEvent,
   emitSessionReplacedEvent,
+  emitAvailableCommandsSnapshot,
 } from "./events.js";
 import {
   TOOL_RESULT_TYPES,
@@ -93,6 +94,7 @@ import {
   emitCurrentModelUpdate,
   refreshCurrentModel,
   updateSessionId,
+  resetPromptDelivery,
 } from "./session_lifecycle.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 import { emitMcpSnapshotFromStatuses } from "./mcp.js";
@@ -1487,14 +1489,8 @@ export function handleAssistantMessage(
   }
 }
 
-function emitUserMessageStarted(
-  session: SessionState,
-  message: Record<string, unknown>,
-  source: "stream_event" | "assistant" | "result",
-): void {
-  for (const messageUuid of userMessageUuids(message)) {
-    emitUserMessageStartedForUuid(session, messageUuid, source);
-  }
+function isMainAgentFrame(message: Record<string, unknown>): boolean {
+  return message.parent_tool_use_id == null && !trimmedStringField(message, "agent_id");
 }
 
 const MAX_USER_MESSAGE_UUIDS = 64;
@@ -1590,23 +1586,20 @@ function reconcileResultPermissionDenials(
   }
 }
 
-function emitUserMessageStartedForUuid(
+function emitUserMessageStarts(
   session: SessionState,
-  messageUuid: string,
+  ids: readonly string[],
   source: "command_lifecycle" | "stream_event" | "assistant" | "result",
 ): void {
-  const prompts = session.deliveredPrompts;
-  const index = prompts?.findIndex((prompt) => prompt.uuid === messageUuid) ?? -1;
-  if (prompts && index >= 0) {
-    prompts[index].state = "started";
-    if (index > 0) prompts.splice(0, index);
+  for (const id of ids) {
+    if (source !== "result") session.promptDelivery.started(id);
+    writeEvent({
+      event: "user_message_started",
+      session_id: session.sessionId,
+      message_uuid: id,
+      source,
+    });
   }
-  writeEvent({
-    event: "user_message_started",
-    session_id: session.sessionId,
-    message_uuid: messageUuid,
-    source,
-  });
 }
 
 function offerSendNow(session: SessionState, messageUuid: string): void {
@@ -1636,12 +1629,16 @@ function handleCommandLifecycleMessage(
   const state = trimmedStringField(message, "state");
   const commandUuid = trimmedStringField(message, "command_uuid");
   if ((state === "queued" || state === "cancelled") && commandUuid) {
-    const prompt = session.deliveredPrompts?.find((item) => item.uuid === commandUuid);
-    if (!prompt) return;
     if (state === "cancelled") {
-      prompt.state = "cancelled";
-    } else if (prompt.state === "delivered") {
-      prompt.state = "queued";
+      if (session.promptDelivery.cancelled(commandUuid)) {
+        writeEvent({
+          event: "user_message_rejected",
+          session_id: session.sessionId,
+          message_uuid: commandUuid,
+          reason: "SDK cancelled the queued prompt before it started.",
+        });
+      }
+    } else if (session.promptDelivery.queued(commandUuid)) {
       offerSendNow(session, commandUuid);
     }
     return;
@@ -1660,7 +1657,8 @@ function handleCommandLifecycleMessage(
     });
     return;
   }
-  emitUserMessageStartedForUuid(session, commandUuid, "command_lifecycle");
+  if (!session.promptDelivery.retiredBatch([commandUuid]))
+    emitUserMessageStarts(session, [commandUuid], "command_lifecycle");
 }
 
 function messageToolUseResult(message: Record<string, unknown>): unknown {
@@ -1725,7 +1723,7 @@ export function handleUserToolResultBlocks(
 }
 
 export function handleResultMessage(session: SessionState, message: Record<string, unknown>): void {
-  if (session.startupFailure) {
+  if (session.startupFailure || !isMainAgentFrame(message)) {
     return;
   }
   if (
@@ -1772,18 +1770,21 @@ export function handleResultMessage(session: SessionState, message: Record<strin
     session.connectRequestId = undefined;
     return;
   }
-  if (message.parent_tool_use_id === null || message.parent_tool_use_id === undefined) {
-    const prompts = session.deliveredPrompts;
-    const ids = userMessageUuids(message);
-    // A previous execution can finish after a newer correlated start.
-    if (prompts?.length && ids.length && !prompts.some((prompt) => ids.includes(prompt.uuid)))
-      return;
-    resetMainAgentActivity(session);
-    emitUserMessageStarted(session, message, "result");
-    const finished = prompts?.shift();
-    if (!ids.length && finished) emitUserMessageStartedForUuid(session, finished.uuid, "result");
-    void emitSessionTitle(session);
+  const ids = userMessageUuids(message);
+  if (!session.promptDelivery.finish(ids, trimmedStringField(message, "uuid"))) {
+    // Surface unscoped errors without attributing them to a submitted prompt.
+    // A worker exit has its own connection teardown and draft recovery path.
+    if (!ids.length && (message.is_error === true || message.subtype !== "success")) {
+      const detail = Array.isArray(message.errors)
+        ? message.errors.filter((entry) => typeof entry === "string").join("\n")
+        : trimmedStringField(message, "result");
+      emitSystemNoticeUpdate(session, "error", detail || "The SDK reported an unassigned error.");
+    }
+    return;
   }
+  resetMainAgentActivity(session);
+  emitUserMessageStarts(session, ids, "result");
+  void emitSessionTitle(session);
   emitFastModeUpdateIfChanged(session, message.fast_mode_state, message.fast_mode_disabled_reason);
   reconcileResultPermissionDenials(session, message);
   const replyDiagnostics = sdkMessageDiagnosticFields(message);
@@ -1929,7 +1930,6 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
   logSdkMessageOrigin(session, msg);
 
   if (type === "conversation_reset") {
-    resetMainAgentActivity(session);
     const newConversationId = trimmedStringField(msg, "new_conversation_id");
     if (!newConversationId) {
       bridgeLogger.warn({
@@ -1941,7 +1941,10 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
       });
       return;
     }
-    session.deliveredPrompts = undefined;
+    if (newConversationId === session.promptDelivery.conversationId) return;
+    resetMainAgentActivity(session);
+    resetPromptDelivery(session, newConversationId, trimmedStringField(msg, "user_message_uuid"));
+    invalidateContextModelRead(session);
     closeSideQuestions(session.sessionId, session.query);
     void refreshUltracode(session);
     void refreshSessionEffort(session);
@@ -2135,12 +2138,20 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
       const previousSessionId = session.sessionId;
       const incomingSessionId =
         typeof msg.session_id === "string" ? msg.session_id : session.sessionId;
-      updateSessionId(session, incomingSessionId);
+      const continuedConversation = updateSessionId(session, incomingSessionId);
+      if (continuedConversation) {
+        // Publish the route before any snapshots or prompt events under the new ID.
+        emitSessionUpdate(previousSessionId, {
+          type: "session_id_changed",
+          conversation_id: continuedConversation,
+          new_session_id: incomingSessionId,
+        });
+        emitAvailableCommandsSnapshot(session);
+        void emitSessionTitle(session);
+      }
       // A slow first UserPromptSubmit hook can let follow-ups queue before system/init.
       if (firstInit && previousSessionId === session.sessionId) {
-        for (const prompt of session.deliveredPrompts ?? []) {
-          if (prompt.state === "queued") offerSendNow(session, prompt.uuid);
-        }
+        for (const id of session.promptDelivery.queuedIds()) offerSendNow(session, id);
       }
       updateSessionPlugins(session, msg.plugins);
       if (session.connected) {
@@ -2160,7 +2171,7 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
 
       if (!session.connected) {
         if (!session.deferConnect) void emitConnectEvent(session);
-      } else if (previousSessionId !== session.sessionId) {
+      } else if (!continuedConversation && previousSessionId !== session.sessionId) {
         emitSessionReplacedEvent(session);
       } else {
         if (currentModelChanged) {
@@ -2375,8 +2386,10 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
   }
 
   if (type === "stream_event") {
-    if (msg.parent_tool_use_id === null || msg.parent_tool_use_id === undefined) {
-      emitUserMessageStarted(session, msg, "stream_event");
+    if (isMainAgentFrame(msg)) {
+      const ids = userMessageUuids(msg);
+      if (session.promptDelivery.retiredBatch(ids)) return;
+      emitUserMessageStarts(session, ids, "stream_event");
     }
     if (msg.event && typeof msg.event === "object") {
       const parentToolUseId =
@@ -2598,14 +2611,11 @@ export function handleSdkMessage(session: SessionState, message: SDKMessage): vo
   }
 
   if (type === "assistant") {
-    const child = Boolean(
-      trimmedStringField(msg, "agent_id") || trimmedStringField(msg, "parent_tool_use_id"),
-    );
-    if (!child && msg.error === "authentication_failed") {
-      emitAuthRequired(session);
-    }
-    if (!child && (msg.parent_tool_use_id === null || msg.parent_tool_use_id === undefined)) {
-      emitUserMessageStarted(session, msg, "assistant");
+    if (isMainAgentFrame(msg)) {
+      const ids = userMessageUuids(msg);
+      if (session.promptDelivery.retiredBatch(ids)) return;
+      if (msg.error === "authentication_failed") emitAuthRequired(session);
+      emitUserMessageStarts(session, ids, "assistant");
     }
     handleAssistantMessage(session, msg);
     return;

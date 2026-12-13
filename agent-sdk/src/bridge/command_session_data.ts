@@ -1,4 +1,4 @@
-import { observeSessionModel } from "./session_model.js";
+import { beginContextModelRead, observeSessionModel } from "./session_model.js";
 import { getSessionMessages, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import type { Query, SessionMessage, SessionMutationOptions } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -179,13 +179,15 @@ async function getContextUsage(
   command: Extract<SessionDataCommand, { command: "get_context_usage" }>,
   requestId: string | undefined,
 ): Promise<void> {
-  const session = requireSession(command.session_id, requestId);
+  const session = sessionById(command.session_id);
   if (!session) {
+    writeEvent({ event: "context_usage", session_id: command.session_id }, requestId);
     return;
   }
   try {
+    const currentModel = beginContextModelRead(session);
     const usage = await session.query.getContextUsage({ detail: "summary" });
-    if (typeof usage.model === "string" && usage.model.trim().length > 0) {
+    if (currentModel() && typeof usage.model === "string" && usage.model.trim().length > 0) {
       observeSessionModel(session, usage.model.trim());
       refreshCurrentModel(session, true);
     }
@@ -429,8 +431,16 @@ async function getUsage(
   command: Extract<SessionDataCommand, { command: "get_usage" }>,
   requestId: string | undefined,
 ): Promise<void> {
-  const session = requireSession(command.session_id, requestId);
+  const session = sessionById(command.session_id);
   if (!session) {
+    writeEvent(
+      {
+        event: "usage_snapshot",
+        session_id: command.session_id,
+        error: "No active session for usage.",
+      },
+      requestId,
+    );
     return;
   }
   try {

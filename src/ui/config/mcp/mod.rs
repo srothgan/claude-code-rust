@@ -48,7 +48,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
         return;
     }
 
-    if app.mcp.in_flight && app.mcp.servers.is_empty() {
+    if app.mcp.loading() && app.mcp.servers.is_empty() {
         render_message(
             frame,
             sections[1],
@@ -498,7 +498,7 @@ fn summary_lines(app: &App) -> Vec<Line<'static>> {
         Span::styled(" ", Style::default()),
         badge_span(&format!("failed {}", counts.failed), Color::White, theme::STATUS_ERROR),
     ];
-    if app.mcp.in_flight {
+    if app.mcp.loading() {
         stats_spans.push(Span::styled(" ", Style::default()));
         stats_spans.push(badge_span("refreshing", Color::Black, Color::Cyan));
     }

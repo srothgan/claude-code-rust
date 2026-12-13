@@ -157,7 +157,12 @@ fn format_field(app: &App, id: FooterFieldId) -> FooterItem {
 fn footer_notice(app: &App) -> FooterItem {
     let permissions = pending_permission_request_count(app);
     if permissions > 0 {
-        return Some((format!("{permissions} PEND. PERM."), Color::Yellow));
+        let hint = if app.can_switch_permission_request() {
+            " \u{2191}\u{2193} switch request"
+        } else {
+            ""
+        };
+        return Some((format!("{permissions} PEND. PERM.{hint}"), Color::Yellow));
     }
     let auth = mcp_needs_auth_count(app);
     if auth > 0 && should_show_startup_mcp_hint(app) {

@@ -108,7 +108,14 @@ pub(crate) fn start_new_session(
     } else {
         None
     };
-    conn.new_session(previous_session_id, app.cwd_raw.clone(), launch_settings)
+    let request_id = conn.new_session(previous_session_id, app.cwd_raw.clone(), launch_settings)?;
+    let label = if reason == SessionStartReason::NewSession {
+        "Starting new session..."
+    } else {
+        "Starting session..."
+    };
+    app.pending_command = Some(crate::app::state::PendingCommand::NewSession { request_id, label });
+    Ok(())
 }
 
 /// Start the first session after the startup picker closed without resuming one: it was
@@ -133,12 +140,13 @@ pub(crate) fn begin_resume_session(
     let operation_id = uuid::Uuid::new_v4().to_string();
     let launch_settings = session_launch_settings_for_reason(app, SessionStartReason::Resume);
     log_session_request(app, SessionStartReason::Resume, &launch_settings, Some(&session_id));
+    let fork = target_user_message_id.is_some();
     if let Some(target) = target_user_message_id {
         conn.resume_session_at(session_id.clone(), target, launch_settings, operation_id.clone())?;
     } else {
         conn.resume_session(session_id.clone(), launch_settings, operation_id.clone())?;
     }
-    app.set_pending_session_resume(session_id, operation_id);
+    app.set_pending_session_resume(session_id, operation_id, fork);
     app.show_session_overview = false;
     Ok(())
 }
@@ -149,7 +157,7 @@ pub(crate) fn begin_rewind(
     session_id: String,
     target_user_message_id: String,
     restore_mode: RewindRestoreMode,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     let launch_settings = session_launch_settings_for_reason(app, SessionStartReason::Rewind);
     log_session_request(app, SessionStartReason::Rewind, &launch_settings, Some(&session_id));
     conn.rewind(session_id, target_user_message_id, restore_mode, launch_settings)

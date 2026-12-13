@@ -20,7 +20,7 @@ pub(super) fn execute_selected_installed_overlay_action(app: &mut App) {
         return;
     }
 
-    execute_installed_plugin_action(app, overlay, action);
+    execute_installed_plugin_action(app, &overlay, action);
 }
 
 pub(crate) fn execute_confirmed_installed_plugin_action(
@@ -30,51 +30,18 @@ pub(crate) fn execute_confirmed_installed_plugin_action(
     let Some(overlay) = app.config.installed_plugin_actions_overlay().cloned() else {
         return;
     };
-    execute_installed_plugin_action(app, overlay, action);
+    execute_installed_plugin_action(app, &overlay, action);
 }
 
 pub(super) fn execute_installed_plugin_action(
     app: &mut App,
-    overlay: InstalledPluginActionOverlayState,
+    overlay: &InstalledPluginActionOverlayState,
     action: InstalledPluginActionKind,
 ) {
-    let (cwd_raw, args, status_message) = installed_action_command(app, &overlay, action);
+    let (cwd_raw, args, status_message) = installed_action_command(app, overlay, action);
 
-    if tokio::runtime::Handle::try_current().is_err() {
-        app.config.clear_overlay();
-        app.config.status_message = None;
-        app.config.last_error = Some("No runtime available for plugin action".to_owned());
-        return;
-    }
-
-    app.config.clear_overlay();
-    app.config.last_error = None;
-    app.config.status_message = Some(status_message);
-    app.plugins.loading = true;
-    app.plugins.last_inventory_refresh_at = None;
-    app.request_active_surface_repaint();
-    let event_tx = app.event_tx.clone();
-    let cwd_context = app.cwd_raw.clone();
-    let cached_claude_path = app.plugins.claude_path.clone();
-    tokio::task::spawn_local(async move {
-        match cli::run_cli_command_and_refresh(cwd_raw, cached_claude_path, args).await {
-            Ok((snapshot, claude_path)) => {
-                let message =
-                    installed_action_success_message(action, &overlay.title, &overlay.scope);
-                let _ = event_tx
-                    .send(ClientEvent::PluginsCliActionSucceeded {
-                        cwd_raw: cwd_context,
-                        result: PluginsCliActionSuccess { snapshot, message, claude_path },
-                    })
-                    .await;
-            }
-            Err(message) => {
-                let _ = event_tx
-                    .send(ClientEvent::PluginsCliActionFailed { cwd_raw: cwd_context, message })
-                    .await;
-            }
-        }
-    });
+    let message = installed_action_success_message(action, &overlay.title, &overlay.scope);
+    run_mutation(app, cwd_raw, args, status_message, message);
 }
 
 pub(super) fn execute_selected_plugin_install_action(app: &mut App) {
@@ -84,13 +51,6 @@ pub(super) fn execute_selected_plugin_install_action(app: &mut App) {
     let Some(action) = overlay.actions.get(overlay.selected_index).copied() else {
         return;
     };
-
-    if tokio::runtime::Handle::try_current().is_err() {
-        app.config.clear_overlay();
-        app.config.status_message = None;
-        app.config.last_error = Some("No runtime available for plugin action".to_owned());
-        return;
-    }
 
     let scope = action.scope();
     let args = vec![
@@ -110,34 +70,8 @@ pub(super) fn execute_selected_plugin_install_action(app: &mut App) {
         }
     };
 
-    app.config.clear_overlay();
-    app.config.last_error = None;
-    app.config.status_message = Some(status_message);
-    app.plugins.loading = true;
-    app.plugins.last_inventory_refresh_at = None;
-    app.request_active_surface_repaint();
-    let event_tx = app.event_tx.clone();
-    let cwd_raw = app.cwd_raw.clone();
-    let cwd_context = app.cwd_raw.clone();
-    let cached_claude_path = app.plugins.claude_path.clone();
-    tokio::task::spawn_local(async move {
-        match cli::run_cli_command_and_refresh(cwd_raw, cached_claude_path, args).await {
-            Ok((snapshot, claude_path)) => {
-                let message = plugin_install_success_message(action, &overlay.title);
-                let _ = event_tx
-                    .send(ClientEvent::PluginsCliActionSucceeded {
-                        cwd_raw: cwd_context,
-                        result: PluginsCliActionSuccess { snapshot, message, claude_path },
-                    })
-                    .await;
-            }
-            Err(message) => {
-                let _ = event_tx
-                    .send(ClientEvent::PluginsCliActionFailed { cwd_raw: cwd_context, message })
-                    .await;
-            }
-        }
-    });
+    let message = plugin_install_success_message(action, &overlay.title);
+    run_mutation(app, app.cwd_raw.clone(), args, status_message, message);
 }
 
 pub(super) fn execute_selected_marketplace_action(app: &mut App) {
@@ -153,58 +87,66 @@ pub(super) fn execute_selected_marketplace_action(app: &mut App) {
         return;
     }
 
-    execute_marketplace_action(app, overlay, action);
+    execute_marketplace_action(app, &overlay, action);
 }
 
 pub(crate) fn execute_confirmed_marketplace_action(app: &mut App, action: MarketplaceActionKind) {
     let Some(overlay) = app.config.marketplace_actions_overlay().cloned() else {
         return;
     };
-    execute_marketplace_action(app, overlay, action);
+    execute_marketplace_action(app, &overlay, action);
 }
 
 pub(super) fn execute_marketplace_action(
     app: &mut App,
-    overlay: MarketplaceActionsOverlayState,
+    overlay: &MarketplaceActionsOverlayState,
     action: MarketplaceActionKind,
+) {
+    let args = marketplace_action_command(overlay, action);
+    let status_message = marketplace_action_status_message(&overlay.title, action);
+
+    let message = marketplace_action_success_message(&overlay.title, action);
+    run_mutation(app, app.cwd_raw.clone(), args, status_message, message);
+}
+
+pub(super) fn run_mutation(
+    app: &mut App,
+    cwd_raw: String,
+    args: Vec<String>,
+    status: String,
+    message: String,
 ) {
     if tokio::runtime::Handle::try_current().is_err() {
         app.config.clear_overlay();
         app.config.status_message = None;
-        app.config.last_error = Some("No runtime available for marketplace action".to_owned());
+        app.config.last_error = Some("No runtime available for plugin action".into());
         return;
     }
-
-    let args = marketplace_action_command(&overlay, action);
-    let status_message = marketplace_action_status_message(&overlay.title, action);
-
+    let Some(request_id) = app.plugins.begin_mutation() else {
+        app.config
+            .set_overlay_error("Wait for the current plugin operation to finish, then retry.");
+        return;
+    };
     app.config.clear_overlay();
     app.config.last_error = None;
-    app.config.status_message = Some(status_message);
-    app.plugins.loading = true;
+    app.config.status_message = Some(status);
     app.plugins.last_inventory_refresh_at = None;
     app.request_active_surface_repaint();
-    let event_tx = app.event_tx.clone();
-    let cwd_raw = app.cwd_raw.clone();
-    let cwd_context = app.cwd_raw.clone();
-    let cached_claude_path = app.plugins.claude_path.clone();
+    let tx = app.event_tx.clone();
+    let directory = app.cwd_raw.clone();
+    let cached = app.plugins.claude_path.clone();
     tokio::task::spawn_local(async move {
-        match cli::run_cli_command_and_refresh(cwd_raw, cached_claude_path, args).await {
-            Ok((snapshot, claude_path)) => {
-                let message = marketplace_action_success_message(&overlay.title, action);
-                let _ = event_tx
-                    .send(ClientEvent::PluginsCliActionSucceeded {
-                        cwd_raw: cwd_context,
-                        result: PluginsCliActionSuccess { snapshot, message, claude_path },
-                    })
-                    .await;
-            }
+        let event = match cli::run_cli_command_and_refresh(cwd_raw, cached, args).await {
+            Ok((snapshot, claude_path)) => ClientEvent::PluginsCliActionSucceeded {
+                request_id,
+                cwd_raw: directory,
+                result: PluginsCliActionSuccess { snapshot, message, claude_path },
+            },
             Err(message) => {
-                let _ = event_tx
-                    .send(ClientEvent::PluginsCliActionFailed { cwd_raw: cwd_context, message })
-                    .await;
+                ClientEvent::PluginsCliActionFailed { request_id, cwd_raw: directory, message }
             }
-        }
+        };
+        let _ = tx.send(event).await;
     });
 }
 
@@ -221,27 +163,22 @@ pub(crate) fn apply_cli_action_success(app: &mut App, result: PluginsCliActionSu
 }
 
 pub(crate) fn apply_cli_action_failure(app: &mut App, message: String) {
-    app.plugins.loading = false;
-    app.plugins.pending_runtime_reload_success_message = None;
     app.config.status_message = None;
     app.config.last_error = Some(message);
 }
 
-pub(crate) fn apply_runtime_reload_success(app: &mut App) {
-    app.plugins.loading = false;
+pub(crate) fn apply_runtime_reload_success(app: &mut App, success_message: Option<String>) {
     app.plugins.last_error = None;
     app.config.last_error = None;
-    if let Some(message) = app.plugins.pending_runtime_reload_success_message.take() {
+    if let Some(message) = success_message {
         app.plugins.status_message = Some(message.clone());
         app.config.status_message = Some(message);
     }
 }
 
 pub(crate) fn apply_runtime_reload_failure(app: &mut App, message: &str) {
-    app.plugins.loading = false;
     app.plugins.status_message = None;
     app.plugins.last_error = Some(message.to_owned());
-    app.plugins.pending_runtime_reload_success_message = None;
     app.config.status_message = None;
     app.config.last_error = Some(format!("Failed to reload session plugins: {message}"));
 }
@@ -250,7 +187,6 @@ pub(crate) fn apply_runtime_reload_held(
     app: &mut App,
     impact: &crate::agent::types::RuntimeReloadCacheImpact,
 ) {
-    app.plugins.loading = false;
     app.plugins.last_error = None;
     let mut changes = Vec::new();
     changes.extend(impact.mcp_servers_added.iter().map(|name| format!("Add MCP server: {name}")));
@@ -268,8 +204,7 @@ pub(crate) fn apply_runtime_reload_held(
     if changes.is_empty() {
         changes.push("The session tool list would change".to_owned());
     }
-    let local =
-        app.plugins.pending_reload.as_ref().is_some_and(|operation| !operation.folders.is_empty());
+    let local = app.plugins.pending_reload().is_some_and(|operation| !operation.folders.is_empty());
     let status = if local {
         "No folders were added. The reload was held to preserve the prompt cache."
     } else {
@@ -294,10 +229,7 @@ pub(crate) fn apply_runtime_reload_held(
 }
 
 pub(crate) fn cancel_held_runtime_reload(app: &mut App) {
-    app.plugins.loading = false;
-    app.plugins.pending_runtime_reload_success_message = None;
-    let local =
-        app.plugins.pending_reload.take().is_some_and(|operation| !operation.folders.is_empty());
+    let local = app.plugins.take_reload().is_some_and(|operation| !operation.folders.is_empty());
     let status = if local {
         "Folder loading declined. The session kept its existing plugins."
     } else {
@@ -308,7 +240,6 @@ pub(crate) fn cancel_held_runtime_reload(app: &mut App) {
 }
 
 pub(crate) fn force_held_runtime_reload(app: &mut App) {
-    app.plugins.loading = true;
     app.plugins.status_message =
         Some("Reloading session plugins and rebuilding prompt cache...".to_owned());
     app.config.status_message =
@@ -316,31 +247,36 @@ pub(crate) fn force_held_runtime_reload(app: &mut App) {
     match crate::app::session::runtime::request_forced_runtime_reload(app) {
         crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {}
         crate::app::session::runtime::RuntimeReloadRequestOutcome::Unavailable => {
-            apply_runtime_reload_failure(
-                app,
-                "the session is unavailable; the held reload was not applied",
-            );
+            super::local::present_held_reload(app);
+            app.config.set_overlay_error("Session unavailable. Retry or decline the reload.");
         }
         crate::app::session::runtime::RuntimeReloadRequestOutcome::Failed => {
-            apply_runtime_reload_failure(
-                app,
-                "failed to request forced session runtime plugin reload",
-            );
+            super::local::present_held_reload(app);
+            app.config.set_overlay_error("Could not request the reload. Retry or decline.");
         }
     }
 }
 
 pub(super) fn start_runtime_reload(app: &mut App, success_message: String) {
-    app.plugins.loading = true;
+    if app.plugins.loading() {
+        return;
+    }
+    if app.plugins.pending_reload().is_some() {
+        super::local::present_held_reload(app);
+        return;
+    }
     app.plugins.status_message = Some("Reloading session plugins...".to_owned());
     app.plugins.last_error = None;
-    app.plugins.pending_runtime_reload_success_message = Some(success_message);
     app.config.last_error = None;
     app.config.status_message = Some("Reloading session plugins...".to_owned());
     match crate::app::session::runtime::request_runtime_reload(app) {
-        crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {}
+        crate::app::session::runtime::RuntimeReloadRequestOutcome::Requested => {
+            if let Some(request) = app.plugins.pending_reload_mut() {
+                request.success_message = Some(success_message);
+            }
+        }
         crate::app::session::runtime::RuntimeReloadRequestOutcome::Unavailable => {
-            apply_runtime_reload_success(app);
+            apply_runtime_reload_success(app, Some(success_message));
         }
         crate::app::session::runtime::RuntimeReloadRequestOutcome::Failed => {
             apply_runtime_reload_failure(app, "failed to request session runtime plugin reload");

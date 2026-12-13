@@ -85,6 +85,9 @@ pub(super) fn convert_account_info(account: types::AccountInfo) -> model::Accoun
 #[allow(clippy::too_many_lines)]
 pub(super) fn map_session_update(update: types::SessionUpdate) -> Option<model::SessionUpdate> {
     match update {
+        types::SessionUpdate::SessionIdChanged { conversation_id, new_session_id } => {
+            Some(model::SessionUpdate::SessionIdChanged { conversation_id, new_session_id })
+        }
         types::SessionUpdate::ConversationReset {
             new_conversation_id,
             trigger,
@@ -217,7 +220,7 @@ pub(super) fn map_session_update(update: types::SessionUpdate) -> Option<model::
         }
         types::SessionUpdate::SessionTitleUpdate { title } => {
             Some(model::SessionUpdate::SessionTitleUpdate(
-                crate::env::session_config::sanitize_session_title(&title),
+                title.as_deref().and_then(crate::env::session_config::sanitize_session_title),
             ))
         }
         types::SessionUpdate::RuntimeSessionStateUpdate { state } => {
@@ -956,7 +959,7 @@ mod tests {
                 })
             );
             let (mut app, mut commands) = app_with_connection();
-            app.status = crate::app::AppStatus::Running;
+            app.seed_status(crate::app::AppStatus::Running);
             admit_tool(
                 &mut app,
                 model::ToolCall::new("mapped-tool", "Inspect build")

@@ -113,8 +113,10 @@ fn assert_first_session(commands: &mut CommandReceiver) {
 
 fn connect(app: &mut App, commands: &mut CommandReceiver, session: &str, cwd: &std::path::Path) {
     let mut event = crate::app::test_support::session_connection(session, cwd);
-    let ClientEvent::Connected { resume, .. } = &mut event else { unreachable!() };
-    *resume = app.pending_session_resume.clone();
+    let ClientEvent::Connected { origin, .. } = &mut event else { unreachable!() };
+    if let Some(operation) = app.pending_session_resume() {
+        *origin = crate::agent::events::SessionOrigin::Resume(operation.clone());
+    }
     handle_client_event(app, event);
     crate::app::test_support::drain_session_refreshes(commands, session);
     assert!(app.startup.launch_completed());
@@ -227,7 +229,7 @@ fn failed_startup_listing_and_selection_keep_the_prompt_until_a_confirmed_retry(
             message: "Session unavailable".into(),
         },
     );
-    assert!(app.pending_session_resume.is_none());
+    assert!(app.pending_session_resume().is_none());
     assert!(!app.startup.launch_completed());
     maybe_submit_initial_prompt(&mut app);
     no_command(&mut commands);
@@ -268,11 +270,12 @@ fn retry_ignores_late_resume_outcomes_and_preserves_the_active_draft() {
     let success = |id: &str, source: &str| {
         let mut event =
             crate::app::test_support::session_replacement("destination", home.path(), vec![], None);
-        let ClientEvent::SessionReplaced { resume, .. } = &mut event else { unreachable!() };
-        *resume = Some(crate::agent::events::SessionResume {
-            session_id: source.into(),
-            operation_id: id.into(),
-        });
+        let ClientEvent::SessionReplaced { origin, .. } = &mut event else { unreachable!() };
+        *origin =
+            crate::agent::events::SessionOrigin::Resume(crate::agent::events::SessionResume {
+                session_id: source.into(),
+                operation_id: id.into(),
+            });
         event
     };
     let first = request(&mut app, &mut commands);
@@ -285,7 +288,11 @@ fn retry_ignores_late_resume_outcomes_and_preserves_the_active_draft() {
         failure(&first),
         success(&first, "B"),
         success(&retry, "other"),
-        ClientEvent::SlashCommandError { session_id: None, message: "unknown session".into() },
+        ClientEvent::SlashCommandError {
+            request_id: None,
+            session_id: None,
+            message: "unknown session".into(),
+        },
     ] {
         handle_client_event(&mut app, stale);
         assert_eq!(app.pending_resume_operation_id(), Some(retry.as_str()));
@@ -295,7 +302,7 @@ fn retry_ignores_late_resume_outcomes_and_preserves_the_active_draft() {
         no_command(&mut commands);
     }
     handle_client_event(&mut app, success(&retry, "B"));
-    assert!(app.pending_session_resume.is_none());
+    assert!(app.pending_session_resume().is_none());
     assert_eq!(app.session_runtime.session_id.as_ref().unwrap().as_str(), "destination");
 }
 
@@ -389,9 +396,11 @@ fn removing_an_inspected_session_discards_loaded_targets_and_rejects_its_late_re
         commands.try_recv().unwrap().command,
         BridgeCommand::GetRewindTargets { session_id: "inspected".into() }
     );
+    let request_id = crate::app::test_support::rewind_request(&app);
     handle_client_event(
         &mut app,
         ClientEvent::RewindTargetsReceived {
+            request_id,
             session_id: "inspected".into(),
             targets: vec![target()],
             error: None,
@@ -403,12 +412,14 @@ fn removing_an_inspected_session_discards_loaded_targets_and_rejects_its_late_re
     );
     listed(&mut app, &[]);
     assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::SessionPicker));
-    assert!(app.session_picker.turn_session_id.is_none());
+    assert!(app.sdk_inventory.rewind.picker_session().is_none());
     key(&mut app, KeyCode::Enter);
     no_command(&mut commands);
+    let request_id = crate::app::test_support::rewind_request(&app);
     handle_client_event(
         &mut app,
         ClientEvent::RewindTargetsReceived {
+            request_id,
             session_id: "inspected".into(),
             targets: vec![target()],
             error: None,
@@ -488,7 +499,7 @@ fn resumed_history_is_rendered_at_its_roles_without_confirmation_or_a_returning_
     for startup in [false, true] {
         let home = tempfile::tempdir().unwrap();
         let (mut app, mut commands) = super::connection_audit::fixture(home.path());
-        app.set_pending_session_resume("requested".into(), "attempt".into());
+        app.set_pending_session_resume("requested".into(), "attempt".into(), false);
         let mut event = if startup {
             let mut event = crate::app::test_support::session_connection("restored", home.path());
             let ClientEvent::Connected { history_updates, .. } = &mut event else { unreachable!() };
@@ -497,15 +508,17 @@ fn resumed_history_is_rendered_at_its_roles_without_confirmation_or_a_returning_
         } else {
             crate::app::test_support::session_replacement("restored", home.path(), history(), None)
         };
-        let (ClientEvent::Connected { resume, .. } | ClientEvent::SessionReplaced { resume, .. }) =
+        let (ClientEvent::Connected { origin, .. } | ClientEvent::SessionReplaced { origin, .. }) =
             &mut event
         else {
             unreachable!()
         };
-        *resume = app.pending_session_resume.clone();
+        *origin = crate::agent::events::SessionOrigin::Resume(
+            app.pending_session_resume().unwrap().clone(),
+        );
         handle_client_event(&mut app, event);
-        assert_eq!(app.status, AppStatus::Ready);
-        assert!(app.pending_session_resume.is_none());
+        assert_eq!(app.status(), AppStatus::Ready);
+        assert!(app.pending_session_resume().is_none());
         crate::app::test_support::drain_session_refreshes(&mut commands, "restored");
         assert_restored_history(&mut app);
         handle_client_event(

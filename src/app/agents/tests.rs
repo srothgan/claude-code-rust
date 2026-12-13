@@ -270,7 +270,7 @@ fn stop_is_sent_for_a_running_subagent_and_only_the_lifecycle_reports_it_stopped
 #[test]
 fn ctrl_c_closes_the_saved_agent_reader_without_stopping_or_submitting() {
     let (mut app, mut commands) = connected_app();
-    app.status = crate::app::AppStatus::Ready;
+    app.seed_status(crate::app::AppStatus::Ready);
     app.input.set_text("agents draft 界");
     lifecycle(&mut app, vec![completed("target")]);
     super::open(&mut app);
@@ -1030,7 +1030,7 @@ fn saturate(app: &App) -> Vec<BridgeCommand> {
     let mut admitted = Vec::new();
     for n in 0..4096 {
         let model = format!("capacity-fixture-{n}");
-        match conn.set_model(SESSION.into(), model.clone()) {
+        match conn.set_model(SESSION.into(), model.clone()).map(drop) {
             Ok(()) => admitted.push(BridgeCommand::SetModel { session_id: SESSION.into(), model }),
             Err(error) => {
                 assert!(error.to_string().contains("regular command queue is full"));
@@ -1078,7 +1078,7 @@ fn replace_session_with_new_worker(app: &mut App, commands: &mut CommandReceiver
     handle_client_event(
         app,
         ClientEvent::SessionReplaced {
-            resume: None,
+            origin: crate::agent::events::SessionOrigin::Uncorrelated,
             session_id: SessionId::new("replacement"),
             cwd: "/replacement".into(),
             current_model: model::CurrentModel::new("new", "new", "new").authoritative(true),

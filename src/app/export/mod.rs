@@ -76,14 +76,15 @@ fn begin_at(
         ensure_absent(path)?;
     }
     let request_id = uuid::Uuid::new_v4().to_string();
-    app.history_export = Some(Box::new(PendingExport {
-        request_id: request_id.clone(),
-        session_id: session_id.to_owned(),
-        destination,
-        updates: Vec::new(),
-        omitted_updates: 0,
-        unmapped_updates: 0,
-    }));
+    app.pending_command =
+        Some(crate::app::state::PendingCommand::Export(Box::new(PendingExport {
+            request_id: request_id.clone(),
+            session_id: session_id.to_owned(),
+            destination,
+            updates: Vec::new(),
+            omitted_updates: 0,
+            unmapped_updates: 0,
+        })));
     Ok(request_id)
 }
 
@@ -100,14 +101,15 @@ pub(crate) fn apply_chunk_with_writer(
 ) -> ExportProgress {
     let HistoryChunk { request_id, updates, last, omitted_updates, unmapped_updates, error } =
         chunk;
-    let Some(pending) = app.history_export.as_mut() else {
+    let Some(crate::app::state::PendingCommand::Export(pending)) = app.pending_command.as_mut()
+    else {
         return ExportProgress::Ignored;
     };
     if request_id.as_deref() != Some(pending.request_id.as_str()) {
         return ExportProgress::Ignored;
     }
     if let Some(error) = error {
-        app.history_export = None;
+        app.pending_command = None;
         return ExportProgress::Failed(error);
     }
     pending.updates.extend(updates);
@@ -116,7 +118,8 @@ pub(crate) fn apply_chunk_with_writer(
     if !last {
         return ExportProgress::Collecting;
     }
-    let Some(pending) = app.history_export.take() else {
+    let Some(crate::app::state::PendingCommand::Export(pending)) = app.pending_command.take()
+    else {
         return ExportProgress::Ignored;
     };
     let exported_at = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S %:z").to_string();
@@ -127,7 +130,7 @@ pub(crate) fn apply_chunk_with_writer(
         .map(|current| current.display_name_long.as_str())
         .filter(|name| !name.is_empty());
     let header = markdown::Header {
-        title: app.session_runtime.session_title.as_deref(),
+        title: app.active_session_custom_title(),
         session_id: &pending.session_id,
         cwd: &app.cwd_raw,
         model: model_name,

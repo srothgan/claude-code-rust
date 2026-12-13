@@ -173,7 +173,7 @@ pub(crate) fn welcome_lifecycle_app(
 ) -> (super::App, super::HistoryOutputId) {
     use super::{App, AppStatus, ChatMessage, HistoryOutputId, MessageBlock};
     let mut app = App::test_default();
-    app.status = if ready { AppStatus::Ready } else { AppStatus::Connecting };
+    app.seed_status(if ready { AppStatus::Ready } else { AppStatus::Connecting });
     app.terminal_lifecycle = super::TerminalLifecycleState::Running(super::SurfaceMode::Chat);
     app.chat_render.observe_terminal_size(120, 34);
     if ready {
@@ -247,7 +247,7 @@ pub(crate) fn session_connection(
     directory: &std::path::Path,
 ) -> crate::agent::events::ClientEvent {
     crate::agent::events::ClientEvent::Connected {
-        resume: None,
+        origin: crate::agent::events::SessionOrigin::Uncorrelated,
         session_id: session.into(),
         cwd: directory.to_string_lossy().into_owned(),
         current_model: model::CurrentModel::new("fixture-model", "fixture-model", "Fixture model")
@@ -268,7 +268,7 @@ pub(crate) fn session_replacement(
     restored_input: Option<&str>,
 ) -> crate::agent::events::ClientEvent {
     crate::agent::events::ClientEvent::SessionReplaced {
-        resume: None,
+        origin: crate::agent::events::SessionOrigin::Uncorrelated,
         session_id: session.into(),
         cwd: directory.to_string_lossy().into_owned(),
         current_model: model::CurrentModel::new("fixture-model", "fixture-model", "Fixture model")
@@ -305,7 +305,7 @@ pub(crate) fn expect_session_prompt(
     pastes: &[String],
 ) -> String {
     use crate::agent::wire::BridgeCommand;
-    let BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes } =
+    let BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes, .. } =
         rx.try_recv().expect("explicit prompt").command
     else {
         panic!("expected Prompt");
@@ -387,5 +387,34 @@ pub(crate) fn start_prompt(app: &mut super::App, uuid: &str) {
             message_uuid: uuid.to_owned(),
             source: crate::agent::types::UserMessageStartSource::CommandLifecycle,
         },
+    );
+}
+
+pub(crate) fn rewind_request(app: &super::App) -> String {
+    match &app.sdk_inventory.rewind {
+        crate::app::state::RewindInventory::Loading { request_id, .. } => request_id.clone(),
+        _ => "obsolete".to_owned(),
+    }
+}
+
+pub(crate) fn command_request(app: &super::App) -> String {
+    use crate::app::state::PendingCommand;
+    match &app.pending_command {
+        Some(
+            PendingCommand::Control { request_id, .. }
+            | PendingCommand::Reload { request_id }
+            | PendingCommand::Rewind { request_id, .. }
+            | PendingCommand::NewSession { request_id, .. },
+        ) => request_id.clone(),
+        _ => panic!("missing pending command"),
+    }
+}
+
+pub(crate) fn acknowledge_control(app: &mut super::App) {
+    let request_id = command_request(app);
+    let session_id = app.session_runtime.session_id.as_ref().unwrap().to_string();
+    crate::app::handle_client_event(
+        app,
+        crate::agent::events::ClientEvent::ControlSettled { session_id, request_id },
     );
 }

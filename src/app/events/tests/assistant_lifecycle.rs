@@ -13,7 +13,7 @@ fn connected_app() -> (App, CommandReceiver) {
     let (connection, receiver) = crate::agent::client::AgentConnection::test_channel();
     app.session_runtime.conn = Some(Rc::new(connection));
     app.session_runtime.session_id = Some(model::SessionId::new("test-session"));
-    app.status = AppStatus::Ready;
+    app.seed_status(AppStatus::Ready);
     (app, receiver)
 }
 
@@ -23,7 +23,7 @@ fn submit(app: &mut App, receiver: &mut CommandReceiver, source: &str) -> String
     let mut uuid = None;
     while let Ok(envelope) = receiver.try_recv() {
         match envelope.command {
-            BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes } => {
+            BridgeCommand::Prompt { session_id, message_uuid, chunks, inline_pastes, .. } => {
                 assert!(uuid.is_none());
                 assert_eq!(session_id, "test-session");
                 assert!(inline_pastes.is_empty());
@@ -287,10 +287,12 @@ fn a_complete_live_reply_without_a_stream_start_cannot_extend_committed_history(
         assert_eq!(app.transcript.messages()[previous].id, previous_id);
         assert_eq!(first_block_text(&app.transcript.messages()[previous]), "Finished answer");
         assert_eq!(app.transcript.messages()[previous].blocks.len(), 1);
-        assert_eq!(app.status, if running { AppStatus::Running } else { AppStatus::Ready });
+        // The reply owns execution until its terminal result even without an SDK activity signal.
+        assert_eq!(app.status(), AppStatus::Running);
+        assert!(app.can_cancel_turn());
         assert_eq!(app.turn.activity.is_some(), running);
         handle_client_event(&mut app, turn_complete(None));
-        assert_eq!(app.status, AppStatus::Ready);
+        assert_eq!(app.status(), AppStatus::Ready);
         assert_eq!(first_block_text(&app.transcript.messages()[previous]), "Finished answer");
         while let Ok(envelope) = receiver.try_recv() {
             assert!(
@@ -457,7 +459,7 @@ fn repeated_rate_limit_failures_render_in_their_submitted_replies() {
             app.input.set_text("editable next draft");
             let draft = app.input.snapshot();
             fail_turn(&mut app, TurnErrorClass::PlanLimit, cause);
-            assert_eq!(app.status, AppStatus::Ready);
+            assert_eq!(app.status(), AppStatus::Ready);
             assert!(app.composer_access().can_edit());
             assert!(app.composer_access().can_submit());
             replies.push((owner, app.transcript.messages()[owner].id, cause));
@@ -516,7 +518,7 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
             terminal_reason: None,
         },
     );
-    assert_eq!(app.status, AppStatus::Error);
+    assert_eq!(app.status(), AppStatus::Error);
     assert_eq!(app.transcript.messages()[owner].id, owner_id);
     assert_eq!(app.lookup_tool_call("timeout-tool").unwrap().0, owner);
     let [MessageBlock::Text(partial), MessageBlock::ToolCall(tool), MessageBlock::Notice(notice)] =
@@ -560,7 +562,7 @@ fn assert_timeout_preserves_its_tool_and_cannot_be_unlocked_by_liveness() {
         &mut app,
         model::SessionUpdate::RuntimeSessionStateUpdate(model::RuntimeSessionState::Running),
     );
-    assert_eq!(app.status, AppStatus::Error);
+    assert_eq!(app.status(), AppStatus::Error);
     crate::app::input::submit::submit_input(&mut app);
     assert_eq!(app.input.text(), "Unsent recovery draft");
     assert!(receiver.try_recv().is_err(), "ordinary timeout cannot fabricate a retry Prompt");
@@ -688,7 +690,7 @@ fn turn_failures_preserve_owned_output_draft_and_class_specific_recovery() {
                         Some(crate::support::error::AppError::AuthRequired)
                     ));
                 } else {
-                    assert_eq!(app.status, AppStatus::Error);
+                    assert_eq!(app.status(), AppStatus::Error);
                     assert!(!app.shutdown_requested());
                 }
             }

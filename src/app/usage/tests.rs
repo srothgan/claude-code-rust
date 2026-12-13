@@ -18,7 +18,8 @@ fn sdk_behavior_keys_keep_their_own_attribution_during_conversion() {
         panic!("usage snapshot")
     };
     let mut app = App::test_default();
-    super::apply_structured_sdk_result(&mut app, Some(snapshot), None);
+    let snapshot = super::map_structured_sdk_snapshot(snapshot);
+    super::apply_refresh_success(&mut app, snapshot);
     let activity = app
         .usage
         .snapshot

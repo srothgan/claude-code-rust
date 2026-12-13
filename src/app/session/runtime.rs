@@ -16,22 +16,8 @@ pub(crate) fn request_runtime_reload(app: &mut App) -> RuntimeReloadRequestOutco
 }
 
 pub(crate) fn request_forced_runtime_reload(app: &mut App) -> RuntimeReloadRequestOutcome {
-    if app.plugins.pending_reload.as_ref().is_some_and(|operation| {
-        !operation.held
-            || app
-                .session_runtime
-                .session_id
-                .as_ref()
-                .is_none_or(|id| id.to_string() != operation.session_id)
-    }) {
-        return RuntimeReloadRequestOutcome::Failed;
-    }
-    let folders = app
-        .plugins
-        .pending_reload
-        .as_ref()
-        .map(|operation| operation.folders.clone())
-        .unwrap_or_default();
+    let folders =
+        app.plugins.pending_reload().map(|operation| operation.folders.clone()).unwrap_or_default();
     request_plugin_folders(app, folders, true)
 }
 
@@ -46,17 +32,16 @@ pub(crate) fn request_plugin_folders(
     let Some(ref sid) = app.session_runtime.session_id else {
         return RuntimeReloadRequestOutcome::Unavailable;
     };
+    if !app.plugins.can_reload(sid.as_str(), force) {
+        return RuntimeReloadRequestOutcome::Failed;
+    }
     let session_id = sid.to_string();
     let request_id = uuid::Uuid::new_v4().to_string();
     match conn.reload_plugins(session_id.clone(), force, folders.clone(), Some(request_id.clone()))
     {
         Ok(()) => {
-            app.plugins.pending_reload = Some(crate::app::plugins::PendingPluginReload {
-                session_id: session_id.clone(),
-                request_id,
-                folders,
-                held: false,
-            });
+            app.plugins.begin_reload(session_id.clone(), request_id, folders);
+            app.mcp.observe_reload_request();
             tracing::debug!(
                 target: crate::logging::targets::APP_SESSION,
                 event_name = "runtime_reload_requested",
@@ -87,9 +72,9 @@ pub(crate) fn request_context_usage_refresh(app: &mut App) {
 }
 
 fn request_context_usage_refresh_at(app: &mut App, now: Instant) {
-    if app.session_runtime.session_usage.context_usage_in_flight {
+    if let Some(pending) = &mut app.session_runtime.session_usage.pending {
+        pending.refresh_again = true;
         app.session_runtime.session_usage.context_usage_last_requested_at = Some(now);
-        app.session_runtime.session_usage.context_usage_refresh_pending = true;
         return;
     }
 
@@ -104,18 +89,19 @@ fn request_context_usage_refresh_at(app: &mut App, now: Instant) {
 
     let session_id = sid.to_string();
     app.session_runtime.session_usage.context_usage_last_requested_at = Some(now);
-    app.session_runtime.session_usage.context_usage_in_flight = true;
-    app.session_runtime.session_usage.context_usage_refresh_pending = false;
     match conn.get_context_usage(session_id.clone()) {
-        Ok(()) => tracing::debug!(
-            target: crate::logging::targets::APP_SESSION,
-            event_name = "context_usage_requested",
-            message = "session context usage requested",
-            outcome = "start",
-            session_id = %session_id,
-        ),
+        Ok(id) => {
+            app.session_runtime.session_usage.pending =
+                Some(crate::app::state::ContextRequest { id, refresh_again: false });
+            tracing::debug!(
+                target: crate::logging::targets::APP_SESSION,
+                event_name = "context_usage_requested",
+                message = "session context usage requested",
+                outcome = "start",
+                session_id = %session_id,
+            );
+        }
         Err(error) => {
-            app.session_runtime.session_usage.context_usage_in_flight = false;
             tracing::warn!(
                 target: crate::logging::targets::APP_SESSION,
                 event_name = "context_usage_request_failed",
@@ -136,7 +122,7 @@ pub(crate) fn tick_context_usage_refresh(app: &mut App, now: Instant) {
         clear_context_usage_refresh_state(app);
         return;
     }
-    if app.session_runtime.session_usage.context_usage_in_flight {
+    if app.session_runtime.session_usage.pending.is_some() {
         return;
     }
 
@@ -182,19 +168,23 @@ pub(crate) fn request_status_snapshot_refresh(app: &mut App) {
     }
 }
 
-pub(crate) fn apply_context_usage_snapshot(app: &mut App, percentage: Option<u8>) {
-    app.session_runtime.session_usage.context_usage_percent = percentage;
-    app.session_runtime.session_usage.context_usage_in_flight = false;
-    let refresh_pending =
-        std::mem::take(&mut app.session_runtime.session_usage.context_usage_refresh_pending);
-    if refresh_pending {
+pub(crate) fn apply_context_usage_snapshot(
+    app: &mut App,
+    request_id: &str,
+    percentage: Option<u8>,
+) {
+    let usage = &mut app.session_runtime.session_usage;
+    let Some(pending) = usage.pending.take_if(|request| request.id == request_id) else {
+        return;
+    };
+    usage.context_usage_percent = percentage;
+    if pending.refresh_again {
         request_context_usage_refresh(app);
     }
 }
 
 fn clear_context_usage_refresh_state(app: &mut App) {
-    app.session_runtime.session_usage.context_usage_in_flight = false;
-    app.session_runtime.session_usage.context_usage_refresh_pending = false;
+    app.session_runtime.session_usage.pending = None;
     app.session_runtime.session_usage.context_usage_last_requested_at = None;
 }
 
@@ -249,12 +239,12 @@ mod tests {
             ));
             let id = reload_request(&mut usable, false, &[]);
             complete_reload(&mut app, "session-1", &id);
-            assert!(app.plugins.pending_reload.is_none());
+            assert!(app.plugins.pending_reload().is_none());
         }
         let (mut app, commands) = app_with_connection();
         drop(commands);
         assert!(matches!(request_runtime_reload(&mut app), RuntimeReloadRequestOutcome::Failed));
-        assert!(app.plugins.pending_reload.is_none());
+        assert!(app.plugins.pending_reload().is_none());
     }
 
     #[test]
@@ -262,7 +252,7 @@ mod tests {
         for explicit in [false, true] {
             let (mut app, mut commands) = app_with_connection();
             active_phase(&mut app, crate::agent::model::AgentActivityPhase::Thinking);
-            context_result(&mut app, "session-1", Some(17));
+            app.session_runtime.session_usage.context_usage_percent = Some(17);
             request_context_usage_refresh(&mut app);
             expect_context_usage_command(&mut commands);
             for _ in 0..3 {
@@ -333,7 +323,7 @@ mod tests {
             // Turn completion legitimately asks for a final snapshot.
             expect_context_usage_command(&mut commands);
             context_result(&mut app, "session-1", Some(54));
-            assert_eq!(app.status, AppStatus::Ready);
+            assert_eq!(app.status(), AppStatus::Ready);
             tick_context_usage_refresh(&mut app, start + Duration::from_secs(30));
             assert!(commands.try_recv().is_err());
             request_context_usage_refresh_at(&mut app, start + Duration::from_secs(30));
@@ -354,6 +344,13 @@ mod tests {
         crate::app::handle_client_event(
             app,
             crate::agent::events::ClientEvent::ContextUsageReceived {
+                request_id: app
+                    .session_runtime
+                    .session_usage
+                    .pending
+                    .as_ref()
+                    .map(|request| request.id.clone())
+                    .unwrap_or_default(),
                 session_id: session.into(),
                 percentage,
             },
@@ -371,7 +368,7 @@ mod tests {
         );
         assert!(app.is_agent_turn_active());
         assert_eq!(
-            app.status,
+            app.status(),
             if phase == crate::agent::model::AgentActivityPhase::Thinking {
                 AppStatus::Thinking
             } else {
@@ -463,7 +460,7 @@ mod tests {
         hold_reload(&mut app, "other-session", &first);
         complete_reload(&mut app, "session-1", "wrong-id");
         assert!(app.config.confirmation_overlay().is_none());
-        assert_eq!(app.plugins.pending_reload.as_ref().unwrap().request_id, first);
+        assert_eq!(app.plugins.pending_reload().unwrap().request_id, first);
         assert_eq!(app.plugins.session_plugins, installed);
         let current = if force {
             hold_reload(&mut app, "session-1", &first);
@@ -482,16 +479,16 @@ mod tests {
                     message: "stale failure".into(),
                 },
             );
-            assert_eq!(app.plugins.pending_reload.as_ref().unwrap().request_id, second);
+            assert_eq!(app.plugins.pending_reload().unwrap().request_id, second);
             assert!(app.plugins.last_error.is_none());
             second
         } else {
             first
         };
         complete_reload(&mut app, "other-session", &current);
-        assert_eq!(app.plugins.pending_reload.as_ref().unwrap().request_id, current);
+        assert_eq!(app.plugins.pending_reload().unwrap().request_id, current);
         complete_reload(&mut app, "session-1", &current);
-        assert!(app.plugins.pending_reload.is_none());
+        assert!(app.plugins.pending_reload().is_none());
         assert_eq!(
             app.plugins.session_plugins, installed,
             "completion must not fabricate inventory"
@@ -520,7 +517,7 @@ mod tests {
             active_phase(&mut app, crate::agent::model::AgentActivityPhase::Thinking);
             app.input.set_text("unsent refresh draft");
             app.input.set_cursor(0, 6);
-            context_result(&mut app, "session-1", Some(37));
+            app.session_runtime.session_usage.context_usage_percent = Some(37);
             drop(commands);
             let start = Instant::now();
             request_context_usage_refresh_at(&mut app, start);

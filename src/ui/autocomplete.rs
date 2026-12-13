@@ -489,9 +489,11 @@ mod tests {
         let pending = paint_hints(&app, &mut terminal);
         assert!(pending.iter().any(|r| r.contains("Loading") && r.contains("messages")));
         assert!(pending.iter().all(|r| !r.contains("> ")));
+        let request_id = crate::app::test_support::rewind_request(&app);
         crate::app::handle_client_event(
             &mut app,
             crate::agent::events::ClientEvent::RewindTargetsReceived {
+                request_id,
                 session_id: "session-1".into(),
                 targets: vec![crate::agent::model::RewindTarget {
                     uuid: "target-current".into(),
@@ -554,7 +556,7 @@ mod tests {
         }
         let mut app = App::test_default();
         app.cwd_raw = directory.path().to_string_lossy().into_owned();
-        app.status = crate::app::AppStatus::Ready;
+        app.seed_status(crate::app::AppStatus::Ready);
         file_index::restart(&mut app);
         app.input.set_text("open @rs keep suffix");
         app.input.set_cursor(0, 8);

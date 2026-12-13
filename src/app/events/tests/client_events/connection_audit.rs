@@ -239,19 +239,27 @@ async fn connection_on_usage_tab_requests_and_applies_structured_usage_for_its_s
         app.surface_mode = SurfaceMode::Fullscreen(FullscreenView::Config);
         app.config.active_tab = crate::app::ConfigTab::Usage;
         handle_client_event(&mut app, connection("usage-authority", home.path()));
-        let mut requested = false;
+        let mut requested = None;
         while let Ok(envelope) = commands.try_recv() {
-            if let BridgeCommand::GetUsage { session_id } = envelope.command { assert_eq!(session_id, "usage-authority"); requested = true; }
+            if let BridgeCommand::GetUsage { session_id } = envelope.command {
+                assert_eq!(session_id, "usage-authority");
+                requested = envelope.request_id;
+            }
         }
-        assert!(requested, "connected Usage view must request bridge-owned usage");
+        let request_id = requested.expect("connected Usage view must request bridge-owned usage");
         let snapshot = serde_json::from_value(json!({"subscription_type":"Fixture Team","rate_limits_available":true,"five_hour":{"utilization":27.0,"resets_at":null},"seven_day":{"utilization":73.0,"resets_at":null}})).unwrap();
-        handle_client_event(&mut app, ClientEvent::StructuredUsageReceived { session_id: "usage-authority".into(), snapshot: Some(snapshot), error: None });
+        handle_client_event(&mut app, ClientEvent::StructuredUsageReceived {
+            request_id,
+            session_id: "usage-authority".into(),
+            snapshot: Some(snapshot),
+            error: None,
+        });
         let usage = app.usage.snapshot.as_ref().expect("received usage");
         assert_eq!(usage.source, UsageSourceKind::Sdk);
         assert_eq!(usage.subscription_type.as_deref(), Some("Fixture Team"));
         assert!((usage.five_hour.as_ref().unwrap().utilization - 27.0).abs() < 0.001);
         assert!((usage.seven_day.as_ref().unwrap().utilization - 73.0).abs() < 0.001);
-        assert!(!app.usage.in_flight);
+        assert!(app.usage.pending.is_none());
     })).await;
 }
 
