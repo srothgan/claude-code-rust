@@ -354,10 +354,7 @@ fs.writeSync(1, JSON.stringify({argv: process.argv.slice(1), diagnostics: proces
 fs.writeSync(2, 'separate-stderr');
 process.exit(0);
 ").unwrap();
-        let launcher = BridgeLauncher {
-            runtime_path: which::which("node").unwrap(),
-            script_path: script.clone(),
-        };
+        let launcher = BridgeLauncher::for_node_fixture(script.clone());
         let mut command = launcher.command(enabled);
         command.env(
             "NODE_OPTIONS",
@@ -423,11 +420,10 @@ process.stdin.on('end', () => fs.writeSync(1, JSON.stringify({event:'stdin_close
 process.stdin.resume();
 setInterval(() => {}, 1000);
 ").unwrap();
-    let runtime = which::which("node").unwrap();
-    let launcher = BridgeLauncher { runtime_path: runtime.clone(), script_path: script };
+    let launcher = BridgeLauncher::for_node_fixture(script);
     let mut child = launcher.command(false).env_remove("NODE_OPTIONS").spawn().unwrap();
     let pid = child.id().unwrap();
-    let mut probe = OwnedProcessProbe { runtime, pid: Some(pid) };
+    let mut probe = OwnedProcessProbe { runtime: launcher.runtime_path, pid: Some(pid) };
     let mut output = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     tokio::time::timeout(Duration::from_secs(10), output.read_line(&mut line))

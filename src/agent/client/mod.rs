@@ -1169,10 +1169,9 @@ mod tests {
         let directory = tempfile::tempdir().expect("fixture directory");
         let script = directory.path().join("open-stdout.cjs");
         std::fs::write(&script, "setInterval(() => {}, 1000);\n").expect("write fixture");
-        let mut bridge = super::BridgeClient::spawn(&crate::agent::bridge::BridgeLauncher {
-            runtime_path: "node".into(),
-            script_path: script,
-        })
+        let mut bridge = super::BridgeClient::spawn(
+            &crate::agent::bridge::BridgeLauncher::for_node_fixture(script),
+        )
         .expect("spawn fixture");
         // Exercise the real writer and receive monitor with a controllable pipe.
         // Closing fd 0 in a Node child is insufficient on Windows, where another
@@ -1233,10 +1232,7 @@ mod tests {
             "process.stderr.write('x'.repeat(1 << 20), () => process.exit(0));\n",
         )
         .expect("write script");
-        let launcher = crate::agent::bridge::BridgeLauncher {
-            runtime_path: "node".into(),
-            script_path: script,
-        };
+        let launcher = crate::agent::bridge::BridgeLauncher::for_node_fixture(script);
 
         let client = super::BridgeClient::spawn(&launcher).expect("spawn noisy bridge");
         let status = tokio::time::timeout(Duration::from_secs(20), client.wait())
