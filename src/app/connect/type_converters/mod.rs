@@ -882,7 +882,7 @@ mod tests {
         for (display, expected_display, expected_id) in [
             (serde_json::Value::Null, None, "permit-build"),
             (
-                serde_json::json!({"title":"  ","display_name":"\t","description":"\n"}),
+                serde_json::json!({"title":"  ","display_name":"\t","description":"tmp.md"}),
                 None,
                 "permit-build",
             ),
@@ -902,7 +902,6 @@ mod tests {
                     model::PermissionDisplay::new()
                         .title(Some("  Build approval  ".into()))
                         .display_name(Some(" Build action ".into()))
-                        .description(Some(" Changes outputs ".into()))
                         .default_to_no(true)
                         .suppress_always_allow_rule(true),
                 ),

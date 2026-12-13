@@ -519,7 +519,6 @@ export interface PermissionDisplay {
   auto_mode_unchecked?: { tool_name: string; input: Json };
   title?: string;
   display_name?: string;
-  description?: string;
   default_to_no?: boolean;
   suppress_always_allow_rule?: boolean;
 }

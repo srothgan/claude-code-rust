@@ -22,7 +22,7 @@ When the user selects a target, the bridge reloads the history, checks the selec
 
 The bridge resolves the grants offered for each permission request once. The option description and the SDK response use the same rules and destinations. With no suggestions, “Always allow” covers every use of that tool in `localSettings`. When automatic review is unavailable, the bridge offers approval for one call or denial.
 
-The chat terminal keeps the selected answer beside the composer while the transcript scrolls. Enter confirms only the current request and answer after the complete confirmation has reached the terminal. Keys captured before that frame cannot approve it. A changed answer, replacement, lost focus, resize or failed write requires a fresh presentation. If the details cannot fit, enlarge the terminal or use Escape to decline. An idle question can skip an empty answer, but a selection or note must have been shown before submission.
+Permission choices and the selected grant's scope appear in the tool card. If you scroll away, return to the card before pressing Enter. Questions and model switches show the selected answer beside the composer. Enter confirms only the current request and answer after the terminal has displayed them. Keys captured before that frame cannot approve it. A changed answer, replacement, lost focus, resize or failed write requires a fresh presentation. If the details cannot fit, enlarge the terminal or use Escape to decline. An idle question can skip an empty answer, but a selection or note must have been shown before submission.
 
 ## MCP elicitation ownership
 

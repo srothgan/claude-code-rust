@@ -175,6 +175,56 @@ fn pending_choice(
 }
 
 #[test]
+fn permission_choices_appear_only_in_the_inline_controls() {
+    use crate::app::test_support::{assert_pending, permission_options, press};
+    use crossterm::event::KeyCode;
+    let mut f = SessionFixture::new(92, 24);
+    let mut options = permission_options("write");
+    options.insert(
+        1,
+        crate::agent::model::PermissionOption::new(
+            "session",
+            "Allow for session",
+            crate::agent::model::PermissionOptionKind::AllowSession,
+        ),
+    );
+    let mut request = pending_choice(&mut f, "write", options, None);
+    let choices = ["write once", "Allow for session", "write always", "write deny"];
+    for selected in choices {
+        f.settle();
+        let screen = f.live().join("\n");
+        let controls = screen.lines().find(|line| line.contains("▸")).expect("selected option");
+        let selection = controls.split_once('▸').unwrap().1.split('·').next().unwrap();
+        assert!(selection.contains(selected), "{screen}");
+        for choice in choices {
+            assert_eq!(screen.matches(choice).count(), 1, "{screen}");
+        }
+        assert!(screen.contains("enter confirm") && screen.contains("esc reject"), "{screen}");
+        assert!(!screen.contains("Enter ·"), "{screen}");
+        assert_pending(&mut request);
+        press(&mut f.app, KeyCode::Right);
+    }
+}
+
+#[test]
+fn permission_can_be_confirmed_below_a_clipped_tool_preview() {
+    use crate::app::test_support::{assert_permission_response, permission_options, press};
+    let mut f = SessionFixture::new(72, 12);
+    let mut request = pending_choice(&mut f, "preview", permission_options("preview"), None);
+    f.app.mutate_tool_call("preview", |tool| {
+        tool.content = vec![crate::agent::model::ToolCallContent::from(format!(
+            "PREVIEW_START\n{}", "more\n".repeat(12)
+        ))];
+        Some(())
+    });
+    f.settle();
+    let screen = f.live().join("\n");
+    assert!(screen.contains("preview once") && !screen.contains("PREVIEW_START"), "{screen}");
+    press(&mut f.app, crossterm::event::KeyCode::Enter);
+    assert_permission_response(&mut request, "preview-once");
+}
+
+#[test]
 fn permission_requires_fresh_input_after_change_failure_and_clipping() {
     use crate::app::input::clock::EventTime;
     use crate::app::test_support::{
@@ -203,7 +253,7 @@ fn permission_requires_fresh_input_after_change_failure_and_clipping() {
     press(&mut f.app, KeyCode::Enter);
     assert_pending(&mut request);
     f.resize(20, 2);
-    assert!(f.io.screen_rows().join("").contains("Resize"));
+    assert!(!f.io.screen_rows().join("").contains("build always"));
     clock.at(4);
     press(&mut f.app, KeyCode::Enter);
     assert_pending(&mut request);
@@ -221,6 +271,10 @@ fn permission_requires_fresh_input_after_change_failure_and_clipping() {
     f.settle();
     assert_pending(&mut request);
     assert!(f.app.chat_render.viewport.is_reading());
+    assert!(!f.live().join("").contains("build always"));
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut request);
+    f.follow();
     let rows = f.io.screen_rows().join(" ");
     for part in ["projectSettings", "Bash(git", "Read(/owned/shared/**)", "build always"] {
         assert!(rows.contains(part), "{part} missing from {rows}");
@@ -255,10 +309,13 @@ fn unchecked_permission_and_followup_question_need_separate_visible_answers() {
     let mut permission = pending_choice(&mut f, "ask", options, Some(display));
     press(&mut f.app, KeyCode::Left);
     f.settle();
-    let rows = f.io.screen_rows().join("").replace(' ', "");
+    press(&mut f.app, KeyCode::Enter);
+    assert_pending(&mut permission);
+    f.resize(34, 24);
+    let rows = f.io.screen_rows().join("").replace([' ', '│', '└', '─'], "");
     for part in [
         "Automaticreviewunavailable",
-        "Onlythiscall",
+        "onlytothiscall",
         "AskUserQuestion",
         "Deploytostaging?",
         "askonce",

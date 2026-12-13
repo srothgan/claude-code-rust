@@ -39,6 +39,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+pub(crate) use standard::permission_visible;
+
 // Re-export submodule items used by tests.
 #[cfg(test)]
 use errors::render_failed_tool_text_content;

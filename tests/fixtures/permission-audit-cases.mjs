@@ -115,6 +115,7 @@ export async function runPermissionAudit({
     const begin = events.length;
     const pending = options.canUseTool("Bash", input, {
       toolUseID: toolId,
+      ...(mode === "outcomes" ? { description: input.command } : {}),
       ...(mode === "unchecked" ? { autoModeUnchecked: true } : {}),
       signal: controller.signal,
       suggestions: row.suggestions,

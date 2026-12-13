@@ -121,13 +121,7 @@ impl ToolBodyCursor {
         if control.cancelled() {
             return Poll::Ready(Vec::new());
         }
-        let prefix = if tc.is_execute_tool() {
-            EXECUTE_BODY_INDENT_WIDTH
-        } else {
-            STANDARD_BODY_PREFIX_WIDTH
-        };
-        let Poll::Ready(content) = self.content.poll(tc, width.saturating_sub(prefix), control)
-        else {
+        let Poll::Ready(content) = self.content.poll(tc, body_width(tc, width), control) else {
             return Poll::Pending;
         };
         let mut lines = Vec::new();
@@ -178,6 +172,44 @@ pub(super) fn tool_call_has_body(tc: &ToolCallInfo) -> bool {
                 || matches!(tc.status, model::ToolCallStatus::InProgress)))
 }
 
+fn body_width(tc: &ToolCallInfo, width: u16) -> u16 {
+    width.saturating_sub(if tc.is_execute_tool() {
+        EXECUTE_BODY_INDENT_WIDTH
+    } else {
+        STANDARD_BODY_PREFIX_WIDTH
+    })
+}
+
+fn permission_rows(
+    tc: &ToolCallInfo,
+    perm: &crate::app::InlinePermission,
+    content_width: u16,
+    control: &LayoutControl<'_>,
+) -> Vec<Line<'static>> {
+    crate::ui::wrap::wrap_lines_with_control(
+        &render_permission_lines(tc, perm),
+        content_width,
+        control,
+    )
+}
+
+/// When the top of a long preview scrolls away, the permission controls at
+/// the bottom can still be fully visible. Count them using the same wrapping.
+pub(crate) fn permission_visible(
+    tc: &ToolCallInfo,
+    width: u16,
+    clipped_tail: Option<usize>,
+) -> bool {
+    let content_width = body_width(tc, width);
+    if content_width < 2 {
+        return false;
+    }
+    let Some(visible) = clipped_tail else { return true };
+    let Some(perm) = tc.pending_permission.as_ref() else { return false };
+    let rows = permission_rows(tc, perm, content_width, &LayoutControl::uninterrupted());
+    visible >= rows.len()
+}
+
 /// Render the body (everything after the title line) of a tool call.
 fn finish_standard_body(
     tc: &ToolCallInfo,
@@ -189,9 +221,7 @@ fn finish_standard_body(
     let pipe_style = Style::default().fg(theme::DIM);
 
     let is_execute = tc.is_execute_tool();
-    let prefix_width =
-        if is_execute { EXECUTE_BODY_INDENT_WIDTH } else { STANDARD_BODY_PREFIX_WIDTH };
-    let content_width = width.saturating_sub(prefix_width);
+    let content_width = body_width(tc, width);
     if tc.output_was_staged() {
         content_lines.push(Line::from(vec![
             Span::styled("Staged for review: ", Style::default().add_modifier(Modifier::BOLD)),
@@ -217,16 +247,7 @@ fn finish_standard_body(
     };
 
     if let Some(ref perm) = tc.pending_permission {
-        let lines = render_permission_lines(tc, perm);
-        if perm.display.as_ref().is_some_and(|display| display.auto_mode_unchecked.is_some()) {
-            content_lines.extend(crate::ui::wrap::wrap_lines_with_control(
-                &lines,
-                content_width,
-                control,
-            ));
-        } else {
-            content_lines.extend(lines);
-        }
+        content_lines.extend(permission_rows(tc, perm, content_width, control));
     }
     if let Some(ref question) = tc.pending_question {
         content_lines.extend(render_question_lines(question, content_width));

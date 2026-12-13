@@ -1188,6 +1188,35 @@ fn canonical_tool_render_item(
     }
 }
 
+pub(crate) fn permission_visible(
+    app: &App,
+    rows: &SerializedLiveRows,
+    card: &HistoryOutputId,
+    width: u16,
+    visible: std::ops::Range<usize>,
+) -> bool {
+    let Some(segment) = rows.segments().iter().rev().find(|s| s.ids.contains(card)) else {
+        return false;
+    };
+    if segment.end_row > visible.end || segment.end_row <= visible.start {
+        return false;
+    }
+    let Some(tool) = segment.block_idx.and_then(|bi| app.tool_call_at(segment.msg_idx, bi)) else {
+        return false;
+    };
+    let clipped_tail =
+        (segment.start_row < visible.start).then_some(segment.end_row - visible.start);
+    // An elapsed line or a second interaction would put other rows after the choices.
+    if clipped_tail.is_some()
+        && (tool.pending_question.is_some()
+            || (app.config.show_turn_duration_effective()
+                && tool.output_metadata.as_ref().is_some_and(|m| m.timing.is_some())))
+    {
+        return false;
+    }
+    tool_call::permission_visible(tool, MessageLayout::new(width).content_width, clipped_tail)
+}
+
 /// A frozen launch keeps its creation position; live controls follow current output.
 fn append_detached_tool_interactions(
     app: &mut App,

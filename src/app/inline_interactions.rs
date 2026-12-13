@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{App, FocusTarget, MessageBlock, ToolCallInfo};
+use super::{App, FocusTarget, HistoryOutputId, MessageBlock, ToolCallInfo};
 use crossterm::event::{KeyCode, KeyEvent};
 
-/// The confirmation shown next to the composer stays tied to its request even
-/// when the reader is looking at a different part of the transcript.
+/// The focused answer and the surface on which the terminal must show it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Decision {
     request: String,
@@ -14,7 +13,7 @@ pub(crate) struct Decision {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Answer {
-    Permission(String),
+    Permission { card: HistoryOutputId, option: String, revision: u64 },
     Question(usize, Vec<usize>),
     Dialog(String),
 }
@@ -24,6 +23,15 @@ pub(crate) struct Presentation {
     decision: Decision,
     /// Set only after the outer synchronized terminal write succeeds.
     visible_since: Option<std::time::Instant>,
+}
+
+impl Decision {
+    pub(super) fn permission_card(&self) -> Option<&HistoryOutputId> {
+        match &self.answer {
+            Answer::Permission { card, .. } => Some(card),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn focused_decision(app: &App) -> Option<Decision> {
@@ -39,26 +47,16 @@ pub(super) fn focused_decision(app: &App) -> Option<Decision> {
         MessageBlock::ToolCall(tc) => {
             if let Some(perm) = tc.pending_permission.as_ref().filter(|p| p.focused) {
                 let option = perm.options.get(perm.selected_index)?;
-                if let Some(action) =
-                    perm.display.as_ref().and_then(|d| d.auto_mode_unchecked.as_ref())
-                {
-                    lines.push(format!(
-                        "Automatic review unavailable · Only this call · {} {}",
-                        action.tool_name, action.input
-                    ));
+                let card = if tc.has_frozen_launch() {
+                    HistoryOutputId::ToolInteraction(tc.id.clone())
+                } else {
+                    HistoryOutputId::ToolCall(tc.id.clone())
+                };
+                Answer::Permission {
+                    card,
+                    option: option.option_id.clone(),
+                    revision: tc.cache.source_revision(),
                 }
-                if option.kind == crate::agent::model::PermissionOptionKind::PlanApprove
-                    && let Some(prompts) =
-                        tc.raw_input.as_ref().and_then(|raw| raw.get("allowedPrompts"))
-                    && prompts.as_array().is_some_and(|items| !items.is_empty())
-                {
-                    lines.push(format!("Pre-approved actions · {prompts}"));
-                }
-                if let Some(detail) = &option.description {
-                    lines.push(detail.clone());
-                }
-                lines.push(format!("Enter · {} · {}", tc.title, option.name));
-                Answer::Permission(option.option_id.clone())
             } else {
                 let question = tc.pending_question.as_ref().filter(|q| q.focused)?;
                 let selected: Vec<_> = question.selected_option_indices.iter().copied().collect();

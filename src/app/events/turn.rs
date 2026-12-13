@@ -167,9 +167,6 @@ pub(super) fn handle_permission_request_event(
     let display_name = permission_display_field(request.display.as_ref(), |display| {
         display.display_name.as_deref()
     });
-    let display_description = permission_display_field(request.display.as_ref(), |display| {
-        display.description.as_deref()
-    });
     let selected_index = permission_initial_selected_index(&request);
     log_permission_mcp_provenance(&session_id, &tool_id, request.mcp_server.as_ref());
 
@@ -230,11 +227,7 @@ pub(super) fn handle_permission_request_event(
             options.len(),
             auto_focus,
             permission_context.as_ref(),
-            PermissionDisplayLogFields {
-                title: &display_title,
-                name: &display_name,
-                description: &display_description,
-            },
+            PermissionDisplayLogFields { title: &display_title, name: &display_name },
         );
     } else {
         tracing::warn!(
@@ -259,7 +252,6 @@ pub(super) fn handle_permission_request_event(
 struct PermissionDisplayLogFields<'a> {
     title: &'a str,
     name: &'a str,
-    description: &'a str,
 }
 
 fn log_permission_request_applied(
@@ -294,7 +286,6 @@ fn log_permission_request_applied(
             .map_or("", |context| context.child_tool_title.as_str()),
         permission_display_title = %display_fields.title,
         permission_display_name = %display_fields.name,
-        permission_display_description = %display_fields.description,
     );
 }
 
@@ -1418,8 +1409,7 @@ mod tests {
                 Some(
                     model::PermissionDisplay::new()
                         .title(Some("Command approval".into()))
-                        .display_name(Some("Build command".into()))
-                        .description(Some("Writes build output".into())),
+                        .display_name(Some("Build command".into())),
                 ),
             ),
         )
@@ -1512,7 +1502,6 @@ mod tests {
             assert_eq!(record["subagent_parent_tool_call_id"], if child { "parent" } else { "" });
             assert_eq!(record["permission_display_title"], "Command approval");
             assert_eq!(record["permission_display_name"], "Build command");
-            assert_eq!(record["permission_display_description"], "Writes build output");
             press(&mut app, KeyCode::Right);
             crate::app::test_support::confirm_interaction(&mut app);
             assert_permission_response(&mut receiver, "target-always");

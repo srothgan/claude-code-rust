@@ -964,8 +964,7 @@ fn render_tool_call_cached_prefixes_hidden_subagent_child_permission_title() {
         display: Some(
             model::PermissionDisplay::new()
                 .title(Some("SDK_ONLY_TITLE".to_owned()))
-                .display_name(Some("Write".to_owned()))
-                .description(Some("child_probe.txt SDK_ONLY_DESCRIPTION".to_owned())),
+                .display_name(Some("Write".to_owned())),
         ),
         subagent_context: Some(crate::app::SubagentPermissionContext {
             subagent_label: "general-purpose".to_owned(),
@@ -1013,9 +1012,7 @@ fn render_tool_call_cached_prefixes_hidden_subagent_child_permission_title() {
     assert!(!text.iter().any(|line| line.contains("general-purpose")));
     assert!(!text.iter().any(|line| line.contains("[model:")));
     assert!(!text.iter().any(|line| line.contains("Agent:")));
-    for sentinel in
-        ["SDK_ONLY_TITLE", "SDK_ONLY_DESCRIPTION", "PARENT_ONLY_INPUT", "claude-opus-4-8"]
-    {
+    for sentinel in ["SDK_ONLY_TITLE", "PARENT_ONLY_INPUT", "claude-opus-4-8"] {
         assert!(
             !text.iter().any(|line| line.contains(sentinel)),
             "suppressed metadata: {sentinel}"
@@ -1024,7 +1021,7 @@ fn render_tool_call_cached_prefixes_hidden_subagent_child_permission_title() {
     assert!(first.contains("child_probe.txt"), "the child identity itself is still public");
     assert!(
         !text[1..].iter().any(|line| line.contains("child_probe.txt")),
-        "no duplicate SDK description in the body"
+        "the child filename should only appear in the title"
     );
     test_support::assert_focused_option(&rendered, ["Allow once", "Always allow", "Deny"], 1);
 }
