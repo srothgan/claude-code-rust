@@ -1,28 +1,5 @@
-import type {
-  PermissionResult,
-  PermissionRuleValue,
-  PermissionUpdate,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { PermissionResult, PermissionUpdate } from "@anthropic-ai/claude-agent-sdk";
 import type { PermissionOutcome, PermissionOption } from "../types.js";
-
-function formatPermissionRule(rule: PermissionRuleValue): string {
-  return rule.ruleContent === undefined
-    ? `${rule.toolName} (all uses)`
-    : `${rule.toolName}(${rule.ruleContent})`;
-}
-
-function describeUpdate(update: PermissionUpdate): string {
-  const scope = `${update.destination} · ${update.type}`;
-  if (
-    update.type === "addRules" ||
-    update.type === "replaceRules" ||
-    update.type === "removeRules"
-  ) {
-    return `${scope} ${update.behavior} · ${update.rules.map(formatPermissionRule).join(", ")}`;
-  }
-  if (update.type === "setMode") return `${scope} · ${update.mode}`;
-  return `${scope} · ${update.directories.join(", ")}`;
-}
 
 // Only the updates attached to a displayed grant can be returned to the SDK.
 export function permissionOffer(
@@ -35,12 +12,7 @@ export function permissionOffer(
   const grants = new Map<string, PermissionUpdate[]>();
   function grant(id: string, name: string, updates: PermissionUpdate[]) {
     grants.set(id, updates);
-    options.push({
-      option_id: id,
-      name,
-      kind: id,
-      ...(updates.length ? { description: updates.map(describeUpdate).join("\n") } : {}),
-    });
+    options.push({ option_id: id, name, kind: id });
   }
 
   grant("allow_once", "Allow once", []);

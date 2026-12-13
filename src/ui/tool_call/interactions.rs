@@ -113,15 +113,6 @@ pub(super) fn render_permission_lines(
         }
     }
 
-    if let Some(detail) =
-        perm.options.get(perm.selected_index).and_then(|opt| opt.description.as_deref())
-    {
-        lines.extend(
-            detail
-                .lines()
-                .map(|line| Line::styled(line.to_owned(), Style::default().fg(theme::DIM))),
-        );
-    }
     lines.push(Line::from(spans));
     lines.push(Line::from(Span::styled(
         "\u{2190}\u{2192} select  enter confirm  esc reject",

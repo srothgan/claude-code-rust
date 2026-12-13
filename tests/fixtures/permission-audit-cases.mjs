@@ -70,6 +70,11 @@ export async function runPermissionAudit({
               { name: "persistent", suggestions: [persistentRule], select: "allow_always" },
               { name: "session", suggestions: [sessionRule], select: "allow_session" },
               {
+                name: "session-mode",
+                suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
+                select: "allow_session",
+              },
+              {
                 name: "mixed-session",
                 suggestions: [sessionRule, persistentRule],
                 select: "allow_session",

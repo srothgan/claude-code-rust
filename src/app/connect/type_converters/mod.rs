@@ -295,7 +295,7 @@ pub(super) fn map_permission_request(
                     model::PermissionOptionKind::RejectOnce
                 }
             };
-            model::PermissionOption::new(opt.option_id, opt.name, kind).description(opt.description)
+            model::PermissionOption::new(opt.option_id, opt.name, kind)
         })
         .collect();
     (
@@ -851,8 +851,8 @@ mod tests {
                 "content":[], "locations":[], "raw_input":{"command":"check-build"},
                 "meta":{"claudeCode":{"toolName":"Bash"}}},
             "options":[
-                {"option_id":"permit-build", "name":"Run build", "description":"Once only", "kind":"allow_once"},
-                {"option_id":"refuse-build", "name":"Stop build", "description":"Leave files alone", "kind":"reject_once"}],
+                {"option_id":"permit-build", "name":"Run build", "kind":"allow_once"},
+                {"option_id":"refuse-build", "name":"Stop build", "kind":"reject_once"}],
             "mcp_server":{"name":"build-server", "source":"project"}
         })
     }
@@ -940,14 +940,12 @@ mod tests {
                         "permit-build",
                         "Run build",
                         model::PermissionOptionKind::AllowOnce
-                    )
-                    .description(Some("Once only".into())),
+                    ),
                     model::PermissionOption::new(
                         "refuse-build",
                         "Stop build",
                         model::PermissionOptionKind::RejectOnce
-                    )
-                    .description(Some("Leave files alone".into())),
+                    ),
                 ]
             );
             assert_eq!(request.display, expected_display);
@@ -979,7 +977,7 @@ mod tests {
         for reverse in [false, true] {
             let mut fixture = permission_wire_fixture();
             fixture["options"].as_array_mut().expect("options").push(serde_json::json!({
-                "option_id":"future-id", "name":"Future choice", "description":"Future explanation", "kind":"future_permission_kind"
+                "option_id":"future-id", "name":"Future choice", "kind":"future_permission_kind"
             }));
             if reverse {
                 fixture["options"].as_array_mut().expect("options").reverse();
@@ -996,20 +994,17 @@ mod tests {
                     "permit-build",
                     "Run build",
                     model::PermissionOptionKind::AllowOnce,
-                )
-                .description(Some("Once only".into())),
+                ),
                 model::PermissionOption::new(
                     "refuse-build",
                     "Stop build",
                     model::PermissionOptionKind::RejectOnce,
-                )
-                .description(Some("Leave files alone".into())),
+                ),
                 model::PermissionOption::new(
                     "future-id",
                     "Future choice",
                     model::PermissionOptionKind::RejectOnce,
-                )
-                .description(Some("Future explanation".into())),
+                ),
             ];
             if reverse {
                 expected.reverse();

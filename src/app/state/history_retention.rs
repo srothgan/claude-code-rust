@@ -110,8 +110,7 @@ impl super::App {
             for option in &permission.options {
                 total = total
                     .saturating_add(option.option_id.capacity())
-                    .saturating_add(option.name.capacity())
-                    .saturating_add(option.description.as_ref().map_or(0, String::capacity));
+                    .saturating_add(option.name.capacity());
             }
         }
         if let Some(question) = &tc.pending_question {

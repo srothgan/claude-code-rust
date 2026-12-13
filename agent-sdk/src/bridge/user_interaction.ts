@@ -53,13 +53,11 @@ export async function requestExitPlanModeApproval(
     {
       option_id: "approve",
       name: "Approve",
-      description: "Approve the plan and continue",
       kind: PLAN_APPROVE_KIND,
     },
     {
       option_id: "reject",
       name: "Reject",
-      description: "Reject the plan",
       kind: PLAN_REJECT_KIND,
     },
   ];

@@ -87,10 +87,8 @@ fn render_with_tui_markdown(
     bg: Option<Color>,
 ) -> Vec<Line<'static>> {
     render_markdown_safe_with(text, bg, |_text, bg| {
-        let rendered = tui_markdown::from_events_with_options(
-            events,
-            &tui_markdown::Options::new(MarkdownStyle).table_width(width),
-        );
+        let rendered =
+            tui_markdown::Options::new(MarkdownStyle).table_width(width).render_events(events);
         rendered
             .lines
             .into_iter()
@@ -284,12 +282,9 @@ mod tests {
     }
 
     #[test]
-    fn text_after_a_list_returns_to_the_normal_column_without_a_blank_line() {
-        let lines = render_markdown_at_width("Intro\n1. One\n2. Two\nOutro", 40, None, true);
-        let rows = rendered_text(&lines);
-        let last_item = rows.iter().position(|row| row == "2. Two").expect("last list item");
-        assert_eq!(rows[last_item + 1], "Outro", "trailing text acquired list indentation");
-        assert_eq!(rows.first().map(String::as_str), Some("Intro"));
+    fn preserved_newline_keeps_a_lazy_continuation_inside_its_list_item() {
+        let lines = render_markdown_at_width("1. One\n2. Two\nContinued\n\nOutro", 40, None, true);
+        assert_eq!(rendered_text(&lines), ["1. One", "2. Two", "   Continued", "", "Outro"]);
     }
 
     #[test]

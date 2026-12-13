@@ -383,8 +383,8 @@ function streamReply(messageUuid) {
       send(SCENARIO.startsWith('permission') ? {
         event: 'permission_request', session_id: SESSION,
         request: { tool_call, options: [
-          { option_id: 'allow-once', name: 'Allow once', kind: 'allow_once', description: null },
-          { option_id: 'deny-once', name: 'Deny once', kind: 'reject_once', description: null },
+          { option_id: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+          { option_id: 'deny-once', name: 'Deny once', kind: 'reject_once' },
         ], display: null, mcp_server: null },
       } : {
         event: 'question_request', session_id: SESSION,

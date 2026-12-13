@@ -14085,7 +14085,7 @@ type PermissionAuditRow = {
     request: {
       tool_call: { tool_call_id: string; raw_input: unknown };
       display?: unknown;
-      options: Array<{ option_id: string; kind: string; name: string; description?: string }>;
+      options: Array<{ option_id: string; kind: string; name: string }>;
     };
   };
   result: {
@@ -14214,12 +14214,6 @@ test("installed ordinary permission requests advertise their actual SDK suggesti
       if (option.option_id === "allow_session") assert.match(option.name, /session/i);
       if (option.option_id === "allow_always")
         assert.match(option.name, /always|persist|permanent/i);
-      if (option.option_id === "allow_once" || option.option_id === "reject_once") {
-        assert.equal(option.description, undefined);
-      }
-      if (row.name === "suppressed-mixed" && option.option_id === "allow_session") {
-        assert.equal(option.description, "cliArg · addRules allow · Write(/owned/cli/**)");
-      }
     }
     assertNativePermission(row, true);
     assert.equal(row.result.updatedPermissions, undefined);
@@ -14245,6 +14239,7 @@ test("offered session and persistent grants preserve independent SDK multi-tool 
   const expected: Record<string, unknown> = {
     persistent: [persistentRule],
     session: [sessionRule],
+    "session-mode": [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
     "mixed-session": [sessionRule],
     "mixed-persistent": [persistentRule],
     "reachable-fallback": [
@@ -14265,23 +14260,7 @@ test("offered session and persistent grants preserve independent SDK multi-tool 
       cwd: "/owned/project",
     });
     assert.deepEqual(row.result.updatedPermissions, expected[row.name], row.name);
-    const descriptions = row.request.request.options
-      .filter((option) => option.description !== undefined)
-      .map((option) => [option.option_id, option.description]);
-    const session = ["allow_session", "session · addRules allow · Write(/owned/project/**)"];
-    const persistent = [
-      "allow_always",
-      "projectSettings · addRules allow · Bash(git status:*), Read(/owned/shared/**)",
-    ];
-    const fallback = ["allow_always", "localSettings · addRules allow · Bash (all uses)"];
-    const scopes: Record<string, string[][]> = {
-      session: [session],
-      persistent: [persistent],
-      "mixed-session": [session, persistent],
-      "mixed-persistent": [session, persistent],
-      "reachable-fallback": [fallback],
-    };
-    assert.deepEqual(descriptions, scopes[row.name], row.name);
+    for (const option of row.request.request.options) assert.ok(!("description" in option));
   }
 });
 
