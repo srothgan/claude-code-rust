@@ -14041,6 +14041,11 @@ test("installed ordinary permission callbacks settle only their addressed native
       cwd: "/owned/project",
     });
     assertNativePermission(row, row.name === "once");
+    assert.equal(
+      row.request.request.display,
+      undefined,
+      "a description alone adds no permission header",
+    );
     assert.equal(row.result.updatedPermissions, undefined);
     assert.ok(row.peer);
     assert.notEqual(row.peer.sessionId, row.sessionId);

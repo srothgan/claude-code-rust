@@ -58,9 +58,10 @@ pub(super) fn render_permission_lines(
         }
         lines.push(Line::default());
     } else if perm.subagent_context.is_none()
-        && let Some(display) = permission_display_lines(tc, perm)
+        && let Some(header) = permission_header(tc, perm)
     {
-        lines.extend(display);
+        lines.push(header);
+        lines.push(Line::default());
     }
 
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -112,6 +113,15 @@ pub(super) fn render_permission_lines(
         }
     }
 
+    if let Some(detail) =
+        perm.options.get(perm.selected_index).and_then(|opt| opt.description.as_deref())
+    {
+        lines.extend(
+            detail
+                .lines()
+                .map(|line| Line::styled(line.to_owned(), Style::default().fg(theme::DIM))),
+        );
+    }
     lines.push(Line::from(spans));
     lines.push(Line::from(Span::styled(
         "\u{2190}\u{2192} select  \u{2191}\u{2193} next  enter confirm  esc reject",
@@ -120,42 +130,17 @@ pub(super) fn render_permission_lines(
     lines
 }
 
-fn permission_display_lines(
-    tc: &ToolCallInfo,
-    perm: &InlinePermission,
-) -> Option<Vec<Line<'static>>> {
+fn permission_header(tc: &ToolCallInfo, perm: &InlinePermission) -> Option<Line<'static>> {
     let display = perm.display.as_ref()?;
-    let title = display.title.as_ref().map(|value| value.trim()).filter(|value| !value.is_empty());
-    let display_name =
-        display.display_name.as_ref().map(|value| value.trim()).filter(|value| !value.is_empty());
-    let description =
-        display.description.as_ref().map(|value| value.trim()).filter(|value| !value.is_empty());
-    if title.is_none() && display_name.is_none() && description.is_none() {
-        return None;
-    }
-
-    let header = title
+    let header = [display.title.as_deref(), display.display_name.as_deref()]
         .into_iter()
-        .chain(display_name)
-        .find(|value| !is_redundant_permission_header(tc, value));
-
-    let mut lines = Vec::new();
-    if let Some(title) = header {
-        lines.push(Line::from(Span::styled(
-            format!("  {title}"),
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
-        )));
-    }
-    if let Some(description) = description {
-        lines.push(Line::from(vec![
-            Span::raw("    "),
-            Span::styled(description.to_owned(), Style::default().fg(theme::DIM)),
-        ]));
-    }
-    if !lines.is_empty() {
-        lines.push(Line::default());
-    }
-    Some(lines)
+        .flatten()
+        .map(str::trim)
+        .find(|value| !value.is_empty() && !is_redundant_permission_header(tc, value))?;
+    Some(Line::from(Span::styled(
+        format!("  {header}"),
+        Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+    )))
 }
 
 fn is_redundant_permission_header(tc: &ToolCallInfo, value: &str) -> bool {
@@ -712,8 +697,7 @@ mod card_tests {
             let mut app = interaction_app(vec![target]);
             let display = PermissionDisplay::new()
                 .title(title.map(str::to_owned))
-                .display_name(name.map(str::to_owned))
-                .description(Some("Reads only the target project".into()));
+                .display_name(name.map(str::to_owned));
             let _response =
                 attach_permission(&mut app, "target", permission_options(false), Some(display));
             let rows = interaction_card(&mut app, "target", 150);
@@ -723,7 +707,6 @@ mod card_tests {
                 .flat_map(|row| &row.spans)
                 .map(|span| span.content.trim())
                 .collect();
-            assert!(body.contains(&"Reads only the target project"));
             for header in ["Verify project", "Fallback header", "Distinct activity request"] {
                 assert_eq!(
                     body.iter().filter(|value| **value == header).count(),

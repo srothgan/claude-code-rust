@@ -1444,9 +1444,8 @@ fn background_permission_remains_interactive_after_launch_enters_history() {
             .position(|row| row.contains("Allow once") && row.contains("Deny once"))
             .expect("inline permission choices");
         assert!(rows[..controls].iter().rev().take(8).any(|row| row.contains("PRIMARY_TASK")));
-        assert!(rows[controls + 1..].iter().any(|row| {
-            row.contains("Enter") && row.contains("PRIMARY_TASK") && row.contains("Allow once")
-        }));
+        assert_eq!(screen.matches("Allow once").count(), 1);
+        assert_eq!(screen.matches("Deny once").count(), 1);
         assert!(test.commands("permission_response").is_empty());
         test.signal("turn-end");
         // The pending-permission notice owns the footer slot after completion.

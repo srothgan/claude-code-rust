@@ -115,16 +115,14 @@ function permissionDisplayFromCanUseOptions(
 ): PermissionDisplay | undefined {
   const title = typeof options.title === "string" ? options.title.trim() : "";
   const displayName = typeof options.displayName === "string" ? options.displayName.trim() : "";
-  const description = typeof options.description === "string" ? options.description.trim() : "";
   const defaultToNo = options.defaultToNo === true;
   const suppressAlwaysAllowRule = options.suppressAlwaysAllowRule === true;
-  if (!title && !displayName && !description && !defaultToNo && !suppressAlwaysAllowRule) {
+  if (!title && !displayName && !defaultToNo && !suppressAlwaysAllowRule) {
     return undefined;
   }
   return {
     ...(title ? { title } : {}),
     ...(displayName ? { display_name: displayName } : {}),
-    ...(description ? { description } : {}),
     ...(defaultToNo ? { default_to_no: true } : {}),
     ...(suppressAlwaysAllowRule ? { suppress_always_allow_rule: true } : {}),
   };

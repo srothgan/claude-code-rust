@@ -226,7 +226,6 @@ pub struct PermissionDisplay {
     pub auto_mode_unchecked: Option<UncheckedAction>,
     pub title: Option<String>,
     pub display_name: Option<String>,
-    pub description: Option<String>,
     #[serde(default)]
     pub default_to_no: bool,
     #[serde(default)]
@@ -258,12 +257,6 @@ impl PermissionDisplay {
     }
 
     #[must_use]
-    pub fn description(mut self, description: Option<String>) -> Self {
-        self.description = description;
-        self
-    }
-
-    #[must_use]
     pub fn default_to_no(mut self, default_to_no: bool) -> Self {
         self.default_to_no = default_to_no;
         self
@@ -279,7 +272,6 @@ impl PermissionDisplay {
     pub fn is_empty(&self) -> bool {
         self.title.as_ref().is_none_or(|value| value.trim().is_empty())
             && self.display_name.as_ref().is_none_or(|value| value.trim().is_empty())
-            && self.description.as_ref().is_none_or(|value| value.trim().is_empty())
             && self.auto_mode_unchecked.is_none()
             && !self.default_to_no
             && !self.suppress_always_allow_rule

@@ -766,25 +766,37 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         let Some(outcome) = self.resolve_chat_draw_outcome(app, outcome_result)? else {
             return Ok(());
         };
+        let visible_start = if reading {
+            layout_plan.live_window.start
+        } else {
+            viewport_rows.rows().len().saturating_sub(visible_live_row_count)
+        };
         if !layout_pending {
-            record_viewport_anchor(
-                app,
-                viewport_rows,
-                layout_plan.live_window.start,
-                visible_live_row_count,
-            );
+            app.chat_render.viewport.record(viewport_rows, visible_start);
         }
+        let replay_chunk = !reading && self.preparation.is_some();
         stage_profile::time("history_flush", || self.complete_history_flush(app, &outcome));
         let viewport_area = outcome.viewport_area;
         let (live_area, activity_area, hint_area, btw_area, editor_area, footer_area) =
             layout_plan.areas(viewport_area);
-        let complete = hint_area.width == width
-            && usize::from(hint_area.height) == layout_plan.hint_window.visible_len
-            && layout_plan.hint_window.visible_len >= composer.choice_rows;
-        crate::app::inline_interactions::stage_decision(
-            app,
-            composer.decision.take().filter(|_| complete),
-        );
+        let shown = composer.decision.take().filter(|decision| {
+            if let Some(card) = decision.permission_card() {
+                let end = visible_start + visible_live_row_count.min(usize::from(live_area.height));
+                return !replay_chunk
+                    && live_area.width == width
+                    && crate::ui::rows::inline_chat::permission_visible(
+                        app,
+                        viewport_rows,
+                        card,
+                        width,
+                        visible_start..end,
+                    );
+            }
+            hint_area.width == width
+                && usize::from(hint_area.height) == layout_plan.hint_window.visible_len
+                && layout_plan.hint_window.visible_len >= composer.choice_rows
+        });
+        crate::app::inline_interactions::stage_decision(app, shown);
         complete_draw(
             app,
             DrawCompletion {
@@ -1007,11 +1019,11 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
             hint_lines.push(crate::ui::rows::input::reading_hint_line(app));
         }
         let mut hint_rows = cache.hints.wrap(hint_lines, width);
-        // Keep the entire selected answer in the mutable area even while the
-        // transcript is scrolled. A partial action or rule cannot authorize it.
+        // Only questions and native dialogs have a separate composer summary.
         let mut decision = crate::app::inline_interactions::focused_decision(app);
         let mut choice_rows = 0;
-        if let Some(choice) = &decision {
+        if let Some(choice) = decision.as_ref().filter(|choice| choice.permission_card().is_none())
+        {
             let style = Style::default().fg(theme::RUST_ORANGE);
             let lines = choice
                 .lines
@@ -1073,20 +1085,6 @@ fn viewport_layout(
             app.chat_render.viewport.start(rows, layout.live_window.visible_len);
     }
     (requested, layout)
-}
-
-fn record_viewport_anchor(
-    app: &mut App,
-    rows: &SerializedLiveRows,
-    reading_start: usize,
-    visible: usize,
-) {
-    let start = if app.chat_render.viewport.is_reading() {
-        reading_start
-    } else {
-        rows.rows().len().saturating_sub(visible)
-    };
-    app.chat_render.viewport.record(rows, start);
 }
 
 fn mark_chat_terminal_history_out_of_sync(app: &mut App) {
