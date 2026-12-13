@@ -7,15 +7,15 @@ Records `assets/demo.gif` for the README, using [VHS](https://github.com/charmbr
 Needs a running Docker daemon. Run from the repository root:
 
 ```bash
-docker compose -f recordings/compose.yml build
-docker compose -f recordings/compose.yml run --rm demo
+docker compose -f recordings/compose.yml run --build --rm demo
 ```
 
-The build context is the repository root, so the current working tree is recorded. The GIF is written straight to `assets/demo.gif` through the bind mount.
+`--build` refreshes the Rust binary and SDK bridge from the current checkout before recording. The GIF is written straight to `assets/demo.gif` through the bind mount.
 
 ## Files
 
 - `demo.tape` — the VHS script: terminal size, theme, and the typed input.
+- `app/settings.json` — a standalone copy of the footer layout and colors used in the demo.
 - `compose.yml` — mounts that keep runs reproducible: scripted `CLAUDE.md`, `main` as `.git/HEAD`, pre-accepted trust dialog, and the host `~/.claude/.credentials.json` for auth.
 - `Dockerfile` — builds `claude-rs`, the bridge, and the Bun runtime on top of the VHS image.
 - `inspection/` — screenshots kept from earlier tuning passes.

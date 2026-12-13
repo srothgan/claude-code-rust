@@ -3,8 +3,8 @@
 FROM rust:1.88-bookworm AS rust-builder
 
 WORKDIR /source
-COPY Cargo.toml Cargo.lock ./
-COPY src ./src
+# Preserve Cargo's local dependency paths even as vendored crates change.
+COPY --parents Cargo.toml Cargo.lock src third-party/* ./
 RUN --mount=type=cache,id=claude-rs-recording-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=claude-rs-recording-target,target=/source/target \
     cargo build --locked --release && \

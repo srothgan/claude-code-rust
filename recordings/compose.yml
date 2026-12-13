@@ -5,6 +5,8 @@ services:
       dockerfile: recordings/Dockerfile
     image: claude-code-rust-recording:local
     working_dir: /workspace/claude-code-rust
+    environment:
+      CLAUDE_RS_CONFIG_DIR: /recording/app
     volumes:
       - ..:/workspace/claude-code-rust
       - ./CLAUDE.md:/workspace/claude-code-rust/CLAUDE.md:ro
