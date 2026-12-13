@@ -9,8 +9,8 @@ All notable changes to this project will be documented in this file.
 - **Queued messages** (#578, #580, @srothgan): Use `Alt+S` to interrupt and send all queued follow-ups.
 - **Scrollback** (#576, @srothgan): Set the redraw limit with `--scrollback-rows` (default 1,000).
 - **Permissions** (#578, @srothgan): Offer one-time approval when automatic review is unavailable.
-- **MCP hooks** (#559, @srothgan): Choose `block` or `continue` on hook failure.
-- **Usage** (#531, #578, @srothgan): Add recommendations, keyboard scrolling, and fractional percentages to `/usage`.
+- **Tool activity** (#578, @srothgan): Show live progress descriptions for active tools.
+- **Usage** (#578, @srothgan): Show fractional quota percentages in `/usage` when available.
 
 ### Performance
 
@@ -22,13 +22,12 @@ All notable changes to this project will be documented in this file.
 ### Fixes
 
 - **Approvals** (#579, #580, #582, @srothgan): Require a fresh keypress after permission choices appear.
-- **Session recovery** (#546, #579, #581, @srothgan): Keep drafts and attachments after resets or failed session switches.
-- **Tool output** (#559, @srothgan): Preserve plugin-edited results in chat, history, and exports.
-- **Linux shortcuts** (#534, @cambordas): Distinguish Shift+Enter and Ctrl+Enter from Enter in supported terminals.
+- **Session recovery** (#579, #581, @srothgan): Keep drafts and attachments after resets or failed session switches.
+- **Background tasks** (#578, @srothgan): Restore task outcomes and durations accurately on resume.
 
 ### CI and Dependencies
 
-- **Agent SDK** (#544, #578, @srothgan): Upgrade from `0.3.302` to `0.3.346` with Fable 5.2 support.
+- **Agent SDK** (#578, @srothgan): Upgrade from `0.3.332` to `0.3.346`.
 - **Benchmarks** (#570, #572, @srothgan): Compare startup, rendering, resize, and input latency in CI.
 
 ## [0.16.4] - 2026-11-30 [Changes][v0.16.4]
@@ -1086,7 +1085,7 @@ Performance optimization was a major release theme across recent commits:
   - `PromptResponse.usage` is `None`
 - Session resume (`--resume`) is blocked on an upstream adapter release that contains a Windows path encoding fix
 
-[v0.17.0]: https://github.com/srothgan/claude-code-rust/compare/v0.16.0...v0.17.0
+[v0.17.0]: https://github.com/srothgan/claude-code-rust/compare/v0.16.4...v0.17.0
 [v0.16.4]: https://github.com/srothgan/claude-code-rust/compare/v0.16.3...v0.16.4
 [v0.16.3]: https://github.com/srothgan/claude-code-rust/compare/v0.16.2...v0.16.3
 [v0.16.2]: https://github.com/srothgan/claude-code-rust/compare/v0.16.1...v0.16.2
