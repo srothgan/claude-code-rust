@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { resolveRepoRoot } from "../shared/repo-root.mjs";
+import { extractArchive } from "../shared/install-archive-common.mjs";
 import {
   BUNDLED_BUN_RUNTIME_VERSION,
   PLATFORM_PACKAGES,
@@ -299,22 +300,15 @@ function requestWithRedirects(url, redirectCount = 0) {
 }
 
 function extractSingleFile(zipPath, archivePath, destinationDir) {
-  fs.mkdirSync(destinationDir, { recursive: true });
   if (process.platform === "win32") {
-    const command =
-      `Expand-Archive -LiteralPath ${quotePowerShellString(zipPath)} ` +
-      `-DestinationPath ${quotePowerShellString(destinationDir)} -Force`;
-    execFileSync("powershell.exe", ["-NoProfile", "-Command", command], { stdio: "inherit" });
+    extractArchive({ archivePath: zipPath, destinationDir });
     return;
   }
 
+  fs.mkdirSync(destinationDir, { recursive: true });
   execFileSync("unzip", ["-q", zipPath, archivePath, "-d", destinationDir], {
     stdio: "inherit"
   });
-}
-
-function quotePowerShellString(value) {
-  return `'${value.replaceAll("'", "''")}'`;
 }
 
 function parseArgs(args) {

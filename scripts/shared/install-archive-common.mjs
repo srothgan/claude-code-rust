@@ -191,16 +191,17 @@ export function extractArchive({ archivePath, destinationDir }) {
     }
 
     if (process.platform === "win32" && commandExists("powershell.exe")) {
+      // Windows PowerShell can inherit PowerShell 7's incompatible Archive module.
+      // The destination is empty, so the two-argument .NET API needs no overwrite flag.
       execFileSync(
         "powershell.exe",
         [
           "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
+          "-NonInteractive",
           "-Command",
-          `Expand-Archive -LiteralPath ${powerShellSingleQuote(
-            archivePath
-          )} -DestinationPath ${powerShellSingleQuote(destinationDir)} -Force`
+          "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+            `[System.IO.Compression.ZipFile]::ExtractToDirectory(${powerShellSingleQuote(archivePath)}, ` +
+            `${powerShellSingleQuote(destinationDir)})`
         ],
         { stdio: "inherit", windowsHide: true }
       );
@@ -209,7 +210,7 @@ export function extractArchive({ archivePath, destinationDir }) {
 
     throw new Error(
       "Missing required command 'unzip' for extracting Windows install archives. " +
-        "Install unzip, or run this script on Windows where Expand-Archive is available."
+        "Install unzip, or run this script on Windows with Windows PowerShell."
     );
   }
 

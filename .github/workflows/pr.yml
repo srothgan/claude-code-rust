@@ -275,6 +275,21 @@ jobs:
             dist-install/*.zip
           if-no-files-found: warn
 
+  windows-install-smoke:
+    name: Windows install archive
+    needs: npm-package-layout
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-package-layout
+      - name: Smoke-test the Windows ZIP built on Linux
+        run: node scripts/install/smoke-install-archive.mjs --platform win32-x64-msvc
+
   issue-triage-checks:
     name: Issue triage checks
     runs-on: ubuntu-latest
@@ -373,6 +388,7 @@ jobs:
       - cargo-deny-advisories
       - agent-sdk-check
       - npm-package-layout
+      - windows-install-smoke
       - issue-triage-checks
       - duplicate-code
       - codeql
@@ -390,6 +406,7 @@ jobs:
           CARGO_DENY_ADVISORIES: ${{ needs.cargo-deny-advisories.result }}
           AGENT_SDK: ${{ needs.agent-sdk-check.result }}
           NPM_PACKAGE_LAYOUT: ${{ needs.npm-package-layout.result }}
+          WINDOWS_INSTALL_SMOKE: ${{ needs.windows-install-smoke.result }}
           ISSUE_TRIAGE_CHECKS: ${{ needs.issue-triage-checks.result }}
           DUPLICATE_CODE: ${{ needs.duplicate-code.result }}
           CODEQL: ${{ needs.codeql.result }}
@@ -428,3 +445,6 @@ jobs:
           allow_success_or_skipped "cargo-deny-advisories" "$CARGO_DENY_ADVISORIES"
           allow_success_or_skipped "agent-sdk-check" "$AGENT_SDK"
           allow_success_or_skipped "npm-package-layout" "$NPM_PACKAGE_LAYOUT"
+          if [[ "$NPM_PACKAGE_LAYOUT" == "success" ]]; then
+            require_success "windows-install-smoke" "$WINDOWS_INSTALL_SMOKE"
+          fi
