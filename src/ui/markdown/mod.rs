@@ -107,7 +107,7 @@ fn render_with_tui_markdown(
                     .collect();
                 let line_style =
                     if let Some(bg_color) = bg { line.style.bg(bg_color) } else { line.style };
-                Line::from(owned_spans).style(line_style)
+                Line::from(crate::ui::hyperlink::linkify_spans(owned_spans)).style(line_style)
             })
             .collect()
     })

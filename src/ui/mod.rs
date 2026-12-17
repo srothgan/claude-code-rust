@@ -9,6 +9,7 @@ mod git_diff;
 pub(crate) mod help;
 mod highlight;
 pub(crate) mod host_tips;
+pub(crate) mod hyperlink;
 pub(crate) mod input;
 pub(crate) mod layout_control;
 mod markdown;
