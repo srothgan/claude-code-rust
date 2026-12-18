@@ -67,14 +67,35 @@ fn intern(url: &str) -> Option<u16> {
     Some(id)
 }
 
+pub(crate) const fn tag_with_id(style: Style, id: u16) -> Style {
+    let [hi, lo] = id.to_be_bytes();
+    style.underline_color(Color::Rgb(TAG, hi, lo))
+}
+
 fn tag(style: Style, url: &str) -> Style {
     match intern(url) {
-        Some(id) => {
-            let [hi, lo] = id.to_be_bytes();
-            style.underline_color(Color::Rgb(TAG, hi, lo))
-        }
+        Some(id) => tag_with_id(style, id),
         None => style,
     }
+}
+
+/// Interns the clickable target of an explicit Markdown link destination.
+pub(crate) fn intern_link_target(raw: &str) -> Option<u16> {
+    intern(&resolve_link_target(raw)?)
+}
+
+/// Tags `style` with the target of `raw`, or leaves it unchanged when not clickable.
+pub(crate) fn tag_link_target(style: Style, raw: &str) -> Style {
+    match intern_link_target(raw) {
+        Some(id) => tag_with_id(style, id),
+        None => style,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn url_of_style(style: Style) -> Option<String> {
+    let id = usize::from(link_id_of(style.underline_color?)?);
+    REGISTRY.lock().ok()?.as_ref()?.urls.get(id).map(|url| String::from(&**url))
 }
 
 fn file_url(path: &Path) -> String {
@@ -266,6 +287,23 @@ fn token_url(token: &str) -> Option<String> {
         return None;
     }
     let (path, _) = split_line_suffix(token);
+    resolve_path(path).map(|p| file_url(&p))
+}
+
+/// Resolves an explicit Markdown destination: safe schemes or an existing local path.
+/// Unlike [`token_url`], bare names such as `LICENSE` qualify and `#fragment` is dropped.
+fn resolve_link_target(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    for scheme in ["http://", "https://", "file://", "mailto:"] {
+        if let Some(rest) = raw.strip_prefix(scheme) {
+            return (!rest.is_empty()).then(|| raw.to_owned());
+        }
+    }
+    let without_fragment = raw.split_once('#').map_or(raw, |(path, _)| path);
+    let (path, _) = split_line_suffix(without_fragment);
     resolve_path(path).map(|p| file_url(&p))
 }
 
@@ -481,6 +519,39 @@ mod tests {
     fn url_of(color: Color) -> Option<String> {
         let id = usize::from(link_id_of(color)?);
         REGISTRY.lock().ok()?.as_ref()?.urls.get(id).map(ToString::to_string)
+    }
+
+    #[test]
+    fn link_target_accepts_safe_schemes_and_existing_paths() {
+        for raw in ["https://a.test/x#frag", "http://a.test", "mailto:a@b.test", "file:///tmp/x"] {
+            assert_eq!(resolve_link_target(raw).as_deref(), Some(raw));
+        }
+        for raw in
+            ["Cargo.toml", "Cargo.toml:12:3", "Cargo.toml#L12", "Cargo.toml#L12-L20", "LICENSE"]
+        {
+            let url = resolve_link_target(raw).unwrap_or_default();
+            assert!(
+                url.starts_with("file://")
+                    && (url.ends_with("/Cargo.toml") || url.ends_with("/LICENSE")),
+                "{raw} -> {url}"
+            );
+        }
+    }
+
+    #[test]
+    fn link_target_rejects_unsafe_or_missing() {
+        for raw in [
+            "#anchor",
+            "/nope/missing.rs",
+            "javascript:alert(1)",
+            "a\x1b[0m",
+            "https://a\x1bb",
+            "",
+            "https://",
+        ] {
+            assert_eq!(resolve_link_target(raw), None, "{raw:?}");
+        }
+        assert_eq!(resolve_link_target("a\u{1b}b"), None);
     }
 
     #[test]
