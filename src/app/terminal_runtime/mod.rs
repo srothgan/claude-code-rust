@@ -34,7 +34,8 @@ pub(crate) trait RuntimeIo: ModeIo {
 }
 
 impl RuntimeIo for NativeTerminalIo {
-    type FullscreenBackend = ratatui::backend::CrosstermBackend<std::io::Stdout>;
+    type FullscreenBackend =
+        crate::ui::hyperlink::HyperlinkBackend<ratatui::backend::CrosstermBackend<std::io::Stdout>>;
     fn size(&self) -> std::io::Result<(u16, u16)> {
         console_size::terminal_size()
     }
@@ -42,7 +43,9 @@ impl RuntimeIo for NativeTerminalIo {
         crossterm::cursor::position()
     }
     fn fullscreen_backend(&self) -> Self::FullscreenBackend {
-        ratatui::backend::CrosstermBackend::new(std::io::stdout())
+        crate::ui::hyperlink::HyperlinkBackend::new(ratatui::backend::CrosstermBackend::new(
+            std::io::stdout(),
+        ))
     }
 }
 

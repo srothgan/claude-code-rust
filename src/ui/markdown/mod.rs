@@ -9,6 +9,8 @@ use crate::support::failure;
 use crate::ui::theme;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// App styles for Markdown, shared by the document layout and `tui-markdown`.
 #[derive(Clone, Copy)]
@@ -22,6 +24,84 @@ impl tui_markdown::StyleSheet for MarkdownStyle {
 
     fn heading_marker(&self, _level: u8) -> &'static str {
         ""
+    }
+}
+
+const NO_LINK: u32 = u32::MAX;
+
+/// Style sheet that tags link and inline-code styles with the link currently being rendered.
+#[derive(Clone)]
+struct LinkedMarkdownStyle {
+    active_link: Arc<AtomicU32>,
+}
+
+impl LinkedMarkdownStyle {
+    fn apply_active_link(&self, style: Style) -> Style {
+        match u16::try_from(self.active_link.load(Ordering::Relaxed)) {
+            Ok(id) => crate::ui::hyperlink::tag_with_id(style, id),
+            Err(_) => style,
+        }
+    }
+}
+
+impl tui_markdown::StyleSheet for LinkedMarkdownStyle {
+    fn heading(&self, level: u8) -> Style {
+        MarkdownStyle.heading(level)
+    }
+
+    fn heading_marker(&self, level: u8) -> &'static str {
+        MarkdownStyle.heading_marker(level)
+    }
+
+    fn link(&self) -> Style {
+        self.apply_active_link(MarkdownStyle.link())
+    }
+
+    fn code(&self) -> Style {
+        self.apply_active_link(MarkdownStyle.code())
+    }
+}
+
+/// Mirrors the active Markdown link into the shared style state while `tui-markdown`
+/// consumes events one at a time.
+struct LinkTrackingEvents<I> {
+    inner: I,
+    active_link: Arc<AtomicU32>,
+    in_link: bool,
+    clear_on_next: bool,
+}
+
+impl<'a, I> Iterator for LinkTrackingEvents<I>
+where
+    I: Iterator<Item = pulldown_cmark::Event<'a>>,
+{
+    type Item = pulldown_cmark::Event<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.clear_on_next {
+            self.clear_on_next = false;
+            self.in_link = false;
+            self.active_link.store(NO_LINK, Ordering::Relaxed);
+        }
+        let event = self.inner.next()?;
+        match &event {
+            pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. }) => {
+                let id =
+                    crate::ui::hyperlink::intern_link_target(dest_url).map_or(NO_LINK, u32::from);
+                self.active_link.store(id, Ordering::Relaxed);
+                self.in_link = true;
+            }
+            pulldown_cmark::Event::End(pulldown_cmark::TagEnd::Link) => {
+                // Stay active through `pop_link`, which renders the ` (dest_url)` suffix.
+                self.clear_on_next = true;
+            }
+            pulldown_cmark::Event::SoftBreak if self.in_link => {
+                // Keep the break inside the link: `tui-markdown` renders a bare SoftBreak unstyled.
+                return Some(pulldown_cmark::Event::Text(pulldown_cmark::CowStr::Borrowed(" ")));
+            }
+            _ => {}
+        }
+        Some(event)
     }
 }
 
@@ -87,8 +167,22 @@ fn render_with_tui_markdown(
     bg: Option<Color>,
 ) -> Vec<Line<'static>> {
     render_markdown_safe_with(text, bg, |_text, bg| {
-        let rendered =
-            tui_markdown::Options::new(MarkdownStyle).table_width(width).render_events(events);
+        let has_markdown_links = events.iter().any(|event| {
+            matches!(event, pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { .. }))
+        });
+        let rendered = if has_markdown_links {
+            let active_link = Arc::new(AtomicU32::new(NO_LINK));
+            let style = LinkedMarkdownStyle { active_link: Arc::clone(&active_link) };
+            let tracked = LinkTrackingEvents {
+                inner: events.into_iter(),
+                active_link,
+                in_link: false,
+                clear_on_next: false,
+            };
+            tui_markdown::Options::new(style).table_width(width).render_events(tracked)
+        } else {
+            tui_markdown::Options::new(MarkdownStyle).table_width(width).render_events(events)
+        };
         rendered
             .lines
             .into_iter()
@@ -107,7 +201,7 @@ fn render_with_tui_markdown(
                     .collect();
                 let line_style =
                     if let Some(bg_color) = bg { line.style.bg(bg_color) } else { line.style };
-                Line::from(owned_spans).style(line_style)
+                Line::from(crate::ui::hyperlink::linkify_spans(owned_spans)).style(line_style)
             })
             .collect()
     })
@@ -129,6 +223,117 @@ mod tests {
 
     fn rendered_text(lines: &[Line<'_>]) -> Vec<String> {
         lines.iter().map(line_text).collect()
+    }
+
+    fn url_for(lines: &[Line<'_>], text: &str) -> Option<String> {
+        lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.content.as_ref() == text)
+            .and_then(|span| crate::ui::hyperlink::url_of_style(span.style))
+    }
+
+    fn all_urls(lines: &[Line<'_>]) -> Vec<(String, Option<String>)> {
+        lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .map(|span| (span.content.to_string(), crate::ui::hyperlink::url_of_style(span.style)))
+            .collect()
+    }
+
+    #[test]
+    fn markdown_link_label_and_destination_are_tagged() {
+        let lines =
+            render_markdown_at_width("[Rust docs](https://doc.rust-lang.org)", 80, None, false);
+        let want = Some("https://doc.rust-lang.org".to_owned());
+        assert_eq!(url_for(&lines, "Rust docs"), want);
+        assert_eq!(url_for(&lines, "https://doc.rust-lang.org"), want);
+        assert_eq!(url_for(&lines, " ("), None);
+        assert_eq!(url_for(&lines, ")"), None);
+    }
+
+    #[test]
+    fn markdown_link_to_local_file_resolves_with_fragment_or_line() {
+        for src in ["[config](Cargo.toml#L1)", "[config](Cargo.toml:1)"] {
+            let lines = render_markdown_at_width(src, 80, None, false);
+            let url = url_for(&lines, "config").unwrap_or_default();
+            assert!(url.starts_with("file://") && url.ends_with("/Cargo.toml"), "{src}: {url}");
+        }
+    }
+
+    #[test]
+    fn invalid_markdown_destinations_are_not_tagged_but_stay_readable() {
+        for src in ["[broken](/no/such/file.rs)", "[anchor](#sec)", "[js](javascript:alert(1))"] {
+            let lines = render_markdown_at_width(src, 80, None, false);
+            assert!(all_urls(&lines).iter().all(|(_, url)| url.is_none()), "{src}");
+            assert!(line_text(&lines[0]).starts_with(&src[1..src.find(']').unwrap_or(1)]));
+        }
+    }
+
+    #[test]
+    fn nested_formatting_and_inline_code_inherit_link() {
+        let lines = render_markdown_at_width(
+            "[**Bold** `Cargo.toml`](https://example.com)",
+            80,
+            None,
+            false,
+        );
+        let want = Some("https://example.com".to_owned());
+        assert_eq!(url_for(&lines, "Bold"), want);
+        assert_eq!(url_for(&lines, "Cargo.toml"), want);
+    }
+
+    #[test]
+    fn reference_links_are_tagged() {
+        let lines = render_markdown_at_width(
+            "[Alpha][alpha]\n\n[alpha]: https://alpha.test/a",
+            80,
+            None,
+            false,
+        );
+        let want = Some("https://alpha.test/a".to_owned());
+        assert_eq!(url_for(&lines, "Alpha"), want);
+        assert_eq!(url_for(&lines, "https://alpha.test/a"), want);
+    }
+
+    #[test]
+    fn wrapped_table_cell_link_keeps_tag_on_every_fragment() {
+        let src = "| Col | Link |\n| --- | --- |\n| x | [A very long clickable label](https://example.com/path) |";
+        let lines = render_markdown_at_width(src, 24, None, false);
+        let tagged: String = all_urls(&lines)
+            .into_iter()
+            .filter(|(_, url)| url.as_deref() == Some("https://example.com/path"))
+            .map(|(text, _)| text)
+            .collect();
+        for word in ["A", "very", "long", "clickable", "label"] {
+            assert!(tagged.contains(word), "{word} missing in {tagged:?}");
+        }
+        assert!(all_urls(&lines).iter().all(
+            |(t, u)| u.is_none() || !(t.contains('│') || t.trim() == "Col" || t.trim() == "x")
+        ));
+    }
+
+    #[test]
+    fn soft_break_inside_link_stays_linked() {
+        let lines = render_markdown_at_width("[multi\nline](https://example.com)", 80, None, false);
+        let linked: String = all_urls(&lines)
+            .into_iter()
+            .filter(|(_, url)| url.is_some())
+            .map(|(text, _)| text)
+            .collect();
+        assert!(linked.starts_with("multi line"), "{linked:?}");
+    }
+
+    #[test]
+    fn blockquote_with_code_block_tags_links() {
+        let src =
+            "> See [docs](https://example.com) and Cargo.toml\n>\n> ```rust\n> fn main() {}\n> ```";
+        let lines = render_markdown_at_width(src, 80, None, false);
+        assert_eq!(url_for(&lines, "docs"), Some("https://example.com".to_owned()));
+        assert_eq!(url_for(&lines, "https://example.com"), Some("https://example.com".to_owned()));
+        let cargo = url_for(&lines, "Cargo.toml").unwrap_or_default();
+        assert!(cargo.ends_with("/Cargo.toml"), "{cargo}");
+        assert_eq!(url_for(&lines, " ("), None);
     }
 
     fn document_rows(source: &str, width: u16) -> Vec<String> {
