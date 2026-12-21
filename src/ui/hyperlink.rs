@@ -7,33 +7,153 @@
 //! strips that color before drawing and wraps each linked run in OSC 8 sequences.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::Cell;
+use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Position, Size};
 use ratatui::style::{Color, Style};
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 const TAG: u8 = 0xFE;
 const MAX_LINKS: usize = u16::MAX as usize;
+const SWEEP_MIN_THRESHOLD: usize = 512;
+const BITSET_WORDS: usize = (u16::MAX as usize + 1) / 64;
 const PATH_CACHE_MAX_ENTRIES: usize = 4096;
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(2);
 const RETAINED_PATCHED_CAPACITY: usize = 4096;
 
-#[derive(Default)]
+/// Compact bitmap of `u16` hyperlink IDs still referenced by live caches or buffers.
+pub(crate) struct LiveLinkIds {
+    bits: Vec<u64>,
+}
+
+impl LiveLinkIds {
+    pub(crate) fn new() -> Self {
+        Self { bits: vec![0u64; BITSET_WORDS] }
+    }
+
+    pub(crate) fn mark(&mut self, id: u16) {
+        let idx = usize::from(id);
+        if let Some(word) = self.bits.get_mut(idx >> 6) {
+            *word |= 1u64 << (idx & 63);
+        }
+    }
+
+    pub(crate) fn contains(&self, id: u16) -> bool {
+        let idx = usize::from(id);
+        self.bits.get(idx >> 6).is_some_and(|word| (word & (1u64 << (idx & 63))) != 0)
+    }
+
+    pub(crate) fn mark_color(&mut self, color: Option<Color>) {
+        if let Some(id) = color.and_then(link_id_of) {
+            self.mark(id);
+        }
+    }
+
+    pub(crate) fn mark_span(&mut self, span: &Span<'_>) {
+        self.mark_color(span.style.underline_color);
+    }
+
+    pub(crate) fn mark_lines(&mut self, lines: &[Line<'_>]) {
+        for line in lines {
+            self.mark_color(line.style.underline_color);
+            for span in &line.spans {
+                self.mark_span(span);
+            }
+        }
+    }
+
+    pub(crate) fn mark_ids(&mut self, ids: &[u16]) {
+        for &id in ids {
+            self.mark(id);
+        }
+    }
+}
+
 struct Registry {
     ids: HashMap<Arc<str>, u16>,
-    urls: Vec<Arc<str>>,
+    slots: Vec<Option<Arc<str>>>,
+    free: VecDeque<u16>,
+    next_sweep_at: usize,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            ids: HashMap::new(),
+            slots: Vec::new(),
+            free: VecDeque::new(),
+            next_sweep_at: SWEEP_MIN_THRESHOLD,
+        }
+    }
+}
+
+impl Registry {
+    fn intern(&mut self, url: &str) -> Option<u16> {
+        if url.is_empty() || url.chars().any(char::is_control) {
+            return None;
+        }
+        if let Some(&id) = self.ids.get(url) {
+            return Some(id);
+        }
+        let shared: Arc<str> = Arc::from(url);
+        let id = if let Some(id) = self.free.pop_front() {
+            let slot = self.slots.get_mut(usize::from(id))?;
+            *slot = Some(Arc::clone(&shared));
+            id
+        } else {
+            if self.slots.len() >= MAX_LINKS {
+                return None;
+            }
+            let id = u16::try_from(self.slots.len()).ok()?;
+            self.slots.push(Some(Arc::clone(&shared)));
+            id
+        };
+        self.ids.insert(shared, id);
+        Some(id)
+    }
+
+    fn get(&self, id: u16) -> Option<&str> {
+        self.slots.get(usize::from(id)).and_then(Option::as_deref)
+    }
+
+    fn needs_sweep(&self) -> bool {
+        self.ids.len() >= self.next_sweep_at
+    }
+
+    fn sweep_unused(&mut self, live: &LiveLinkIds) -> usize {
+        let mut removed = 0usize;
+        for (idx, slot) in self.slots.iter_mut().enumerate() {
+            let Ok(id) = u16::try_from(idx) else {
+                continue;
+            };
+            if live.contains(id) {
+                continue;
+            }
+            if let Some(url) = slot.take() {
+                self.ids.remove(&url);
+                self.free.push_back(id);
+                removed += 1;
+            }
+        }
+        if self.ids.is_empty() {
+            self.slots.clear();
+            self.free.clear();
+        }
+        self.next_sweep_at = self.ids.len().saturating_mul(2).clamp(SWEEP_MIN_THRESHOLD, MAX_LINKS);
+        removed
+    }
 }
 
 static HAS_LINKS: AtomicBool = AtomicBool::new(false);
+static SWEEP_NEEDED: AtomicBool = AtomicBool::new(false);
 static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
 
 const fn link_id_of(color: Color) -> Option<u16> {
@@ -47,23 +167,61 @@ const fn has_link_tag(color: Option<Color>) -> bool {
     matches!(color, Some(Color::Rgb(TAG, _, _)))
 }
 
+pub(crate) fn has_links() -> bool {
+    HAS_LINKS.load(Ordering::Relaxed)
+}
+
+pub(crate) fn needs_sweep() -> bool {
+    SWEEP_NEEDED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn collect_line_link_ids(lines: &[Line<'_>], out: &mut Vec<u16>) {
+    out.clear();
+    for line in lines {
+        if let Some(id) = line.style.underline_color.and_then(link_id_of) {
+            out.push(id);
+        }
+        for span in &line.spans {
+            if let Some(id) = span.style.underline_color.and_then(link_id_of) {
+                out.push(id);
+            }
+        }
+    }
+}
+
+pub(crate) fn collect_buffer_link_ids(buf: &Buffer, out: &mut Vec<u16>) {
+    out.clear();
+    for cell in buf.content() {
+        if let Some(id) = link_id_of(cell.underline_color) {
+            out.push(id);
+        }
+    }
+}
+
+/// Drops registry entries not present in `live` and recycles their `u16` IDs.
+pub(crate) fn sweep_unused(live: &LiveLinkIds) -> usize {
+    let Ok(mut guard) = REGISTRY.lock() else {
+        return 0;
+    };
+    let removed = guard.as_mut().map_or(0, |registry| registry.sweep_unused(live));
+    SWEEP_NEEDED.store(false, Ordering::Relaxed);
+    removed
+}
+
 fn intern(url: &str) -> Option<u16> {
     if url.is_empty() || url.chars().any(char::is_control) {
         return None;
     }
     let mut guard = REGISTRY.lock().ok()?;
     let registry = guard.get_or_insert_with(Registry::default);
-    if let Some(&id) = registry.ids.get(url) {
-        return Some(id);
-    }
-    if registry.urls.len() >= MAX_LINKS {
+    let Some(id) = registry.intern(url) else {
+        SWEEP_NEEDED.store(true, Ordering::Relaxed);
         return None;
-    }
-    let id = u16::try_from(registry.urls.len()).ok()?;
-    let shared: Arc<str> = Arc::from(url);
-    registry.urls.push(Arc::clone(&shared));
-    registry.ids.insert(shared, id);
+    };
     HAS_LINKS.store(true, Ordering::Relaxed);
+    if registry.needs_sweep() {
+        SWEEP_NEEDED.store(true, Ordering::Relaxed);
+    }
     Some(id)
 }
 
@@ -94,27 +252,37 @@ pub(crate) fn tag_link_target(style: Style, raw: &str) -> Style {
 
 #[cfg(test)]
 pub(crate) fn url_of_style(style: Style) -> Option<String> {
-    let id = usize::from(link_id_of(style.underline_color?)?);
-    REGISTRY.lock().ok()?.as_ref()?.urls.get(id).map(|url| String::from(&**url))
+    let id = link_id_of(style.underline_color?)?;
+    REGISTRY.lock().ok()?.as_ref()?.get(id).map(str::to_owned)
+}
+
+#[cfg(any(not(unix), test))]
+fn windows_file_url(path_str: &str) -> String {
+    // `std::fs::canonicalize` on Windows returns verbatim paths (`\\?\C:\...`).
+    let stripped = path_str.strip_prefix(r"\\?\").unwrap_or(path_str);
+    let normalized = stripped.replace('\\', "/");
+    let normalized = normalized.strip_prefix("//?/").unwrap_or(&normalized);
+    let mut url = String::from("file://");
+    // RFC 8089: drive-letter paths need a leading slash (`file:///C:/...`).
+    if !normalized.starts_with('/') {
+        url.push('/');
+    }
+    encode_url_bytes(&mut url, normalized.as_bytes());
+    url
 }
 
 fn file_url(path: &Path) -> String {
-    let mut url = String::from("file://");
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
+        let mut url = String::from("file://");
         encode_url_bytes(&mut url, path.as_os_str().as_bytes());
+        url
     }
     #[cfg(not(unix))]
     {
-        // RFC 8089: drive-letter paths need a leading slash (`file:///C:/...`).
-        let text = path.to_string_lossy().replace('\\', "/");
-        if !text.starts_with('/') {
-            url.push('/');
-        }
-        encode_url_bytes(&mut url, text.as_bytes());
+        windows_file_url(&path.to_string_lossy())
     }
-    url
 }
 
 fn encode_url_bytes(out: &mut String, bytes: &[u8]) {
@@ -183,10 +351,37 @@ thread_local! {
     static PATCHED_CELLS: RefCell<Vec<Cell>> = const { RefCell::new(Vec::new()) };
 }
 
+fn is_network_or_device_path_str(raw: &str) -> bool {
+    matches!(raw.as_bytes(), [b'\\' | b'/', b'\\' | b'/', ..])
+}
+
+fn is_network_or_device_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(
+                    prefix.kind(),
+                    Prefix::UNC(..)
+                        | Prefix::VerbatimUNC(..)
+                        | Prefix::DeviceNS(..)
+                        | Prefix::Verbatim(..)
+                )
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_str().is_some_and(is_network_or_device_path_str)
+    }
+}
+
 fn is_unlikely_path(raw: &str) -> bool {
     raw.is_empty()
         || raw.len() > 1024
         || matches!(raw, "." | ".." | "./" | "../")
+        || is_network_or_device_path_str(raw)
         || raw.chars().any(char::is_control)
         || (!raw.contains('/')
             && !raw.starts_with('~')
@@ -213,6 +408,9 @@ fn resolve_path(raw: &str) -> Option<PathBuf> {
     let joined = if raw == "~" {
         home_dir()?.to_path_buf()
     } else if let Some(rest) = raw.strip_prefix("~/") {
+        if is_network_or_device_path_str(rest) {
+            return None;
+        }
         home_dir()?.join(rest)
     } else if raw.starts_with('/') {
         PathBuf::from(raw)
@@ -220,7 +418,12 @@ fn resolve_path(raw: &str) -> Option<PathBuf> {
         PATH_CACHE.with(|cell| cell.borrow_mut().cwd(now))?.join(raw)
     };
 
-    let resolved = joined.exists().then(|| normalize(&joined));
+    if is_network_or_device_path(&joined) {
+        return None;
+    }
+
+    let resolved =
+        std::fs::canonicalize(&joined).ok().filter(|path| !is_network_or_device_path(path));
     PATH_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
         if cache.entries.len() >= PATH_CACHE_MAX_ENTRIES {
@@ -233,45 +436,67 @@ fn resolve_path(raw: &str) -> Option<PathBuf> {
     resolved
 }
 
-/// Drop `.` and fold `..` lexically; symlinks stay as written.
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
 const LEADING: &[char] = &['(', '[', '{', '<', '"', '\'', '`', '*', '_'];
 const TRAILING: &[char] =
     &[')', ']', '}', '>', '"', '\'', '`', '*', '_', '.', ',', ';', ':', '!', '?'];
 
-fn trim_trailing_token(mut core: &str) -> &str {
-    while let Some(last) = core.chars().next_back() {
-        let keep = match last {
-            ')' => has_matching_open(core, b'(', b')'),
-            ']' => has_matching_open(core, b'[', b']'),
-            '}' => has_matching_open(core, b'{', b'}'),
-            _ => !TRAILING.contains(&last),
+#[derive(Default)]
+struct BracketCounts {
+    open_paren: usize,
+    close_paren: usize,
+    open_bracket: usize,
+    close_bracket: usize,
+    open_brace: usize,
+    close_brace: usize,
+}
+
+impl BracketCounts {
+    fn count(text: &str) -> Self {
+        let mut counts = Self::default();
+        for &byte in text.as_bytes() {
+            match byte {
+                b'(' => counts.open_paren += 1,
+                b')' => counts.close_paren += 1,
+                b'[' => counts.open_bracket += 1,
+                b']' => counts.close_bracket += 1,
+                b'{' => counts.open_brace += 1,
+                b'}' => counts.close_brace += 1,
+                _ => {}
+            }
+        }
+        counts
+    }
+
+    fn trim_closing(&mut self, ch: char) -> bool {
+        let (opens, closes) = match ch {
+            ')' => (self.open_paren, &mut self.close_paren),
+            ']' => (self.open_bracket, &mut self.close_bracket),
+            '}' => (self.open_brace, &mut self.close_brace),
+            _ => return false,
         };
-        if keep {
+        if opens >= *closes {
+            return false;
+        }
+        *closes = closes.saturating_sub(1);
+        true
+    }
+}
+
+fn trim_trailing_token(mut core: &str) -> &str {
+    let mut counts: Option<BracketCounts> = None;
+    while let Some(last) = core.chars().next_back() {
+        let trim = match last {
+            ')' | ']' | '}' => {
+                counts.get_or_insert_with(|| BracketCounts::count(core)).trim_closing(last)
+            }
+            _ => TRAILING.contains(&last),
+        };
+        if !trim {
             break;
         }
         core = &core[..core.len() - last.len_utf8()];
     }
     core
-}
-
-fn has_matching_open(text: &str, open: u8, close: u8) -> bool {
-    let opens = text.bytes().filter(|&b| b == open).count();
-    let closes = text.bytes().filter(|&b| b == close).count();
-    opens >= closes
 }
 
 fn token_url(token: &str) -> Option<String> {
@@ -374,7 +599,7 @@ fn cell_step(cell: &Cell) -> u16 {
 fn patch_linked_cells(cells: &[(u16, u16, &Cell)], patched: &mut Vec<Cell>) {
     patched.clear();
     let guard = REGISTRY.lock().ok();
-    let urls = guard.as_ref().and_then(|entry| entry.as_ref()).map(|reg| reg.urls.as_slice());
+    let registry = guard.as_ref().and_then(|entry| entry.as_ref());
 
     for (i, &(x, y, orig)) in cells.iter().enumerate() {
         let Some(id) = link_id_of(orig.underline_color) else {
@@ -382,7 +607,7 @@ fn patch_linked_cells(cells: &[(u16, u16, &Cell)], patched: &mut Vec<Cell>) {
         };
         let mut cell = orig.clone();
         cell.underline_color = Color::Reset;
-        if let Some(url) = urls.and_then(|table| table.get(usize::from(id))) {
+        if let Some(url) = registry.and_then(|reg| reg.get(id)) {
             let continues = i > 0
                 && cells[i - 1].1 == y
                 && link_id_of(cells[i - 1].2.underline_color) == Some(id)
@@ -517,8 +742,8 @@ mod tests {
     use ratatui::backend::CrosstermBackend;
 
     fn url_of(color: Color) -> Option<String> {
-        let id = usize::from(link_id_of(color)?);
-        REGISTRY.lock().ok()?.as_ref()?.urls.get(id).map(ToString::to_string)
+        let id = link_id_of(color)?;
+        REGISTRY.lock().ok()?.as_ref()?.get(id).map(str::to_owned)
     }
 
     #[test]
@@ -651,5 +876,152 @@ mod tests {
             multi_row.contains("\x1b]8;;https://example.com\x1b\\b\x1b]8;;\x1b\\"),
             "{multi_row:?}"
         );
+    }
+
+    #[test]
+    fn excludes_unc_and_network_paths_from_filesystem_checks() {
+        for raw in [
+            r"\\server\share\file.txt",
+            "//server/share/file.txt",
+            r"\\?\UNC\server\share\file.txt",
+            r"\\.\pipe\claude",
+            r"\/server\share\file.txt",
+            r"/\server/share/file.txt",
+            r"~/\\server\share\file.txt",
+        ] {
+            assert_eq!(resolve_path(raw), None, "resolve_path({raw:?})");
+            assert_eq!(token_url(raw), None, "token_url({raw:?})");
+            assert_eq!(resolve_link_target(raw), None, "resolve_link_target({raw:?})");
+            let spans = linkify_spans(vec![Span::raw(format!("see {raw} now"))]);
+            assert!(
+                spans.iter().all(|span| span.style.underline_color.is_none()),
+                "network path must not be linkified: {raw:?}"
+            );
+        }
+        assert!(is_network_or_device_path(Path::new(r"\\server\share\file.txt")));
+        assert!(is_network_or_device_path(Path::new("//server/share/file.txt")));
+    }
+
+    #[test]
+    fn trims_mixed_and_pathological_trailing_brackets_in_linear_time() {
+        for (input, expected) in [
+            (
+                "https://en.wikipedia.org/wiki/Rust_(programming_language)).)",
+                "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+            ),
+            ("https://a.test/x[0]]]", "https://a.test/x[0]"),
+            ("https://a.test/x{1}}}", "https://a.test/x{1}"),
+            ("https://a.test/x([0])]).", "https://a.test/x([0])"),
+            ("https://a.test/x))))", "https://a.test/x"),
+        ] {
+            assert_eq!(trim_trailing_token(input), expected, "{input}");
+        }
+
+        // Quadratic rescanning over 60,000 trailing brackets would take seconds;
+        // single-pass counting finishes in sub-millisecond time.
+        let pathological = format!("https://example.com/path{}", ")]}".repeat(20_000));
+        assert_eq!(trim_trailing_token(&pathological), "https://example.com/path");
+        let spans = linkify_spans(vec![Span::raw(pathological)]);
+        assert_eq!(spans[0].content.as_ref(), "https://example.com/path");
+        assert_eq!(
+            url_of(spans[0].style.underline_color.unwrap()).as_deref(),
+            Some("https://example.com/path")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_parent_traversal_preserves_filesystem_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_sub = dir.path().join("real").join("sub");
+        std::fs::create_dir_all(&real_sub).unwrap();
+        let real_sibling = dir.path().join("real").join("sibling.txt");
+        std::fs::write(&real_sibling, "real").unwrap();
+        // Decoy at tempdir root: lexical `..` folding would wrongly resolve here.
+        let decoy_sibling = dir.path().join("sibling.txt");
+        std::fs::write(&decoy_sibling, "decoy").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real_sub, &link).unwrap();
+
+        let raw = format!("{}/../sibling.txt", link.display());
+        let expected_path = std::fs::canonicalize(&real_sibling).unwrap();
+        let expected_url = file_url(&expected_path);
+
+        assert_eq!(resolve_path(&raw), Some(expected_path));
+        assert_eq!(resolve_link_target(&raw).as_deref(), Some(expected_url.as_str()));
+
+        let spans = linkify_spans(vec![Span::raw(raw)]);
+        let url = url_of(spans[0].style.underline_color.unwrap()).unwrap();
+        assert_eq!(url, expected_url);
+        assert_ne!(url, file_url(&std::fs::canonicalize(&decoy_sibling).unwrap()));
+    }
+
+    #[test]
+    fn windows_file_url_strips_verbatim_prefix() {
+        assert_eq!(
+            windows_file_url(r"\\?\C:\Users\alice\Cargo.toml"),
+            "file:///C:/Users/alice/Cargo.toml"
+        );
+        assert_eq!(windows_file_url(r"\\?\C:\My Folder\a.txt"), "file:///C:/My%20Folder/a.txt");
+        assert_eq!(
+            windows_file_url(r"C:\Users\alice\Cargo.toml"),
+            "file:///C:/Users/alice/Cargo.toml"
+        );
+    }
+
+    #[test]
+    fn registry_sweep_reclaims_unused_streaming_partials_and_preserves_live_ids() {
+        let mut reg = Registry::default();
+        let kept_id = reg.intern("https://kept.example/doc").unwrap();
+        let mut partial_ids = Vec::new();
+        for i in 0..600 {
+            partial_ids.push(reg.intern(&format!("https://stream.example/{i}")).unwrap());
+        }
+        assert!(reg.needs_sweep());
+        let final_id = *partial_ids.last().unwrap();
+
+        let mut live = LiveLinkIds::new();
+        live.mark(kept_id);
+        live.mark(final_id);
+        let removed = reg.sweep_unused(&live);
+
+        assert_eq!(removed, 599);
+        assert_eq!(reg.ids.len(), 2);
+        assert_eq!(reg.get(kept_id), Some("https://kept.example/doc"));
+        assert_eq!(reg.get(final_id), Some("https://stream.example/599"));
+        assert_eq!(reg.get(partial_ids[0]), None);
+
+        let slots_before = reg.slots.len();
+        let recycled = reg.intern("https://fresh.example/next").unwrap();
+        assert_eq!(reg.slots.len(), slots_before, "sweep should recycle freed slots");
+        assert_eq!(reg.get(recycled), Some("https://fresh.example/next"));
+        assert_eq!(reg.get(kept_id), Some("https://kept.example/doc"));
+    }
+
+    #[test]
+    fn registry_reuses_freed_slots_past_u16_capacity() {
+        let mut reg = Registry::default();
+        let pinned_id = reg.intern("https://pinned.example/keep").unwrap();
+
+        let mut live = LiveLinkIds::new();
+        live.mark(pinned_id);
+
+        // Intern 80,000 unique URLs across two waves (> u16::MAX = 65,535).
+        for wave in 0..2 {
+            for i in 0..40_000 {
+                let url = format!("https://wave-{wave}.example/{i}");
+                let id =
+                    reg.intern(&url).expect("freed slots keep interning working past u16::MAX");
+                assert_eq!(reg.get(id), Some(url.as_str()));
+            }
+            let removed = reg.sweep_unused(&live);
+            assert_eq!(removed, 40_000);
+            assert_eq!(reg.ids.len(), 1);
+            assert_eq!(reg.get(pinned_id), Some("https://pinned.example/keep"));
+        }
+
+        let after_id = reg.intern("https://after-limit.example/ok").unwrap();
+        assert_eq!(reg.get(after_id), Some("https://after-limit.example/ok"));
+        assert_eq!(reg.get(pinned_id), Some("https://pinned.example/keep"));
     }
 }

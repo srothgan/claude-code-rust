@@ -233,7 +233,7 @@ impl<I: RuntimeIo> TerminalRuntime<I> {
     /// surface the rebuild's clearing and the draw reach the terminal as one synchronized update,
     /// so the terminal never shows the cleared screen on its own.
     pub(crate) fn render_active_surface(&mut self, app: &mut App) -> anyhow::Result<()> {
-        match self.session_mut()? {
+        let result = match self.session_mut()? {
             SurfaceTerminalSession::Chat(session) => {
                 let io = session.io().clone();
                 let result = io.synchronized(|| self.render_pass(app));
@@ -241,7 +241,40 @@ impl<I: RuntimeIo> TerminalRuntime<I> {
                 result
             }
             SurfaceTerminalSession::Fullscreen(_) => self.render_pass(app),
+        };
+        if result.is_ok() {
+            self.maybe_sweep_hyperlinks(app);
         }
+        result
+    }
+
+    fn maybe_sweep_hyperlinks(&self, app: &App) {
+        if !crate::ui::hyperlink::needs_sweep() {
+            return;
+        }
+        if let Some(SurfaceTerminalSession::Chat(session)) = &self.session
+            && !session.can_sweep_links()
+        {
+            return;
+        }
+        if let Some(session) = &self.suspended_chat_session
+            && !session.can_sweep_links()
+        {
+            return;
+        }
+        let mut live = crate::ui::hyperlink::LiveLinkIds::new();
+        app.collect_live_link_ids(&mut live);
+        match &self.session {
+            Some(SurfaceTerminalSession::Chat(session)) => session.collect_live_link_ids(&mut live),
+            Some(SurfaceTerminalSession::Fullscreen(session)) => {
+                session.collect_live_link_ids(&mut live);
+            }
+            None => {}
+        }
+        if let Some(session) = &self.suspended_chat_session {
+            session.collect_live_link_ids(&mut live);
+        }
+        let _ = crate::ui::hyperlink::sweep_unused(&live);
     }
 
     fn render_pass(&mut self, app: &mut App) -> anyhow::Result<()> {

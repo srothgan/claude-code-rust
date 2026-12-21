@@ -263,7 +263,13 @@ mod tests {
 
     #[test]
     fn invalid_markdown_destinations_are_not_tagged_but_stay_readable() {
-        for src in ["[broken](/no/such/file.rs)", "[anchor](#sec)", "[js](javascript:alert(1))"] {
+        for src in [
+            "[broken](/no/such/file.rs)",
+            "[anchor](#sec)",
+            "[js](javascript:alert(1))",
+            r"[unc](\\server\share\file.txt)",
+            "[unc-fwd](//server/share/file.txt)",
+        ] {
             let lines = render_markdown_at_width(src, 80, None, false);
             assert!(all_urls(&lines).iter().all(|(_, url)| url.is_none()), "{src}");
             assert!(line_text(&lines[0]).starts_with(&src[1..src.find(']').unwrap_or(1)]));

@@ -424,6 +424,17 @@ impl<I: TerminalIo> ChatTerminal<I> {
         ids
     }
 
+    pub(super) fn collect_live_link_ids(&self, live: &mut crate::ui::hyperlink::LiveLinkIds) {
+        for batch in &self.pending_history {
+            live.mark_lines(batch.rows.slice(batch.next_row..batch.rows.len()));
+        }
+        if let Some(replay) = &self.replay {
+            for batch in &replay.pending_batches {
+                live.mark_lines(batch.rows.slice(batch.next_row..batch.rows.len()));
+            }
+        }
+    }
+
     /// Parks the cursor on the last viewport row so output printed after exit starts below it.
     pub(super) fn park_cursor_at_viewport_end(&self) -> anyhow::Result<()> {
         let Some(area) = self.state.area else {

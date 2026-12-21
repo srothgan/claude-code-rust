@@ -256,6 +256,13 @@ impl App {
         self.trust.is_trusted()
     }
 
+    pub(crate) fn collect_live_link_ids(&self, live: &mut crate::ui::hyperlink::LiveLinkIds) {
+        self.transcript.collect_live_link_ids(live);
+        if let Some(wrapped) = self.agents.transcript.as_ref().and_then(|t| t.wrapped.as_ref()) {
+            live.mark_lines(&wrapped.rows);
+        }
+    }
+
     /// Enforce history retention and record metrics.
     ///
     /// Wrapper around [`Self::enforce_history_retention`] that feeds the returned stats
