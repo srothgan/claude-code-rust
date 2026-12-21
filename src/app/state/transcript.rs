@@ -82,4 +82,12 @@ impl Transcript {
             })
         })
     }
+
+    pub(crate) fn collect_live_link_ids(&self, live: &mut crate::ui::hyperlink::LiveLinkIds) {
+        for message in &self.messages {
+            for block in &message.blocks {
+                block.cache().for_each_cached_span(|span| live.mark_span(span));
+            }
+        }
+    }
 }

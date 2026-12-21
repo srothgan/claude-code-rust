@@ -124,6 +124,26 @@ impl BlockCache {
         }
     }
 
+    pub(crate) fn for_each_cached_span(
+        &self,
+        mut visit: impl FnMut(&ratatui::text::Span<'static>),
+    ) {
+        if self.rendered_version == Some(self.version)
+            && let Some(lines) = &self.lines
+        {
+            for line in lines {
+                for span in &line.spans {
+                    visit(span);
+                }
+            }
+        }
+        if let Some(inline) = self.inline.borrow().as_ref() {
+            for span in &inline.spans {
+                visit(span);
+            }
+        }
+    }
+
     #[must_use]
     pub fn cached_bytes(&self) -> usize {
         let inline_bytes = self.inline.borrow().as_ref().map_or(0, |cached| {
