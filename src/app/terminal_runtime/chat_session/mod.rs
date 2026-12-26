@@ -35,6 +35,7 @@ pub(super) struct ChatTerminalSession<I: TerminalIo = NativeTerminalIo> {
     preparation: Option<Box<ReplayPreparation>>,
     composer_cache: Box<ComposerCache>,
     live_rows_cache: Option<Box<LiveRowsCache>>,
+    last_drawn_link_ids: Vec<u16>,
 }
 
 /// The last serialized live rows and what they were built from. A frame with equal inputs, such
@@ -388,6 +389,7 @@ impl ChatTerminalSession {
             preparation: None,
             composer_cache: Box::default(),
             live_rows_cache: None,
+            last_drawn_link_ids: Vec::new(),
         }
     }
 }
@@ -399,6 +401,18 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
 
     pub(super) fn layout_ready(&self) -> bool {
         self.preparation.is_some() && !self.terminal.has_pending_history_rows()
+    }
+
+    pub(super) fn can_sweep_links(&self) -> bool {
+        self.preparation.is_none()
+    }
+
+    pub(super) fn collect_live_link_ids(&self, live: &mut crate::ui::hyperlink::LiveLinkIds) {
+        if let Some(cache) = &self.live_rows_cache {
+            live.mark_lines(cache.rows.rows());
+        }
+        live.mark_ids(&self.last_drawn_link_ids);
+        self.terminal.collect_live_link_ids(live);
     }
 
     fn needs_draw(&self, app: &App, rows: &SerializedLiveRows) -> bool {
@@ -443,6 +457,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
         self.history.reset_for_replay();
         self.preparation = Some(Box::new(ReplayPreparation::new(app)));
+        self.last_drawn_link_ids.clear();
     }
 
     pub(super) fn clear_mutable_viewport(&mut self) {
@@ -455,6 +470,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 error_message = %err,
             );
         }
+        self.last_drawn_link_ids.clear();
     }
 
     pub(super) fn suspend_for_fullscreen(&mut self) {
@@ -766,6 +782,14 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         let Some(outcome) = self.resolve_chat_draw_outcome(app, outcome_result)? else {
             return Ok(());
         };
+        if crate::ui::hyperlink::has_links() {
+            crate::ui::hyperlink::collect_line_link_ids(
+                visible_live_rows,
+                &mut self.last_drawn_link_ids,
+            );
+        } else {
+            self.last_drawn_link_ids.clear();
+        }
         let visible_start = if reading {
             layout_plan.live_window.start
         } else {
@@ -993,6 +1017,7 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
                 error_message = %err,
             );
         }
+        self.last_drawn_link_ids.clear();
     }
 
     /// Rows each composer part takes at `width`, laid out as the next draw would.
@@ -1964,6 +1989,7 @@ mod tests {
             preparation: None,
             composer_cache: Box::default(),
             live_rows_cache: None,
+            last_drawn_link_ids: Vec::new(),
         }
     }
 

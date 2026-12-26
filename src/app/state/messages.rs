@@ -324,6 +324,20 @@ pub enum MessageBlock {
     UserDialog(UserDialogBlock),
 }
 
+impl MessageBlock {
+    pub(crate) fn cache(&self) -> &BlockCache {
+        match self {
+            Self::Text(block) => &block.cache,
+            Self::BtwExchange(block) => &block.cache,
+            Self::Notice(block) => &block.text.cache,
+            Self::ToolCall(tool) | Self::ToolResult { tool, .. } => &tool.cache,
+            Self::Welcome(block) => &block.cache,
+            Self::ImageAttachment(block) => &block.cache,
+            Self::UserDialog(block) => &block.cache,
+        }
+    }
+}
+
 /// Presentation-only side-question exchange. It is never reconstructed as main conversation
 /// history and uses one immutable render cache for the complete bordered card.
 pub struct BtwExchangeBlock {

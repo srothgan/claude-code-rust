@@ -527,6 +527,7 @@ impl SessionFixture {
                 preparation: None,
                 composer_cache: Box::default(),
                 live_rows_cache: None,
+                last_drawn_link_ids: Vec::new(),
             },
             io,
             app,
@@ -1727,4 +1728,54 @@ fn replay_spaces_messages_after_one_that_renders_nothing_like_a_full_layout() {
     let (_, history) = replayed_history(1_000, build);
     assert_eq!(occurrences(&history, SCROLLBACK_CUT), 0);
     assert_eq!(history, expected);
+}
+
+#[test]
+fn live_link_collection_keeps_cached_and_drawn_urls_while_dropping_streaming_partials() {
+    use crate::app::{ChatMessage, MessageBlock, MessageRole, TextBlock};
+    use crate::ui::hyperlink::{LiveLinkIds, intern_link_target};
+
+    let mut f = SessionFixture::new(80, 20);
+    let user_url = "https://cached-user-link.example/guide";
+    let partial_url = "https://streaming-live-link.example/par";
+    let final_url = "https://streaming-live-link.example/partial-complete";
+
+    f.app.push_message_tracked(ChatMessage::new(
+        MessageRole::User,
+        vec![MessageBlock::Text(TextBlock::from_complete(&format!("[guide]({user_url})")))],
+        None,
+    ));
+    f.app.push_message_tracked(assistant_blocks_message(vec![MessageBlock::Text(
+        TextBlock::new(partial_url.to_owned()),
+    )]));
+    f.app.bind_active_turn_assistant(1);
+    f.app.seed_status(AppStatus::Running);
+
+    // Frame 1 renders the user message (populates BlockCache) and the partial streaming URL.
+    f.session.update(&mut f.app).unwrap();
+    let user_id = intern_link_target(user_url).unwrap();
+    let partial_id = intern_link_target(partial_url).unwrap();
+    let mut live_frame1 = LiveLinkIds::new();
+    f.app.collect_live_link_ids(&mut live_frame1);
+    f.session.collect_live_link_ids(&mut live_frame1);
+    assert!(live_frame1.contains(user_id), "cached user message link must stay live");
+    assert!(live_frame1.contains(partial_id), "currently drawn streaming link must stay live");
+
+    // Frame 2 advances the streaming URL; the partial URL is superseded and no longer live.
+    if let MessageBlock::Text(block) = &mut f.app.transcript.messages_mut()[1].blocks[0] {
+        block.text = final_url.to_owned();
+    }
+    f.app.surface_dirty.chat.request_repaint();
+    f.session.update(&mut f.app).unwrap();
+    let final_id = intern_link_target(final_url).unwrap();
+
+    let mut live_frame2 = LiveLinkIds::new();
+    f.app.collect_live_link_ids(&mut live_frame2);
+    f.session.collect_live_link_ids(&mut live_frame2);
+    assert!(live_frame2.contains(user_id), "cached user message link must remain live");
+    assert!(live_frame2.contains(final_id), "updated streaming link must be live");
+    assert!(
+        !live_frame2.contains(partial_id),
+        "superseded streaming partial URL must be eligible for sweep"
+    );
 }

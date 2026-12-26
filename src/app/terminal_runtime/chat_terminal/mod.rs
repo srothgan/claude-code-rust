@@ -39,9 +39,9 @@ pub(super) trait TerminalIo: Clone {
 pub(crate) struct NativeTerminalIo;
 
 impl TerminalIo for NativeTerminalIo {
-    type Backend = CrosstermBackend<FrameWriter>;
+    type Backend = crate::ui::hyperlink::HyperlinkBackend<CrosstermBackend<FrameWriter>>;
     fn backend(&self) -> Self::Backend {
-        CrosstermBackend::new(FrameWriter)
+        crate::ui::hyperlink::HyperlinkBackend::new(CrosstermBackend::new(FrameWriter))
     }
     fn snapshot(&self) -> anyhow::Result<TerminalSnapshot> {
         TerminalSnapshot::current("failed to read terminal size")
@@ -422,6 +422,17 @@ impl<I: TerminalIo> ChatTerminal<I> {
             ids.extend(replay.pending_ids().cloned());
         }
         ids
+    }
+
+    pub(super) fn collect_live_link_ids(&self, live: &mut crate::ui::hyperlink::LiveLinkIds) {
+        for batch in &self.pending_history {
+            live.mark_lines(batch.rows.slice(batch.next_row..batch.rows.len()));
+        }
+        if let Some(replay) = &self.replay {
+            for batch in &replay.pending_batches {
+                live.mark_lines(batch.rows.slice(batch.next_row..batch.rows.len()));
+            }
+        }
     }
 
     /// Parks the cursor on the last viewport row so output printed after exit starts below it.

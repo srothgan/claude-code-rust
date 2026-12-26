@@ -291,6 +291,7 @@ impl DocumentState {
             } else {
                 let mut spans = Vec::new();
                 inline_spans(node, MarkdownStyle.blockquote(), layout, &mut spans);
+                let spans = crate::ui::hyperlink::linkify_spans(spans);
                 out.extend(prefix_lines(vec![Line::from(spans)], prefix, layout.width, layout.bg));
             }
             self.next_node += 1;
@@ -703,6 +704,7 @@ fn inline_spans(node: &Node<'_>, style: Style, layout: Layout<'_>, spans: &mut V
     let styles = MarkdownStyle;
     match node {
         Node::Block(tag, _, children) => {
+            let outer_style = style;
             let style = match tag {
                 Tag::Heading { level, .. } => style.patch(styles.heading(heading_level(*level))),
                 Tag::Strong => style.add_modifier(Modifier::BOLD),
@@ -711,7 +713,9 @@ fn inline_spans(node: &Node<'_>, style: Style, layout: Layout<'_>, spans: &mut V
                     style.add_modifier(Modifier::DIM | Modifier::ITALIC)
                 }
                 Tag::Strikethrough => style.add_modifier(Modifier::CROSSED_OUT),
-                Tag::Link { .. } => style.patch(styles.link()),
+                Tag::Link { dest_url, .. } => {
+                    crate::ui::hyperlink::tag_link_target(style.patch(styles.link()), dest_url)
+                }
                 Tag::Image { .. } => style.patch(styles.image_alt()),
                 _ => style,
             };
@@ -722,7 +726,9 @@ fn inline_spans(node: &Node<'_>, style: Style, layout: Layout<'_>, spans: &mut V
                 inline_spans(child, style, layout, spans);
             }
             if let Tag::Link { dest_url, .. } = tag {
-                spans.push(Span::styled(format!(" ({dest_url})"), style));
+                spans.push(Span::styled(" (", outer_style));
+                spans.push(Span::styled(dest_url.to_string(), style));
+                spans.push(Span::styled(")", outer_style));
             }
             if let Tag::Image { dest_url, .. } = tag
                 && children.is_empty()
