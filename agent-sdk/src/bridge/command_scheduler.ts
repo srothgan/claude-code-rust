@@ -13,9 +13,7 @@ export interface QueueDeadline {
 }
 
 type CommandLane =
-  | { kind: "lifecycle" }
-  | { kind: "session"; sessionId: string }
-  | { kind: "unblocking" };
+  { kind: "lifecycle" } | { kind: "session"; sessionId: string } | { kind: "unblocking" };
 
 const LIFECYCLE_COMMANDS = new Set<BridgeCommand["command"]>([
   "initialize",

@@ -342,9 +342,7 @@ export interface ToolCallUpdate {
 }
 
 export type TranscriptRetractionReason =
-  | "model_refusal_fallback"
-  | "model_fallback"
-  | "assistant_supersedes";
+  "model_refusal_fallback" | "model_fallback" | "assistant_supersedes";
 
 export interface TranscriptRetraction {
   message_uuids: string[];
@@ -362,12 +360,7 @@ export interface TranscriptRetraction {
 
 export type TaskStatus = "pending" | "in_progress" | "completed";
 export type TaskUpdateSource =
-  | "task_create"
-  | "task_update"
-  | "task_get"
-  | "task_list"
-  | "task_lifecycle"
-  | "background_tasks";
+  "task_create" | "task_update" | "task_get" | "task_list" | "task_lifecycle" | "background_tasks";
 
 export interface TaskItem {
   task_id: string;
@@ -589,8 +582,7 @@ export interface McpOperationError {
 }
 
 export type PermissionOutcome =
-  | { outcome: "selected"; option_id: string }
-  | { outcome: "cancelled" };
+  { outcome: "selected"; option_id: string } | { outcome: "cancelled" };
 
 export type QuestionOutcome =
   | {
@@ -637,8 +629,7 @@ export interface UserDialogRequestPayload {
 }
 
 export type UserDialogOutcome =
-  | { outcome: "selected"; option_id: RefusalFallbackPromptChoice }
-  | { outcome: "cancelled" };
+  { outcome: "selected"; option_id: RefusalFallbackPromptChoice } | { outcome: "cancelled" };
 
 export interface SessionListEntry {
   session_id: string;
@@ -661,11 +652,7 @@ export interface AccountInfo {
 }
 
 export type McpServerConnectionStatus =
-  | "connected"
-  | "failed"
-  | "needs-auth"
-  | "pending"
-  | "disabled";
+  "connected" | "failed" | "needs-auth" | "pending" | "disabled";
 
 export interface McpServerInfo {
   name: string;

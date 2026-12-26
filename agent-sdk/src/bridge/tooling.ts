@@ -1007,8 +1007,7 @@ function editDiffFromInput(rawInput: Json | undefined): ToolCall["content"] {
 }
 
 type WriteResultPresentation =
-  | { kind: "diff"; content: ToolCall["content"] }
-  | { kind: "text"; text: string };
+  { kind: "diff"; content: ToolCall["content"] } | { kind: "text"; text: string };
 
 function boundedDisplayText(value: string, maxCharacters = 240): string {
   return value.length > maxCharacters ? `${value.slice(0, maxCharacters - 3)}...` : value;
