@@ -27,7 +27,6 @@ fn cached(value: f64) -> UsageSnapshot {
         model_scoped: vec![],
         extra_usage: None,
         session: None,
-        activity: None,
     }
 }
 
@@ -123,8 +122,8 @@ fn visible_windows_preserve_each_value_reset_and_model_priority_without_inventin
 }
 
 #[test]
-fn sdk_conversion_keeps_account_session_and_activity_associations_across_availability() {
-    let base = json!({"subscription_type":"max","five_hour":{"utilization":-5,"resets_at":"1970-01-02T00:00:00Z"},"seven_day":{"utilization":13},"seven_day_oauth_apps":{"utilization":24},"seven_day_opus":{"utilization":35},"seven_day_sonnet":{"utilization":146},"model_scoped":[{"display_name":"Model B","utilization":61},{"display_name":"Model A","utilization":72}],"extra_usage":{"monthly_limit":2000,"used_credits":1240,"utilization":123,"currency":"EUR"},"session":{"total_cost_usd":0.125,"total_api_duration_ms":900,"total_duration_ms":1500,"total_lines_added":12.5,"total_lines_removed":3,"model_count":2},"activity_day":{"request_count":4,"session_count":2,"behaviors":[{"key":"future_behavior","pct":125,"count":3}],"agents":[{"name":"agent-day","pct":11}],"skills":[{"name":"skill-day","pct":22}],"plugins":[{"name":"plugin-day","pct":33}],"mcp_servers":[{"name":"mcp-day","pct":44}]},"activity_week":{"request_count":8,"session_count":3,"behaviors":[{"key":"workflow","pct":37,"count":5}],"agents":[{"name":"agent-week","pct":55}]}});
+fn sdk_conversion_keeps_account_and_session_associations_across_availability() {
+    let base = json!({"subscription_type":"max","five_hour":{"utilization":-5,"resets_at":"1970-01-02T00:00:00Z"},"seven_day":{"utilization":13},"seven_day_oauth_apps":{"utilization":24},"seven_day_opus":{"utilization":35},"seven_day_sonnet":{"utilization":146},"model_scoped":[{"display_name":"Model B","utilization":61},{"display_name":"Model A","utilization":72}],"extra_usage":{"monthly_limit":2000,"used_credits":1240,"utilization":123,"currency":"EUR"},"session":{"total_cost_usd":0.125,"total_api_duration_ms":900,"total_duration_ms":1500,"total_lines_added":12.5,"total_lines_removed":3,"model_count":2}});
     for available in [None, Some(true), Some(false)] {
         let mut raw = base.clone();
         if let Some(value) = available {
@@ -144,28 +143,6 @@ fn sdk_conversion_keeps_account_session_and_activity_associations_across_availab
                 model_count: Some(2)
             })
         );
-        let activity = snapshot.activity.as_ref().unwrap();
-        let day = activity.day.as_ref().unwrap();
-        let week = activity.week.as_ref().unwrap();
-        assert_eq!((day.request_count, day.session_count), (4, 2));
-        assert_eq!((week.request_count, week.session_count), (8, 3));
-        assert_eq!(
-            day.behaviors,
-            [UsageBehaviorAttribution { key: "future_behavior".into(), pct: 100.0, count: 3 }]
-        );
-        assert_eq!(
-            week.behaviors,
-            [UsageBehaviorAttribution { key: "workflow".into(), pct: 37.0, count: 5 }]
-        );
-        for (items, name, pct) in [
-            (&day.agents, "agent-day", 11.0),
-            (&day.skills, "skill-day", 22.0),
-            (&day.plugins, "plugin-day", 33.0),
-            (&day.mcp_servers, "mcp-day", 44.0),
-            (&week.agents, "agent-week", 55.0),
-        ] {
-            assert_eq!(items.as_slice(), [UsageNamedAttribution { name: name.into(), pct }]);
-        }
         if available == Some(false) {
             assert!(visible_windows(&snapshot).is_empty());
             assert!(snapshot.extra_usage.is_none());

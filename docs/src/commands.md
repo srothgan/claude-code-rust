@@ -12,6 +12,7 @@ In the `/` menu, each description uses up to 60 terminal columns and shortens to
 
 | Command | Usage | Purpose |
 | --- | --- | --- |
+| `/add-dir` | `/add-dir <path>` | Give Claude access to another existing directory until you exit. |
 | `/btw` | `/btw <question>` | Ask a contextual side question without adding it to the main conversation. |
 | `/cancel` | `/cancel` | Cancel the active assistant turn. |
 | `/compact` | `/compact` | Ask the active session to compact conversation context. |
@@ -32,7 +33,7 @@ In the `/` menu, each description uses up to 60 terminal columns and shortens to
 | `/mcp` | `/mcp` | Open MCP status and authorization. |
 | `/plugins` | `/plugins` | Manage installed plugins, marketplaces and session-only local folders. |
 | `/status` | `/status` | Open session and account status. |
-| `/usage` | `/usage` | Open quota and usage information. |
+| `/usage` | `/usage` | Open context window, quota and usage information. |
 | `/agents` | `/agents` | Open this session's subagents with their live status and saved transcripts. |
 | `/login` | `/login` | Run Claude CLI authentication and reconnect the session. |
 | `/logout` | `/logout` | Run Claude CLI logout and clear the active authenticated session. |
@@ -79,6 +80,8 @@ If the SDK accepts `/ultracode on` but reports Ultracode unavailable, the comman
 `/model`, `/mode`, `/effort`, `/thinking`, `/agent`, `/fast`, and `/ultracode` change the current session; `/config` edits saved defaults for new sessions. Choices are checked against SDK capabilities and acknowledged only after the SDK accepts them. Model, effort, fast mode, and Ultracode show reported runtime results, including caps or fallbacks, rather than echoing requests. The starting permission mode comes from SDK initialization, before the first prompt. Saved permission defaults remain inherited by the native session. Both `/mode` and the mode-cycle shortcut keep the confirmed mode visible while awaiting SDK acceptance; a rejected change leaves it unchanged.
 
 `/effort reset` uses the current model's native session default; it does not reload the saved per-model effort. `max` is session-only. `/thinking reset` removes the temporary override and restores the inherited thinking preference. Thinking is a preference, and the model may still require or restrict thinking. `/agent reset` clears the active main-thread agent rather than restoring its saved default.
+
+`/add-dir` takes everything after the command as one path, so spaces need no quotes. Relative paths start at the session directory, `~` is your home directory, and the directory must exist. Like `--add-dir`, it also applies to later sessions in the same run, including `/new-session` and `/resume`. It does not change saved settings and cannot be undone while running; use `/permissions` for directories that should always be available.
 
 `/fast` changes fast mode only for the active session. It does not rewrite the persisted Fast mode setting. Use the settings surface to choose the fast-mode preference applied when future sessions start. If an accepted change cannot be verified, the footer shows `FAST:?`; retry explicitly with `/fast on` or `/fast off`.
 

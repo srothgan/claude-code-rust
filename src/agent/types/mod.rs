@@ -109,48 +109,6 @@ pub struct StructuredSessionUsage {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StructuredActivityWindow {
-    pub request_count: u64,
-    pub session_count: u64,
-    /// None means unavailable; an empty list means the SDK returned no recommendations.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recommendations: Option<Vec<StructuredUsageRecommendation>>,
-    #[serde(default)]
-    pub behaviors: Vec<StructuredBehaviorAttribution>,
-    #[serde(default)]
-    pub agents: Vec<StructuredNamedAttribution>,
-    #[serde(default)]
-    pub skills: Vec<StructuredNamedAttribution>,
-    #[serde(default)]
-    pub plugins: Vec<StructuredNamedAttribution>,
-    #[serde(default)]
-    pub mcp_servers: Vec<StructuredNamedAttribution>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StructuredUsageRecommendation {
-    pub key: String,
-    /// Share of weighted local usage affected, not projected savings.
-    pub pct: f64,
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StructuredBehaviorAttribution {
-    pub key: String,
-    pub pct: f64,
-    pub count: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StructuredNamedAttribution {
-    pub name: String,
-    pub pct: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructuredUsageSnapshot {
     pub subscription_type: Option<String>,
     pub rate_limits_available: Option<bool>,
@@ -163,8 +121,6 @@ pub struct StructuredUsageSnapshot {
     pub model_scoped: Vec<StructuredModelUsageWindow>,
     pub extra_usage: Option<StructuredExtraUsage>,
     pub session: Option<StructuredSessionUsage>,
-    pub activity_day: Option<StructuredActivityWindow>,
-    pub activity_week: Option<StructuredActivityWindow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -574,6 +530,31 @@ pub struct McpOperationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ContextCategoryKind {
+    Used,
+    Free,
+    Buffer,
+    /// Available on demand and not counted against the window.
+    Deferred,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextCategory {
+    pub id: Option<String>,
+    pub name: String,
+    pub tokens: u64,
+    pub kind: ContextCategoryKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextBreakdown {
+    pub total_tokens: u64,
+    pub max_tokens: u64,
+    pub categories: Vec<ContextCategory>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TerminalReason {
     BlockingLimit,
     RapidRefillBreaker,
@@ -594,6 +575,7 @@ pub enum TerminalReason {
     StructuredOutputRetryExhausted,
     ToolDeferredUnavailable,
     TurnSetupFailed,
+    ConversationEnded,
     Completed,
 }
 
@@ -620,6 +602,7 @@ impl TerminalReason {
             Self::StructuredOutputRetryExhausted => "structured_output_retry_exhausted",
             Self::ToolDeferredUnavailable => "tool_deferred_unavailable",
             Self::TurnSetupFailed => "turn_setup_failed",
+            Self::ConversationEnded => "conversation_ended",
             Self::Completed => "completed",
         }
     }
@@ -853,6 +836,7 @@ mod tests {
             ("structured_output_retry_exhausted", TerminalReason::StructuredOutputRetryExhausted),
             ("tool_deferred_unavailable", TerminalReason::ToolDeferredUnavailable),
             ("turn_setup_failed", TerminalReason::TurnSetupFailed),
+            ("conversation_ended", TerminalReason::ConversationEnded),
         ];
 
         for (stored, expected) in cases {

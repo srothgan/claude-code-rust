@@ -44,9 +44,6 @@ skip = [
     { name = "getrandom", version = "0.3.4", reason = "build-time dependencies still use getrandom 0.3 while runtime/dev dependencies have moved to 0.4." },
     { name = "hashbrown", version = "0.16.1", reason = "ratatui-core still uses hashbrown 0.16 while other transitive dependencies use 0.17." },
     { name = "itertools", version = "0.14.0", reason = "ratatui-core still uses itertools 0.14 while tui-markdown uses 0.15." },
-    { name = "windows-link", version = "0.1.3", reason = "Windows notification dependencies still use windows-link 0.1 while newer Windows dependencies use 0.2." },
-    { name = "windows-sys", version = "0.60.2", reason = "arboard and notify still use windows-sys 0.60 while newer Windows dependencies use 0.61." },
-    { name = "winnow", version = "0.7.15", reason = "zbus still uses winnow 0.7 while proc-macro tooling uses 1.0." },
 ]
 skip-tree = []
 

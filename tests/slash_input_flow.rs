@@ -26,6 +26,7 @@ const NO_ARGUMENT_COMMANDS: &[&str] = &[
 ];
 
 const REQUIRED_ARGUMENT_COMMANDS: &[(&str, &str)] = &[
+    ("/add-dir", "../shared"),
     ("/btw", "Why does this work?"),
     ("/docs", "commands"),
     ("/agent", "reset"),
@@ -171,7 +172,7 @@ fn enter_hands_off_only_complete_commands_with_exact_source() {
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.input.text(), format!("{command} "));
         assert!(app.pending_submit.is_none());
-        if *command == "/btw" {
+        if matches!(*command, "/add-dir" | "/btw") {
             assert_eq!(app.focus_owner(), FocusOwner::Input);
         } else {
             assert_eq!(app.active_autocomplete_kind(), Some(AutocompleteKind::Slash));
@@ -179,6 +180,7 @@ fn enter_hands_off_only_complete_commands_with_exact_source() {
     }
     for (input, expected) in [
         ("/btw Why  now?", "/btw Why  now?"),
+        ("/add-dir ../shared  docs", "/add-dir ../shared  docs"),
         ("/docs commands", "/docs commands "),
         ("/agent reset", "/agent reset "),
         ("/effort high", "/effort high "),
@@ -225,6 +227,7 @@ fn tab_completes_usable_drafts_without_handing_off_commands() {
     for (input, expected, menu) in [
         ("/effort", "/effort ", true),
         ("/btw", "/btw ", false),
+        ("/add-dir", "/add-dir ", false),
         ("/resu", "/resume ", false),
         ("/clea", "/clear ", false),
         ("/rese", "/reset ", false),

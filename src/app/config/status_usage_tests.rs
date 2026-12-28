@@ -478,6 +478,11 @@ async fn usage_tab_activation_manual_refresh_and_sdk_result_share_one_lifecycle(
                 commands.try_recv().unwrap().command,
                 BridgeCommand::GetUsage { session_id: "session-1".into() }
             );
+            let context = commands.try_recv().unwrap();
+            assert_eq!(
+                context.command,
+                BridgeCommand::GetContextUsage { session_id: "session-1".into() }
+            );
             key(&mut app, KeyCode::Char('r'));
             assert!(commands.try_recv().is_err());
             let receive = |app: &mut App, percent| {
@@ -531,6 +536,21 @@ async fn usage_tab_activation_manual_refresh_and_sdk_result_share_one_lifecycle(
             let quota = rows.iter().find(|row| row.starts_with("5-hour")).unwrap();
             assert!(quota.contains("63% used") && !quota.contains("27%"));
             assert_eq!(app.surface_mode, SurfaceMode::Fullscreen(FullscreenView::Config));
+            assert!(commands.try_recv().is_err());
+            crate::app::handle_client_event(
+                &mut app,
+                ClientEvent::ContextUsageReceived {
+                    request_id: context.request_id.unwrap(),
+                    session_id: "session-1".into(),
+                    percentage: Some(12),
+                    breakdown: None,
+                },
+            );
+            assert_eq!(
+                commands.try_recv().unwrap().command,
+                BridgeCommand::GetContextUsage { session_id: "session-1".into() },
+                "refreshes pressed while a context request was open collapse into one"
+            );
             assert!(commands.try_recv().is_err());
         })
         .await;

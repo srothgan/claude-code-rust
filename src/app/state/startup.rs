@@ -84,6 +84,14 @@ impl StartupState {
         &self.session_config
     }
 
+    /// Keep a directory added while running, as `--add-dir` would have.
+    pub(crate) fn add_directory(&mut self, path: String) {
+        let directories = &mut self.session_config.additional_directories;
+        if !directories.contains(&path) {
+            directories.push(path);
+        }
+    }
+
     /// Release launch overrides once the initially selected session is ready.
     pub fn complete_launch(&mut self) {
         self.session_options = None;

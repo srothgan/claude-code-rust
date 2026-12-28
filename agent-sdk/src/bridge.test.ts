@@ -4233,6 +4233,51 @@ test("parsed context requests publish independent bounded percentages and the re
   }
 });
 
+test("context requests publish valid category rows and token totals without the SDK's detail lists", async () => {
+  await withCommandTargets(async (target) => {
+    target.query = {
+      close: () => {},
+      getContextUsage: async () => ({
+        percentage: 21,
+        totalTokens: 41_000,
+        maxTokens: 200_000,
+        memoryFiles: [{ path: "/private/CLAUDE.md", type: "User", tokens: 5 }],
+        categories: [
+          { id: "messages", name: "Messages", tokens: 7_485, color: "x", kind: "used" },
+          { name: "Older row", tokens: 0, color: "x", kind: "free" },
+          { id: "mcp_tools_deferred", name: "MCP", tokens: 98_413, kind: "deferred" },
+          { id: "skills", name: "Skills", tokens: Number.NaN, kind: "used" },
+          { id: "skills", name: "Skills", tokens: -1, kind: "used" },
+          { id: "skills", name: " ", tokens: 4, kind: "used" },
+          { id: "skills", name: "Skills", tokens: 4, kind: "future" },
+          null,
+        ],
+      }),
+    } as unknown as SessionState["query"];
+    const events = await dispatchData(target, "get_context_usage", "breakdown");
+    assert.deepEqual(
+      events.filter((event) => event.event === "context_usage"),
+      [
+        {
+          event: "context_usage",
+          session_id: target.sessionId,
+          request_id: "breakdown",
+          percentage: 21,
+          breakdown: {
+            total_tokens: 41_000,
+            max_tokens: 200_000,
+            categories: [
+              { id: "messages", name: "Messages", tokens: 7_485, kind: "used" },
+              { name: "Older row", tokens: 0, kind: "free" },
+              { id: "mcp_tools_deferred", name: "MCP", tokens: 98_413, kind: "deferred" },
+            ],
+          },
+        },
+      ],
+    );
+  });
+});
+
 test("structured usage keeps display precision separate from limits and model identity", () => {
   for (const invalid of [undefined, null, "22.3", NaN, Infinity, -0.1, 100.1]) {
     const snapshot = normalizeStructuredUsage({
@@ -4261,7 +4306,7 @@ test("structured usage keeps display precision separate from limits and model id
   }
 });
 
-test("structured usage normalizes named windows, aggregate costs and activity without erasing valid siblings", () => {
+test("structured usage normalizes named windows and aggregate costs without erasing valid siblings", () => {
   const rows = [
     {
       name: "valid and malformed rate windows",
@@ -4339,74 +4384,6 @@ test("structured usage normalizes named windows, aggregate costs and activity wi
           total_lines_added: 12,
           total_lines_removed: 3,
           model_count: 2,
-        },
-      },
-    },
-    {
-      name: "activity association and invalid neighboring week",
-      raw: {
-        behaviors: {
-          day: {
-            request_count: 4.9,
-            session_count: 2.8,
-            behaviors: [
-              { key: " future_signal ", pct: 125, count: 1.9 },
-              { key: "negative", pct: 3, count: -1 },
-              { key: "not-finite", pct: Number.POSITIVE_INFINITY, count: 2 },
-            ],
-            agents: [
-              { name: " Explore ", pct: -3 },
-              { name: "", pct: 99 },
-            ],
-            skills: [{ name: "review", pct: 20 }],
-            plugins: [{ name: "plugin-good", pct: 63 }],
-            mcp_servers: [{ name: "github", pct: 12 }],
-          },
-          week: { request_count: -1, session_count: 3 },
-        },
-      },
-      expected: {
-        activity_day: {
-          request_count: 4,
-          session_count: 2,
-          behaviors: [{ key: "future_signal", pct: 100, count: 1 }],
-          agents: [{ name: "Explore", pct: 0 }],
-          skills: [{ name: "review", pct: 20 }],
-          plugins: [{ name: "plugin-good", pct: 63 }],
-          mcp_servers: [{ name: "github", pct: 12 }],
-        },
-      },
-    },
-    {
-      name: "valid zero counts and independent weekly activity",
-      raw: {
-        behaviors: {
-          day: { request_count: 0, session_count: 0 },
-          week: {
-            request_count: 100,
-            session_count: 9,
-            behaviors: [{ key: "weekly", pct: 17, count: 13 }],
-          },
-        },
-      },
-      expected: {
-        activity_day: {
-          request_count: 0,
-          session_count: 0,
-          behaviors: [],
-          agents: [],
-          skills: [],
-          plugins: [],
-          mcp_servers: [],
-        },
-        activity_week: {
-          request_count: 100,
-          session_count: 9,
-          behaviors: [{ key: "weekly", pct: 17, count: 13 }],
-          agents: [],
-          skills: [],
-          plugins: [],
-          mcp_servers: [],
         },
       },
     },
@@ -15092,51 +15069,37 @@ test("the pinned SDK forwards named options unchanged through the host to a real
   }
 });
 
-test("usage attribution preserves both windows and future keys in the emitted response", async () => {
-  const { readFileSync } = await import("node:fs");
-  const raw = JSON.parse(
-    readFileSync(
-      new URL("../../tests/fixtures/sdk-usage-attribution.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  await withCommandTargets(async (session, sibling) => {
+test("usage requests skip the local transcript scan and answer only their own session", async () => {
+  await withCommandTargets(async (session) => {
+    const calls: unknown[][] = [];
     const native = {
       close: () => {},
-      async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {
-        assert.equal(this, native);
-        return raw;
+      async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(...args: unknown[]) {
+        assert.equal(this, native, "preserve the query receiver");
+        calls.push(args);
+        return {
+          session: { total_cost_usd: 1.25 },
+          rate_limits_available: true,
+          rate_limits: { five_hour: { utilization: 42, resets_at: null } },
+          behaviors: null,
+        };
       },
     };
     session.query = native as unknown as SessionState["query"];
     const events = await dispatchData(session, "get_usage", "usage-request");
-    assert.equal(
-      events.some((event) => event.session_id === sibling.sessionId),
-      false,
-    );
-    assert.equal(events.length, 1);
-    assert.equal(events[0].request_id, "usage-request");
-    assert.equal(events[0].event, "usage_snapshot");
-    assert.equal(events[0].session_id, session.sessionId);
-    const snapshot = events[0].snapshot as import("./types.js").StructuredUsageSnapshot;
-    assert.deepEqual(snapshot.activity_day?.behaviors, [
-      { key: "max_effort", pct: 71, count: 7 },
-      { key: "workflow", pct: 62, count: 6 },
-      { key: "always_on_context", pct: 53, count: 5 },
-      { key: "large_tool_results", pct: 44, count: 4 },
-      { key: "future_behavior", pct: 35, count: 3 },
-      { key: "sixth_behavior", pct: 26, count: 2 },
+    assert.deepEqual(calls, [[{ skipBehaviors: true }]]);
+    assert.deepEqual(events, [
+      {
+        event: "usage_snapshot",
+        session_id: session.sessionId,
+        request_id: "usage-request",
+        snapshot: {
+          rate_limits_available: true,
+          five_hour: { utilization: 42 },
+          session: { total_cost_usd: 1.25 },
+        },
+      },
     ]);
-    assert.deepEqual(snapshot.activity_week?.behaviors, [
-      { key: "max_effort", pct: 81, count: 17 },
-      { key: "workflow", pct: 72, count: 16 },
-      { key: "always_on_context", pct: 63, count: 15 },
-      { key: "large_tool_results", pct: 54, count: 14 },
-      { key: "future_behavior", pct: 45, count: 13 },
-      { key: "sixth_behavior", pct: 36, count: 12 },
-    ]);
-    assert.equal(snapshot.activity_day?.request_count, 20);
-    assert.equal(snapshot.activity_week?.request_count, 100);
   });
 });
 test("pinned SDK preserves supplied citations and the host delivers streamed and saved text once", {
@@ -17191,13 +17154,11 @@ test("query options forward explicit checkpoint overrides and saved defaults whi
       name: "explicit-enable",
       saved: {
         fileCheckpointingEnabled: false,
-        feedbackDrafts: "on",
         crossSessionInbound: "refuse",
       },
       launch: {
         settings: {
           fileCheckpointingEnabled: true,
-          feedbackDrafts: "on",
           crossSessionInbound: "accept",
         },
       },
@@ -17241,7 +17202,6 @@ test("query options forward explicit checkpoint overrides and saved defaults whi
       for (const tool of ["ProposeSkills", "SetGoal"])
         assert.ok(options.disallowedTools?.includes(tool));
       const settings = options.settings as Record<string, unknown>;
-      assert.equal(settings.feedbackDrafts, "off");
       assert.equal(settings.crossSessionInbound, row.inbound);
       const prompt = options.systemPrompt as {
         type: string;
@@ -19041,103 +19001,6 @@ test("confirmed native receipts and literal REPL channels survive live wire deli
         /MODEL-FACING-FALLBACK|PRIVATE-IMAGE|PRIVATE-DOCUMENT|REQUESTED-CODE/,
       );
     }
-  }
-});
-
-test("usage recommendations distinguish unavailable, empty, and partially valid data", () => {
-  const window = (recommendations: unknown) =>
-    normalizeStructuredUsage({
-      behaviors: { day: { request_count: 2, session_count: 1, recommendations } },
-    }).activity_day;
-  for (const missing of [undefined, null, "invalid"]) {
-    assert.equal(window(missing)?.recommendations, undefined);
-  }
-  assert.deepEqual(window([])?.recommendations, []);
-  assert.deepEqual(
-    window([
-      null,
-      { key: "plugin", pct: 30, title: "" },
-      { key: "plugin", pct: Number.NaN, title: "Invalid share" },
-      { key: "future", pct: 150, title: " Keep SDK wording ", detail: " Explanation " },
-      { key: "plugin", pct: -1, title: "Review this plugin", detail: 42 },
-    ])?.recommendations,
-    [
-      { key: "future", pct: 100, title: "Keep SDK wording", detail: "Explanation" },
-      { key: "plugin", pct: 0, title: "Review this plugin" },
-    ],
-  );
-});
-
-test("usage requests deliver day/week recommendations without applying SDK fixes", async () => {
-  const { readFileSync } = await import("node:fs");
-  const raw = JSON.parse(
-    readFileSync(
-      new URL("../../tests/fixtures/sdk-usage-recommendations.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  const session = makeSessionState();
-  const query = {
-    async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {
-      assert.equal(this, query, "preserve the query receiver");
-      return raw;
-    },
-  };
-  session.query = query as unknown as SessionState["query"];
-  session.input.enqueue = () => assert.fail("usage must never enqueue corrective messages");
-  sessions.set(session.sessionId, session);
-  try {
-    const request = parseCommandEnvelope(
-      JSON.stringify({
-        command: "get_usage",
-        session_id: session.sessionId,
-        request_id: "recommendations",
-      }),
-    );
-    assert.ok(request.command.command === "get_usage");
-    const events = await captureBridgeEventsAsync(() =>
-      handleSessionDataCommand(
-        request.command as Extract<import("./types.js").BridgeCommand, { command: "get_usage" }>,
-        request.requestId,
-        {
-          generatePersistedSessionTitle,
-          buildSessionMutationOptions,
-          rewindTargetsFromSessionMessages,
-          handleRewind: async () => assert.fail("unused"),
-        },
-      ),
-    );
-    assert.equal(events.length, 1);
-    assert.equal(events[0].session_id, session.sessionId);
-    assert.equal(events[0].request_id, "recommendations");
-    const snapshot = events[0].snapshot as import("./types.js").StructuredUsageSnapshot;
-    assert.deepEqual(snapshot.activity_day?.recommendations, [
-      {
-        key: "max_effort",
-        pct: 71,
-        title: "Lower effort for routine work",
-        detail: "Review /effort before your next task.",
-      },
-      {
-        key: "plugin",
-        pct: 53,
-        title: "Review the Alpha plugin",
-        detail: "Alpha contributes instructions to local requests.",
-      },
-      { key: "plugin", pct: 35, title: "Review the Beta plugin" },
-    ]);
-    assert.deepEqual(snapshot.activity_week?.recommendations, [
-      {
-        key: "future_behavior",
-        pct: 81,
-        title: "Review the weekly workflow",
-        detail: "This suggestion applies to the last seven days.",
-      },
-    ]);
-    assert.equal(snapshot.five_hour?.utilization, 42);
-    assert.equal(snapshot.session?.total_cost_usd, 1.25);
-  } finally {
-    sessions.delete(session.sessionId);
   }
 });
 

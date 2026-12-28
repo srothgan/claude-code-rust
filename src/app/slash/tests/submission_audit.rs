@@ -164,6 +164,8 @@ fn local_view_submissions_own_sdk_collisions_and_reach_the_requested_destination
                         BridgeCommand::GetMcpSnapshot { ref session_id } if tab == ConfigTab::Mcp && session_id == "session-1"
                     ) || matches!(envelope.command,
                         BridgeCommand::GetStatusSnapshot { ref session_id } if tab == ConfigTab::Status && session_id == "session-1"
+                    ) || matches!(envelope.command,
+                        BridgeCommand::GetContextUsage { ref session_id } if tab == ConfigTab::Usage && session_id == "session-1"
                     ),
                     "unexpected command for {input}: {:?}",
                     envelope.command

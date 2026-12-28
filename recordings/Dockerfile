@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.88-bookworm AS rust-builder
+FROM rust:1.89-bookworm AS rust-builder
 
 WORKDIR /source
 # Preserve Cargo's local dependency paths even as vendored crates change.

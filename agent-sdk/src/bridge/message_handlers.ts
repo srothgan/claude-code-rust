@@ -1908,6 +1908,7 @@ const TERMINAL_REASONS = {
   structured_output_retry_exhausted: true,
   tool_deferred_unavailable: true,
   turn_setup_failed: true,
+  conversation_ended: true,
   completed: true,
 } satisfies Record<TerminalReason, true>;
 

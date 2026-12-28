@@ -24,7 +24,7 @@ Claude Code Rust has a fullscreen settings surface with multiple tabs. These sla
 | `/mcp` | MCP | Inspect live MCP server status and complete MCP authorization flows. |
 | `/plugins` | Plugins | Manage installed plugins, marketplace plugins, and marketplaces. |
 | `/status` | Status | Inspect session, account, authentication, and runtime status. |
-| `/usage` | Usage | Inspect quota and usage information reported by the active session. |
+| `/usage` | Usage | Inspect what fills the context window, plus the quota and usage information reported by the active session. |
 | `/help` | Help | Open fullscreen in-app help. |
 
 The settings surface is session-aware. Settings load when the app's session starts, and some tabs need an active session before they can show live data.

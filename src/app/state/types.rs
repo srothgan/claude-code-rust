@@ -116,37 +116,6 @@ pub struct SessionUsageSummary {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct UsageActivityWindow {
-    pub request_count: u64,
-    pub session_count: u64,
-    pub recommendations: Option<Vec<crate::agent::types::StructuredUsageRecommendation>>,
-    pub behaviors: Vec<UsageBehaviorAttribution>,
-    pub agents: Vec<UsageNamedAttribution>,
-    pub skills: Vec<UsageNamedAttribution>,
-    pub plugins: Vec<UsageNamedAttribution>,
-    pub mcp_servers: Vec<UsageNamedAttribution>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct UsageBehaviorAttribution {
-    pub key: String,
-    pub pct: f64,
-    pub count: u64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct UsageNamedAttribution {
-    pub name: String,
-    pub pct: f64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct UsageActivitySummary {
-    pub day: Option<UsageActivityWindow>,
-    pub week: Option<UsageActivityWindow>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct UsageWindow {
     pub label: String,
     pub utilization: f64,
@@ -177,7 +146,6 @@ pub struct UsageSnapshot {
     pub model_scoped: Vec<UsageWindow>,
     pub extra_usage: Option<ExtraUsage>,
     pub session: Option<SessionUsageSummary>,
-    pub activity: Option<UsageActivitySummary>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,6 +172,7 @@ pub(crate) struct ContextRequest {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SessionUsageState {
     pub context_usage_percent: Option<u8>,
+    pub context_breakdown: Option<crate::agent::types::ContextBreakdown>,
     pub(crate) pending: Option<ContextRequest>,
     pub context_usage_last_requested_at: Option<Instant>,
 }

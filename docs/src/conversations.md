@@ -27,7 +27,7 @@ Run `claude-rs --continue` in the project directory to continue its most recent 
 1. Enter `/resume` in the composer, or run `claude-rs resume` from your shell.
 2. Type part of a session name, ID or branch to filter the list. Search ignores case; pasted text also searches, and Backspace edits the query.
 3. Use Up/Down to select a session. Check its title, last activity, branch and ID before opening it; the current session has a marker.
-4. Press Enter to resume. The resumed conversation displays its saved history. Escape returns to the current chat, or starts a new session if you opened the picker at startup.
+4. Press Enter to resume. The resumed conversation displays its saved history. Escape returns to the current chat, or starts a new session if you opened the picker at startup. If the session appears to be open in another Claude Code window on this computer, a warning says so after it resumes; fork the session instead to keep the two conversations apart.
 
 Search covers up to 50 recent sessions in the project and its Git worktrees. Press Ctrl+R to refresh the list. A refresh keeps your selection by ID when possible. If the session disappears, selection moves to the next result or the previous result at the end.
 

@@ -6,7 +6,7 @@ Use this page to run a checkout without installing a global `claude-rs`. For con
 
 | Tool | Requirement |
 | --- | --- |
-| Rust and Cargo | The checkout selects Rust 1.89 through `rust-toolchain.toml`. The declared minimum supported Rust version is 1.88.0. |
+| Rust and Cargo | The checkout selects Rust 1.89 through `rust-toolchain.toml`. The declared minimum supported Rust version is 1.89.0. |
 | Node.js and npm | Node.js 24 or newer for root and bridge tooling. CI uses Node.js 24. |
 | Bun | Needed on PATH for debug source runs of the bridge; it is not the package manager. |
 | Native C/C++ tools | Visual Studio Build Tools with the C++ workload and Windows SDK on Windows; Xcode Command Line Tools on macOS; GCC/Clang and platform development headers on Linux. |

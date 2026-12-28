@@ -167,7 +167,6 @@ fn session_reset_fixture() -> (App, crate::agent::client::CommandReceiver) {
         model_scoped: Vec::new(),
         extra_usage: None,
         session: None,
-        activity: None,
     });
     app.session_runtime.account_info = Some(crate::agent::model::AccountInfo {
         email: Some("old@example.com".into()),
@@ -1486,6 +1485,7 @@ async fn same_session_clear_retires_both_sdk_usage_requests_before_fallback() {
         session_id: "session-1".into(),
         request_id,
         percentage: Some(percent),
+        breakdown: None,
     };
     let usage = |request_id, success: bool| ClientEvent::StructuredUsageReceived {
         session_id: "session-1".into(),

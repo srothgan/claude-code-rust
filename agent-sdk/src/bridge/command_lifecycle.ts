@@ -14,8 +14,10 @@ import {
   setSessionListingDir,
   slashError,
   writeEvent,
+  emitSystemNoticeUpdate,
 } from "./events.js";
 import { getSessionTranscriptMessages, mapSessionMessagesToUpdates } from "./history.js";
+import { isSessionOpenElsewhere } from "./open_elsewhere.js";
 import { bridgeLogger, LOG_TARGETS } from "./logger.js";
 import {
   awaitSessionInitialization,
@@ -341,6 +343,10 @@ async function resumeMatched(
         stale_session_count: staleSessions.length,
       },
     });
+    // Looked up before connecting: this session registers itself once its process starts. A fork
+    // writes to a new transcript, so the original being open does not matter.
+    const openElsewhere =
+      !command.launch_settings.fork_session && (await isSessionOpenElsewhere(command.session_id));
     const session = await connectCandidate(
       {
         cwd: matched.cwd ?? process.cwd(),
@@ -354,6 +360,13 @@ async function resumeMatched(
       },
       known ? undefined : command.session_id,
     );
+    if (openElsewhere) {
+      emitSystemNoticeUpdate(
+        session,
+        "warning",
+        "This session appears to be open in another Claude Code window. Messages sent from both can get mixed up in the saved conversation. Close the other window or fork this session to keep them apart.",
+      );
+    }
     await renameResumedSession(command, matched.cwd, requestId, session);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

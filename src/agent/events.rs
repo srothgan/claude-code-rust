@@ -268,7 +268,12 @@ pub enum ClientEvent {
     /// Completion of one Status rename or persisted title generation.
     SessionTitleResult { session_id: String, request_id: String, error: Option<String> },
     /// Session context window usage received from bridge.
-    ContextUsageReceived { request_id: String, session_id: String, percentage: Option<u8> },
+    ContextUsageReceived {
+        request_id: String,
+        session_id: String,
+        percentage: Option<u8>,
+        breakdown: Option<crate::agent::types::ContextBreakdown>,
+    },
     StructuredUsageReceived {
         request_id: String,
         session_id: String,

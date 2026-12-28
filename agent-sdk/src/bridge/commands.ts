@@ -508,6 +508,12 @@ export function parseCommandEnvelope(line: string): {
           session_id: expectString(raw, "session_id", "set_thinking"),
           enabled: raw.enabled === null ? null : expectBoolean(raw, "enabled", "set_thinking"),
         };
+      case "add_directory":
+        return {
+          command: "add_directory",
+          session_id: expectString(raw, "session_id", "add_directory"),
+          path: expectString(raw, "path", "add_directory"),
+        };
       case "set_agent":
         return {
           command: "set_agent",

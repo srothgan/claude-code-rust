@@ -100,14 +100,37 @@ pub(crate) enum Availability {
 
 /// Payload and completion authority live together. Only the matching operation releases input.
 pub(crate) enum PendingCommand {
-    Control { request_id: String, label: Option<&'static str> },
-    Reload { request_id: String },
-    Rewind { request_id: String, label: &'static str },
+    Control {
+        request_id: String,
+        label: Option<&'static str>,
+    },
+    /// Remembered for later sessions of this process once the bridge confirms it.
+    AddDirectory {
+        request_id: String,
+        path: String,
+    },
+    Reload {
+        request_id: String,
+    },
+    Rewind {
+        request_id: String,
+        label: &'static str,
+    },
     Export(Box<crate::app::export::PendingExport>),
-    Resume { operation: crate::agent::events::SessionResume, label: String },
-    Login { request_id: String },
-    Logout { request_id: String },
-    NewSession { request_id: String, label: &'static str },
+    Resume {
+        operation: crate::agent::events::SessionResume,
+        label: String,
+    },
+    Login {
+        request_id: String,
+    },
+    Logout {
+        request_id: String,
+    },
+    NewSession {
+        request_id: String,
+        label: &'static str,
+    },
 }
 
 impl PendingCommand {
@@ -116,6 +139,7 @@ impl PendingCommand {
             Self::Login { request_id }
             | Self::Logout { request_id }
             | Self::Control { request_id, .. }
+            | Self::AddDirectory { request_id, .. }
             | Self::Reload { request_id }
             | Self::Rewind { request_id, .. }
             | Self::NewSession { request_id, .. } => request_id == id,
@@ -126,6 +150,7 @@ impl PendingCommand {
     pub(super) fn label(&self) -> Option<&str> {
         Some(match self {
             Self::Control { label, .. } => return *label,
+            Self::AddDirectory { .. } => "Adding directory...",
             Self::Reload { .. } => "Reloading skills and output styles...",
             Self::Rewind { label, .. } | Self::NewSession { label, .. } => label,
             Self::Export(_) => "Exporting conversation...",

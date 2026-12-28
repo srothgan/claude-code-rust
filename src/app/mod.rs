@@ -64,10 +64,8 @@ pub use state::{
     SelectionPoint, SessionPickerState, SessionUsageState, SessionUsageSummary, ShutdownState,
     SubagentPermissionContext, SystemSeverity, TerminalSize, TerminalSizeChange, TextBlock,
     TextBlockSpacing, ToolCallInfo, ToolCallScope, TurnNoticeLocation, TurnNoticeRef,
-    UpdatePromptAction, UpdatePromptState, UsageActivitySummary, UsageActivityWindow,
-    UsageBehaviorAttribution, UsageNamedAttribution, UsageSnapshot, UsageSourceKind, UsageState,
-    UsageWindow, UserDialogBlock, WelcomeBlock, hash_text_block_content,
-    hash_welcome_block_content,
+    UpdatePromptAction, UpdatePromptState, UsageSnapshot, UsageSourceKind, UsageState, UsageWindow,
+    UserDialogBlock, WelcomeBlock, hash_text_block_content, hash_welcome_block_content,
 };
 pub(crate) use state::{BtwRequestState, BtwRequests, PendingUserMessage};
 pub(crate) use state::{ComposerBlockReason, tool_call_info::ToolCallHistory};

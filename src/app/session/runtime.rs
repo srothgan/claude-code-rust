@@ -172,12 +172,14 @@ pub(crate) fn apply_context_usage_snapshot(
     app: &mut App,
     request_id: &str,
     percentage: Option<u8>,
+    breakdown: Option<crate::agent::types::ContextBreakdown>,
 ) {
     let usage = &mut app.session_runtime.session_usage;
     let Some(pending) = usage.pending.take_if(|request| request.id == request_id) else {
         return;
     };
     usage.context_usage_percent = percentage;
+    usage.context_breakdown = breakdown;
     if pending.refresh_again {
         request_context_usage_refresh(app);
     }
@@ -353,6 +355,7 @@ mod tests {
                     .unwrap_or_default(),
                 session_id: session.into(),
                 percentage,
+                breakdown: None,
             },
         );
     }

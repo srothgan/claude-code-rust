@@ -42,11 +42,12 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
         ClientEvent::StatusSnapshotReceived { session_id, account } => {
             apply_status_snapshot(app, &session_id, account);
         }
-        ClientEvent::ContextUsageReceived { request_id, session_id: _, percentage } => {
+        ClientEvent::ContextUsageReceived { request_id, session_id: _, percentage, breakdown } => {
             crate::app::session::runtime::apply_context_usage_snapshot(
                 app,
                 &request_id,
                 percentage,
+                breakdown,
             );
         }
         ClientEvent::RewindTargetsReceived { session_id, request_id, targets, error } => {

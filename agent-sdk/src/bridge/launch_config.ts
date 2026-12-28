@@ -11,8 +11,8 @@ import type { SessionLaunchSettings } from "../types.js";
 
 /**
  * The SDK takes one flag-settings layer, so the user's `--settings` object is that layer and
- * the host capability restrictions are laid over it: draft review and held peer-message review
- * require native UI surfaces. The flag layer outranks the user, project and local files, so
+ * the host capability restriction is laid over it: held peer-message review requires a native
+ * UI surface. The flag layer outranks the user, project and local files, so
  * the value in effect for `crossSessionInbound` is the flag's, then the saved cascade's.
  */
 export function buildFlagSettings(
@@ -24,7 +24,6 @@ export function buildFlagSettings(
     flagSettings.crossSessionInbound ?? resolvedSettings.crossSessionInbound;
   return {
     ...flagSettings,
-    feedbackDrafts: "off",
     ...(!["accept", "refuse"].includes(crossSessionInbound ?? "")
       ? { crossSessionInbound: "refuse" as const }
       : {}),

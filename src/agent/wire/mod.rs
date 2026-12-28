@@ -162,6 +162,10 @@ pub enum BridgeCommand {
         session_id: String,
         enabled: Option<bool>,
     },
+    AddDirectory {
+        session_id: String,
+        path: String,
+    },
     SetAgent {
         session_id: String,
         agent: Option<String>,
@@ -309,6 +313,7 @@ impl BridgeCommand {
             Self::SetMode { .. } => "set_mode",
             Self::SetEffort { .. } => "set_effort",
             Self::SetThinking { .. } => "set_thinking",
+            Self::AddDirectory { .. } => "add_directory",
             Self::SetAgent { .. } => "set_agent",
             Self::SetUltracode { .. } => "set_ultracode",
             Self::RefreshUltracode { .. } => "refresh_ultracode",
@@ -357,6 +362,7 @@ impl BridgeCommand {
             | Self::SetMode { session_id, .. }
             | Self::SetEffort { session_id, .. }
             | Self::SetThinking { session_id, .. }
+            | Self::AddDirectory { session_id, .. }
             | Self::SetAgent { session_id, .. }
             | Self::SetUltracode { session_id, .. }
             | Self::RefreshUltracode { session_id }
@@ -413,6 +419,7 @@ impl BridgeCommand {
             | Self::SetMode { .. }
             | Self::SetEffort { .. }
             | Self::SetThinking { .. }
+            | Self::AddDirectory { .. }
             | Self::SetAgent { .. }
             | Self::SetUltracode { .. }
             | Self::RefreshUltracode { .. }
@@ -674,6 +681,7 @@ pub enum BridgeEvent {
     ContextUsage {
         session_id: String,
         percentage: Option<u8>,
+        breakdown: Option<types::ContextBreakdown>,
     },
     UsageSnapshot {
         session_id: String,
@@ -1434,30 +1442,6 @@ mod tests {
             };
             assert_eq!(overage_enabled, enabled);
             assert_eq!(is_using_overage, Some(false));
-        }
-    }
-    #[test]
-    fn usage_recommendations_preserve_optional_availability_and_sdk_fields() {
-        for recommendations in [
-            None,
-            Some(serde_json::json!([])),
-            Some(serde_json::json!([
-                {"key":"future_source", "pct":37.5, "title":"Review the source", "detail":"SDK explanation"}
-            ])),
-        ] {
-            let mut window = serde_json::json!({"request_count":4,"session_count":2});
-            if let Some(value) = &recommendations {
-                window["recommendations"] = value.clone();
-            }
-            let event: BridgeEvent = serde_json::from_value(serde_json::json!({
-                "event":"usage_snapshot", "session_id":"usage-session", "snapshot":{"activity_day":window}
-            })).expect("usage envelope");
-            let BridgeEvent::UsageSnapshot { snapshot: Some(snapshot), .. } = event else {
-                panic!("usage snapshot");
-            };
-            let day = snapshot.activity_day.expect("day");
-            let encoded = serde_json::to_value(day).expect("encoded day");
-            assert_eq!(encoded.get("recommendations"), recommendations.as_ref());
         }
     }
 }

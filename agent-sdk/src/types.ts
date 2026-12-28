@@ -91,6 +91,20 @@ export interface FastModeSnapshot {
   disabled_reason?: string;
 }
 export type RateLimitStatus = "allowed" | "allowed_warning" | "rejected";
+/** One row of the context window. `id` is the SDK's stable key; `name` is its English fallback. */
+export interface ContextCategory {
+  id?: string;
+  name: string;
+  tokens: number;
+  kind: "used" | "free" | "buffer" | "deferred";
+}
+
+export interface ContextBreakdown {
+  total_tokens: number;
+  max_tokens: number;
+  categories: ContextCategory[];
+}
+
 export type TerminalReason = import("@anthropic-ai/claude-agent-sdk").TerminalReason;
 
 export interface RateLimitUpdate {
@@ -810,35 +824,6 @@ export interface StructuredSessionUsage {
   model_count?: number;
 }
 
-export interface StructuredActivityWindow {
-  request_count: number;
-  session_count: number;
-  recommendations?: StructuredUsageRecommendation[];
-  behaviors: StructuredBehaviorAttribution[];
-  agents: StructuredNamedAttribution[];
-  skills: StructuredNamedAttribution[];
-  plugins: StructuredNamedAttribution[];
-  mcp_servers: StructuredNamedAttribution[];
-}
-
-export interface StructuredUsageRecommendation {
-  key: string;
-  pct: number;
-  title: string;
-  detail?: string;
-}
-
-export interface StructuredBehaviorAttribution {
-  key: string;
-  pct: number;
-  count: number;
-}
-
-export interface StructuredNamedAttribution {
-  name: string;
-  pct: number;
-}
-
 export interface StructuredUsageSnapshot {
   subscription_type?: string;
   rate_limits_available?: boolean;
@@ -850,8 +835,6 @@ export interface StructuredUsageSnapshot {
   model_scoped?: StructuredModelUsageWindow[];
   extra_usage?: StructuredExtraUsage;
   session?: StructuredSessionUsage;
-  activity_day?: StructuredActivityWindow;
-  activity_week?: StructuredActivityWindow;
 }
 
 export type RewindRestoreMode = "both" | "conversation" | "code";
@@ -1012,6 +995,11 @@ export type BridgeCommand =
       command: "set_thinking";
       session_id: string;
       enabled: boolean | null;
+    }
+  | {
+      command: "add_directory";
+      session_id: string;
+      path: string;
     }
   | {
       command: "set_agent";
@@ -1397,6 +1385,7 @@ export type BridgeEvent =
       event: "context_usage";
       session_id: string;
       percentage?: number;
+      breakdown?: ContextBreakdown;
     }
   | {
       event: "usage_snapshot";

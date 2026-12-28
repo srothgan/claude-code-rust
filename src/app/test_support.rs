@@ -402,6 +402,7 @@ pub(crate) fn command_request(app: &super::App) -> String {
     match &app.pending_command {
         Some(
             PendingCommand::Control { request_id, .. }
+            | PendingCommand::AddDirectory { request_id, .. }
             | PendingCommand::Reload { request_id }
             | PendingCommand::Rewind { request_id, .. }
             | PendingCommand::NewSession { request_id, .. },

@@ -55,6 +55,7 @@ type SessionControlCommand = Extract<
       | "set_mode"
       | "set_effort"
       | "set_thinking"
+      | "add_directory"
       | "set_agent"
       | "set_ultracode"
       | "refresh_ultracode"
@@ -114,6 +115,9 @@ export async function handleSessionControlCommand(
       return;
     case "set_thinking":
       await setThinking(command, requestId);
+      return;
+    case "add_directory":
+      await addDirectory(command, requestId);
       return;
     case "set_agent":
       await setAgent(command, requestId, deps);
@@ -398,6 +402,25 @@ async function setThinking(
         value: null,
       });
     slashError(session.sessionId, `Failed to change thinking: ${String(error)}`, requestId);
+  }
+}
+
+async function addDirectory(
+  command: Extract<SessionControlCommand, { command: "add_directory" }>,
+  requestId: string | undefined,
+): Promise<void> {
+  const session = requireSession(command.session_id, requestId);
+  if (!session) return;
+  try {
+    // The SDK merges this into the session's flag settings, so directories and rules that are
+    // already there stay in effect.
+    await session.query.applyFlagSettings({
+      permissions: { additionalDirectories: [command.path] },
+    });
+    controlSettled(session, requestId);
+  } catch (error) {
+    if (session.closing || session.sessionId !== command.session_id) return;
+    slashError(session.sessionId, `Failed to add the directory: ${String(error)}`, requestId);
   }
 }
 

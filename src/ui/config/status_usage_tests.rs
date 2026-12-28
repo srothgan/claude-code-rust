@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::agent::types::{ContextBreakdown, ContextCategory, ContextCategoryKind};
 use crate::app::{
     App, ConfigTab, ExtraUsage, SessionUsageSummary, UsageSnapshot, UsageSourceKind, UsageWindow,
 };
@@ -81,7 +82,6 @@ fn snapshot() -> UsageSnapshot {
         model_scoped: vec![],
         extra_usage: None,
         session: None,
-        activity: None,
     }
 }
 
@@ -416,84 +416,72 @@ fn status_account_rows_show_the_model_owned_login_classification() {
     }
 }
 
-fn activity() -> crate::app::UsageActivitySummary {
-    use crate::app::{UsageActivitySummary, UsageActivityWindow, UsageNamedAttribution};
-    let named = |name: &str, pct| vec![UsageNamedAttribution { name: name.into(), pct }];
-    UsageActivitySummary {
-        day: Some(UsageActivityWindow {
-            recommendations: None,
-            request_count: 7,
-            session_count: 2,
-            behaviors: vec![],
-            agents: named("day-agent", 11.0),
-            skills: named("day-skill", 22.0),
-            plugins: named("day-plugin", 33.0),
-            mcp_servers: named("day-server", 44.0),
-        }),
-        week: Some(UsageActivityWindow {
-            recommendations: None,
-            request_count: 31,
-            session_count: 9,
-            behaviors: vec![],
-            agents: named("week-agent", 55.0),
-            skills: named("week-skill", 66.0),
-            plugins: named("week-plugin", 77.0),
-            mcp_servers: named("week-server", 88.0),
-        }),
+fn context_breakdown() -> ContextBreakdown {
+    ContextBreakdown {
+        total_tokens: 50_000,
+        max_tokens: 200_000,
+        categories: vec![
+            ContextCategory {
+                id: Some("messages".into()),
+                name: "Messages".into(),
+                tokens: 50_000,
+                kind: ContextCategoryKind::Used,
+            },
+            ContextCategory {
+                id: Some("free_space".into()),
+                name: "Free space".into(),
+                tokens: 150_000,
+                kind: ContextCategoryKind::Free,
+            },
+        ],
+    }
+}
+
+fn session_totals() -> SessionUsageSummary {
+    SessionUsageSummary {
+        total_cost_usd: Some(1.5),
+        total_duration_ms: None,
+        total_api_duration_ms: None,
+        total_lines_added: None,
+        total_lines_removed: None,
+        model_count: None,
     }
 }
 
 #[test]
-fn named_activity_retains_day_week_category_associations_and_local_scope() {
+fn usage_shows_quota_then_session_totals_then_context_window() {
     let mut app = usage_app();
     let mut data = snapshot();
-    data.activity = Some(activity());
+    data.five_hour = Some(window("Session quota", 37.0, "resets in 2h"));
+    data.extra_usage = Some(ExtraUsage {
+        used_credits: None,
+        monthly_limit: None,
+        currency: None,
+        utilization: Some(20.0),
+    });
+    data.session = Some(session_totals());
     app.usage.snapshot = Some(data);
+    app.usage.last_error = Some("refresh failed".into());
+    app.session_runtime.session_usage.context_breakdown = Some(context_breakdown());
     for width in [40, 100] {
         let rendered = rows(&shell(&mut app, width, 60));
-        let detail = card(&rendered, "Approximate local activity");
-        let (day, week) = detail.split_once("Last 7 days").unwrap();
-        for (region, count, associations, wrong) in [
-            (
-                day,
-                "7 requests across 2 sessions",
-                [
-                    "Agents day-agent 11%",
-                    "Skills day-skill 22%",
-                    "Plugins day-plugin 33%",
-                    "MCP servers day-server 44%",
-                ],
-                "week-",
-            ),
-            (
-                week,
-                "31 requests across 9 sessions",
-                [
-                    "Agents week-agent 55%",
-                    "Skills week-skill 66%",
-                    "Plugins week-plugin 77%",
-                    "MCP servers week-server 88%",
-                ],
-                "day-",
-            ),
-        ] {
-            let region = region.split_whitespace().collect::<Vec<_>>().join(" ");
-            assert!(region.contains(count), "{region}");
-            for pair in associations {
-                assert!(region.contains(pair), "{pair}: {region}");
-            }
-            assert!(!region.contains(wrong), "{region}");
-        }
-        for scope in [
-            "Local transcript scan",
-            "approximate",
-            "overlap",
-            "excludes other devices",
-            "claude.ai",
-        ] {
-            assert!(detail.contains(scope), "{scope}: {detail}");
-        }
-        assert!(!rendered.iter().any(|row| row.contains("% used") || row.contains("Plan:")));
+        let positions = [
+            "Session quota",
+            "Extra credits",
+            "Current session totals",
+            "Context window",
+            "Latest refresh error",
+        ]
+        .map(|title| {
+            rendered
+                .iter()
+                .position(|row| row.contains(title))
+                .unwrap_or_else(|| panic!("missing {title}: {rendered:?}"))
+        });
+        assert!(positions.is_sorted(), "{positions:?}: {rendered:?}");
+        assert_eq!(card(&rendered, "Current session totals"), "$1.5000 cost");
+        assert!(card(&rendered, "Context window").contains("Conversation"));
+        assert_eq!(card(&rendered, "Latest refresh error"), "refresh failed");
     }
 }
 
@@ -504,7 +492,8 @@ fn overflowing_usage_and_status_remain_reachable_without_covering_controls() {
     app.surface_mode = crate::app::SurfaceMode::Fullscreen(crate::app::FullscreenView::Config);
     let mut data = snapshot();
     data.five_hour = Some(window("Session quota", 37.0, "resets in 2h"));
-    data.activity = Some(activity());
+    data.session = Some(session_totals());
+    app.session_runtime.session_usage.context_breakdown = Some(context_breakdown());
     app.usage.snapshot = Some(data);
     app.usage.last_error = Some("last card failure cause".into());
     let press = |app: &mut App, code| {
@@ -541,6 +530,18 @@ fn overflowing_usage_and_status_remain_reachable_without_covering_controls() {
     let enlarged = rows(&shell(&mut app, 100, 60));
     assert!(enlarged.iter().any(|row| row.starts_with("Session quota")));
     assert_eq!(card(&enlarged, "Latest refresh error"), "last card failure cause");
+    // A refresh that shrinks the content must also clamp the old offset.
+    rows(&shell(&mut app, 60, 18));
+    press(&mut app, KeyCode::End);
+    let full = app.usage.snapshot.take();
+    let breakdown = app.session_runtime.session_usage.context_breakdown.take();
+    let mut smaller = snapshot();
+    smaller.five_hour = Some(window("Session quota", 7.0, "resets in 5h"));
+    app.usage.snapshot = Some(smaller);
+    let refreshed = rows(&shell(&mut app, 60, 18));
+    assert!(refreshed.iter().any(|row| row.starts_with("Session quota") && row.contains("7%")));
+    app.usage.snapshot = full;
+    app.session_runtime.session_usage.context_breakdown = breakdown;
     // Real tab navigation resets the viewport and routes the same scroll keys in Status.
     press(&mut app, KeyCode::BackTab);
     assert_eq!(app.config.active_tab, ConfigTab::Status);

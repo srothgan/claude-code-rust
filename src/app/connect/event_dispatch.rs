@@ -400,10 +400,15 @@ pub(super) async fn handle_bridge_event(
                 })
                 .await;
         }
-        crate::agent::wire::BridgeEvent::ContextUsage { session_id, percentage } => {
+        crate::agent::wire::BridgeEvent::ContextUsage { session_id, percentage, breakdown } => {
             if let Some(request_id) = request_id {
                 let _ = event_tx
-                    .send(ClientEvent::ContextUsageReceived { request_id, session_id, percentage })
+                    .send(ClientEvent::ContextUsageReceived {
+                        request_id,
+                        session_id,
+                        percentage,
+                        breakdown,
+                    })
                     .await;
             }
         }

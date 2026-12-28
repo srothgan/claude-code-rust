@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerHooks } from "node:module";
 import type { ListSessionsOptions, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -245,6 +247,49 @@ for (const id of ["A", "B"]) {
       }
     });
   }
+}
+for (const fork of [false, true]) {
+  test(`resuming a session open in another process: fork ${fork}`, async (t) => {
+    inventory(["A"]);
+    const profile = mkdtempSync(join(tmpdir(), "resume-open-elsewhere-"));
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = profile;
+    mkdirSync(join(profile, "sessions"));
+    writeFileSync(
+      join(profile, "sessions", `${process.pid}.json`),
+      JSON.stringify({ pid: process.pid, sessionId: "A" }),
+    );
+    const next = controlledQuery();
+    next.ready.resolve(init);
+    t.after(async () => {
+      next.stream.close();
+      await lifecycle.closeAllSessions({ reason: "test" });
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previous;
+      rmSync(profile, { recursive: true, force: true });
+    });
+    events.length = 0;
+    await handleLifecycleCommand(
+      {
+        command: "resume_session",
+        session_id: "A",
+        launch_settings: fork ? { fork_session: true } : {},
+      },
+      "attempt",
+      undefined,
+      { buildRewindConversationPlan },
+    );
+    const connected = events.findIndex((e) => e.event === "connected");
+    assert.ok(connected >= 0, JSON.stringify(events));
+    const warnings = events
+      .slice(connected + 1)
+      .map((e) => e.update as { type?: string; severity?: string } | undefined)
+      .filter((update) => update?.type === "system_notice_update");
+    assert.deepEqual(
+      warnings.map((update) => update?.severity),
+      fork ? [] : ["warning"],
+    );
+  });
 }
 test("a failed new conversation leaves its caller able to send another turn", async (t) => {
   inventory(["A"]);

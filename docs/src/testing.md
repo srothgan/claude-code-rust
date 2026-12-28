@@ -42,7 +42,7 @@ Choose the relevant suite rather than running all three during every iteration. 
 If your change is sensitive to the minimum supported Rust version and that toolchain is installed, run:
 
 ```bash
-cargo +1.88.0 check --all-features
+cargo +1.89.0 check --all-features
 ```
 
 For changes to `Cargo.toml`, `Cargo.lock` or `deny.toml`:
