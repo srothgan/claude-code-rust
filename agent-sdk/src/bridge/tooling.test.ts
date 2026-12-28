@@ -1802,6 +1802,17 @@ test("Glob and every Grep output mode preserve partial results and distinguish t
         timedOut === true,
       );
     }
+    const stopped = String(
+      buildToolResultFields(false, "", createToolCall("search", name, input), {
+        ...result,
+        timedOut: true,
+        stoppedByMessage: true,
+      }).raw_output,
+    );
+    assert.ok(stopped.includes(expected), stopped);
+    assert.ok(stopped.includes("Search stopped by a new message"), stopped);
+    assert.ok(stopped.includes("results may be incomplete"), stopped);
+    assert.equal(stopped.includes("timed out"), false, stopped);
   }
 });
 

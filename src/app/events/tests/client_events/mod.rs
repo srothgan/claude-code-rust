@@ -1486,6 +1486,7 @@ async fn same_session_clear_retires_both_sdk_usage_requests_before_fallback() {
         session_id: "session-1".into(),
         request_id,
         percentage: Some(percent),
+        breakdown: None,
     };
     let usage = |request_id, success: bool| ClientEvent::StructuredUsageReceived {
         session_id: "session-1".into(),

@@ -2537,7 +2537,6 @@ test("launch dispatch forwards explicit payloads and preserves SDK defaults when
               additional_directories: ["/work/shared", "/work/docs"],
               settings: {
                 spinnerTipsEnabled: false,
-                feedbackDrafts: "on",
                 crossSessionInbound: "accept",
                 custom: { preserved: [1, "two"] },
               },
@@ -2576,7 +2575,6 @@ test("launch dispatch forwards explicit payloads and preserves SDK defaults when
         assert.equal(launch.strictMcpConfig, true);
         assert.deepEqual(launch.settings, {
           spinnerTipsEnabled: false,
-          feedbackDrafts: "off",
           crossSessionInbound: "accept",
           custom: { preserved: [1, "two"] },
         });
@@ -2592,7 +2590,7 @@ test("launch dispatch forwards explicit payloads and preserves SDK defaults when
       } else {
         for (const field of ["title", "additionalDirectories", "mcpServers", "strictMcpConfig"])
           assert.equal(Object.hasOwn(launch, field), false, field);
-        assert.deepEqual(launch.settings, { feedbackDrafts: "off", crossSessionInbound: "refuse" });
+        assert.deepEqual(launch.settings, { crossSessionInbound: "refuse" });
         const prompt = launch.systemPrompt as {
           type: string;
           preset: string;

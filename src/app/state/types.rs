@@ -204,6 +204,7 @@ pub(crate) struct ContextRequest {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SessionUsageState {
     pub context_usage_percent: Option<u8>,
+    pub context_breakdown: Option<crate::agent::types::ContextBreakdown>,
     pub(crate) pending: Option<ContextRequest>,
     pub context_usage_last_requested_at: Option<Instant>,
 }

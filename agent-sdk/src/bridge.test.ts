@@ -4233,6 +4233,51 @@ test("parsed context requests publish independent bounded percentages and the re
   }
 });
 
+test("context requests publish valid category rows and token totals without the SDK's detail lists", async () => {
+  await withCommandTargets(async (target) => {
+    target.query = {
+      close: () => {},
+      getContextUsage: async () => ({
+        percentage: 21,
+        totalTokens: 41_000,
+        maxTokens: 200_000,
+        memoryFiles: [{ path: "/private/CLAUDE.md", type: "User", tokens: 5 }],
+        categories: [
+          { id: "messages", name: "Messages", tokens: 7_485, color: "x", kind: "used" },
+          { name: "Older row", tokens: 0, color: "x", kind: "free" },
+          { id: "mcp_tools_deferred", name: "MCP", tokens: 98_413, kind: "deferred" },
+          { id: "skills", name: "Skills", tokens: Number.NaN, kind: "used" },
+          { id: "skills", name: "Skills", tokens: -1, kind: "used" },
+          { id: "skills", name: " ", tokens: 4, kind: "used" },
+          { id: "skills", name: "Skills", tokens: 4, kind: "future" },
+          null,
+        ],
+      }),
+    } as unknown as SessionState["query"];
+    const events = await dispatchData(target, "get_context_usage", "breakdown");
+    assert.deepEqual(
+      events.filter((event) => event.event === "context_usage"),
+      [
+        {
+          event: "context_usage",
+          session_id: target.sessionId,
+          request_id: "breakdown",
+          percentage: 21,
+          breakdown: {
+            total_tokens: 41_000,
+            max_tokens: 200_000,
+            categories: [
+              { id: "messages", name: "Messages", tokens: 7_485, kind: "used" },
+              { name: "Older row", tokens: 0, kind: "free" },
+              { id: "mcp_tools_deferred", name: "MCP", tokens: 98_413, kind: "deferred" },
+            ],
+          },
+        },
+      ],
+    );
+  });
+});
+
 test("structured usage keeps display precision separate from limits and model identity", () => {
   for (const invalid of [undefined, null, "22.3", NaN, Infinity, -0.1, 100.1]) {
     const snapshot = normalizeStructuredUsage({
@@ -17191,13 +17236,11 @@ test("query options forward explicit checkpoint overrides and saved defaults whi
       name: "explicit-enable",
       saved: {
         fileCheckpointingEnabled: false,
-        feedbackDrafts: "on",
         crossSessionInbound: "refuse",
       },
       launch: {
         settings: {
           fileCheckpointingEnabled: true,
-          feedbackDrafts: "on",
           crossSessionInbound: "accept",
         },
       },
@@ -17241,7 +17284,6 @@ test("query options forward explicit checkpoint overrides and saved defaults whi
       for (const tool of ["ProposeSkills", "SetGoal"])
         assert.ok(options.disallowedTools?.includes(tool));
       const settings = options.settings as Record<string, unknown>;
-      assert.equal(settings.feedbackDrafts, "off");
       assert.equal(settings.crossSessionInbound, row.inbound);
       const prompt = options.systemPrompt as {
         type: string;

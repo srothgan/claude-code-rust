@@ -91,6 +91,20 @@ export interface FastModeSnapshot {
   disabled_reason?: string;
 }
 export type RateLimitStatus = "allowed" | "allowed_warning" | "rejected";
+/** One row of the context window. `id` is the SDK's stable key; `name` is its English fallback. */
+export interface ContextCategory {
+  id?: string;
+  name: string;
+  tokens: number;
+  kind: "used" | "free" | "buffer" | "deferred";
+}
+
+export interface ContextBreakdown {
+  total_tokens: number;
+  max_tokens: number;
+  categories: ContextCategory[];
+}
+
 export type TerminalReason = import("@anthropic-ai/claude-agent-sdk").TerminalReason;
 
 export interface RateLimitUpdate {
@@ -1397,6 +1411,7 @@ export type BridgeEvent =
       event: "context_usage";
       session_id: string;
       percentage?: number;
+      breakdown?: ContextBreakdown;
     }
   | {
       event: "usage_snapshot";

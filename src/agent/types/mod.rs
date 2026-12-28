@@ -574,6 +574,31 @@ pub struct McpOperationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ContextCategoryKind {
+    Used,
+    Free,
+    Buffer,
+    /// Available on demand and not counted against the window.
+    Deferred,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextCategory {
+    pub id: Option<String>,
+    pub name: String,
+    pub tokens: u64,
+    pub kind: ContextCategoryKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextBreakdown {
+    pub total_tokens: u64,
+    pub max_tokens: u64,
+    pub categories: Vec<ContextCategory>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TerminalReason {
     BlockingLimit,
     RapidRefillBreaker,
@@ -594,6 +619,7 @@ pub enum TerminalReason {
     StructuredOutputRetryExhausted,
     ToolDeferredUnavailable,
     TurnSetupFailed,
+    ConversationEnded,
     Completed,
 }
 
@@ -620,6 +646,7 @@ impl TerminalReason {
             Self::StructuredOutputRetryExhausted => "structured_output_retry_exhausted",
             Self::ToolDeferredUnavailable => "tool_deferred_unavailable",
             Self::TurnSetupFailed => "turn_setup_failed",
+            Self::ConversationEnded => "conversation_ended",
             Self::Completed => "completed",
         }
     }
@@ -853,6 +880,7 @@ mod tests {
             ("structured_output_retry_exhausted", TerminalReason::StructuredOutputRetryExhausted),
             ("tool_deferred_unavailable", TerminalReason::ToolDeferredUnavailable),
             ("turn_setup_failed", TerminalReason::TurnSetupFailed),
+            ("conversation_ended", TerminalReason::ConversationEnded),
         ];
 
         for (stored, expected) in cases {

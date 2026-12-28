@@ -3,6 +3,8 @@ import { getSessionMessages, renameSession } from "@anthropic-ai/claude-agent-sd
 import type { Query, SessionMessage, SessionMutationOptions } from "@anthropic-ai/claude-agent-sdk";
 import type {
   BridgeCommand,
+  ContextBreakdown,
+  ContextCategory,
   RewindTarget,
   StructuredActivityWindow,
   StructuredExtraUsage,
@@ -175,6 +177,46 @@ async function getStatusSnapshot(
   }
 }
 
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : undefined;
+}
+
+function contextCategory(value: unknown): ContextCategory | undefined {
+  const row = asRecordOrNull(value);
+  const tokens = tokenCount(row?.tokens);
+  if (!row || tokens === undefined || typeof row.name !== "string" || !row.name.trim()) {
+    return undefined;
+  }
+  const { kind } = row;
+  if (kind !== "used" && kind !== "free" && kind !== "buffer" && kind !== "deferred") {
+    return undefined;
+  }
+  return {
+    ...(typeof row.id === "string" ? { id: row.id } : {}),
+    name: row.name.trim(),
+    tokens,
+    kind,
+  };
+}
+
+function contextBreakdown(usage: {
+  categories?: unknown;
+  totalTokens?: unknown;
+  maxTokens?: unknown;
+}): ContextBreakdown | undefined {
+  const total_tokens = tokenCount(usage.totalTokens);
+  const max_tokens = tokenCount(usage.maxTokens);
+  if (total_tokens === undefined || !max_tokens || !Array.isArray(usage.categories)) {
+    return undefined;
+  }
+  const categories = usage.categories
+    .map(contextCategory)
+    .filter((row): row is ContextCategory => row !== undefined);
+  return categories.length > 0 ? { total_tokens, max_tokens, categories } : undefined;
+}
+
 async function getContextUsage(
   command: Extract<SessionDataCommand, { command: "get_context_usage" }>,
   requestId: string | undefined,
@@ -196,6 +238,7 @@ async function getContextUsage(
       rawPercentage === undefined || !Number.isFinite(rawPercentage)
         ? undefined
         : Math.max(0, Math.min(100, Math.round(rawPercentage)));
+    const breakdown = contextBreakdown(usage);
     bridgeLogger.debug({
       target: LOG_TARGETS.APP_SESSION,
       eventName: "context_usage_succeeded",
@@ -217,6 +260,7 @@ async function getContextUsage(
         event: "context_usage",
         session_id: session.sessionId,
         ...(normalizedPercentage !== undefined ? { percentage: normalizedPercentage } : {}),
+        ...(breakdown ? { breakdown } : {}),
       },
       requestId,
     );

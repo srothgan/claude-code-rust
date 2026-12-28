@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::common::{message, wrapped_height};
 use super::theme;
+use crate::agent::types::{ContextBreakdown, ContextCategory, ContextCategoryKind};
 use crate::app::usage;
 use crate::app::{
     App, ExtraUsage, SessionUsageSummary, UsageActivitySummary, UsageActivityWindow, UsageWindow,
@@ -23,38 +24,10 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &mut App) {
 fn content(app: &App, width: u16) -> Buffer {
     let windows = app.usage.snapshot.as_ref().map_or_else(Vec::new, usage::visible_windows);
 
-    let mut constraints = vec![Constraint::Length(u16::from(app.usage.snapshot.is_some()))];
     let snapshot = app.usage.snapshot.as_ref();
-    let has_snapshot_content = !windows.is_empty()
-        || snapshot.and_then(|snapshot| snapshot.extra_usage.as_ref()).is_some()
-        || snapshot.and_then(|snapshot| snapshot.session.as_ref()).is_some()
-        || snapshot.and_then(|snapshot| snapshot.activity.as_ref()).is_some();
-    if has_snapshot_content {
-        for window in &windows {
-            constraints.push(Constraint::Length(window_height(window, width)));
-            constraints.push(Constraint::Length(1));
-        }
-        if let Some(extra_usage) = snapshot.and_then(|snapshot| snapshot.extra_usage.as_ref()) {
-            constraints.push(Constraint::Length(extra_usage_height(extra_usage, width)));
-            constraints.push(Constraint::Length(1));
-        }
-        if let Some(session) = snapshot.and_then(|snapshot| snapshot.session.as_ref()) {
-            constraints.push(Constraint::Length(session_usage_height(session, width)));
-            constraints.push(Constraint::Length(1));
-        }
-        if let Some(activity) = snapshot.and_then(|snapshot| snapshot.activity.as_ref()) {
-            constraints.push(Constraint::Length(activity_height(activity, width)));
-            constraints.push(Constraint::Length(1));
-        }
-        if let Some(error) = app.usage.last_error.as_deref() {
-            constraints.push(Constraint::Length(error_height(error, width)));
-        }
-    } else {
-        let (title, body) = empty_message(app);
-        constraints.push(Constraint::Length(
-            u16::try_from(message(title, body).line_count(width)).unwrap_or(u16::MAX),
-        ));
-    }
+    let breakdown = app.session_runtime.session_usage.context_breakdown.as_ref();
+    let has_content = has_content(app, &windows);
+    let constraints = section_constraints(app, &windows, width);
 
     let height = constraints.iter().fold(0u16, |height, constraint| {
         if let Constraint::Length(length) = constraint {
@@ -82,35 +55,42 @@ fn content(app: &App, width: u16) -> Buffer {
         render_spacer(buffer, sections[0]);
     }
 
-    if !has_snapshot_content {
+    if !has_content {
         let (title, body) = empty_message(app);
         message(title, body).render(sections[1], buffer);
         return content;
     }
 
-    let Some(snapshot) = app.usage.snapshot.as_ref() else {
-        return content;
-    };
     let mut section_index = 1usize;
+    if let Some(breakdown) = breakdown {
+        render_detail_card(
+            buffer,
+            sections[section_index],
+            "Context window",
+            format_context(breakdown),
+        );
+        render_spacer(buffer, sections[section_index + 1]);
+        section_index += 2;
+    }
     for window in &windows {
         render_window(buffer, sections[section_index], window);
         render_spacer(buffer, sections[section_index + 1]);
         section_index += 2;
     }
 
-    if let Some(extra_usage) = snapshot.extra_usage.as_ref() {
+    if let Some(extra_usage) = snapshot.and_then(|snapshot| snapshot.extra_usage.as_ref()) {
         render_extra_usage(buffer, sections[section_index], extra_usage);
         render_spacer(buffer, sections[section_index + 1]);
         section_index += 2;
     }
 
-    if let Some(session) = snapshot.session.as_ref() {
+    if let Some(session) = snapshot.and_then(|snapshot| snapshot.session.as_ref()) {
         render_session_usage(buffer, sections[section_index], session);
         render_spacer(buffer, sections[section_index + 1]);
         section_index += 2;
     }
 
-    if let Some(activity) = snapshot.activity.as_ref() {
+    if let Some(activity) = snapshot.and_then(|snapshot| snapshot.activity.as_ref()) {
         render_activity(buffer, sections[section_index], activity);
         render_spacer(buffer, sections[section_index + 1]);
         section_index += 2;
@@ -120,6 +100,54 @@ fn content(app: &App, width: u16) -> Buffer {
         render_error(buffer, sections[section_index], error);
     }
     content
+}
+
+fn has_content(app: &App, windows: &[&UsageWindow]) -> bool {
+    !windows.is_empty()
+        || app.session_runtime.session_usage.context_breakdown.is_some()
+        || app.usage.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.extra_usage.is_some()
+                || snapshot.session.is_some()
+                || snapshot.activity.is_some()
+        })
+}
+
+fn section_constraints(app: &App, windows: &[&UsageWindow], width: u16) -> Vec<Constraint> {
+    let mut constraints = vec![Constraint::Length(u16::from(app.usage.snapshot.is_some()))];
+    let snapshot = app.usage.snapshot.as_ref();
+    let breakdown = app.session_runtime.session_usage.context_breakdown.as_ref();
+    if has_content(app, windows) {
+        if let Some(breakdown) = breakdown {
+            constraints
+                .push(Constraint::Length(detail_card_height(format_context(breakdown), width)));
+            constraints.push(Constraint::Length(1));
+        }
+        for window in windows {
+            constraints.push(Constraint::Length(window_height(window, width)));
+            constraints.push(Constraint::Length(1));
+        }
+        if let Some(extra_usage) = snapshot.and_then(|snapshot| snapshot.extra_usage.as_ref()) {
+            constraints.push(Constraint::Length(extra_usage_height(extra_usage, width)));
+            constraints.push(Constraint::Length(1));
+        }
+        if let Some(session) = snapshot.and_then(|snapshot| snapshot.session.as_ref()) {
+            constraints.push(Constraint::Length(session_usage_height(session, width)));
+            constraints.push(Constraint::Length(1));
+        }
+        if let Some(activity) = snapshot.and_then(|snapshot| snapshot.activity.as_ref()) {
+            constraints.push(Constraint::Length(activity_height(activity, width)));
+            constraints.push(Constraint::Length(1));
+        }
+        if let Some(error) = app.usage.last_error.as_deref() {
+            constraints.push(Constraint::Length(error_height(error, width)));
+        }
+    } else {
+        let (title, body) = empty_message(app);
+        constraints.push(Constraint::Length(
+            u16::try_from(message(title, body).line_count(width)).unwrap_or(u16::MAX),
+        ));
+    }
+    constraints
 }
 
 fn draw(buffer: &mut Buffer, widget: impl Widget, area: Rect) {
@@ -307,6 +335,80 @@ fn format_duration_ms(milliseconds: f64) -> String {
     } else {
         format!("{remaining_seconds:.0}s")
     }
+}
+
+/// Our own wording for the SDK's stable category ids. Add new ids here; until then the SDK's
+/// English name is shown.
+fn context_label(category: &ContextCategory) -> &str {
+    match category.id.as_deref() {
+        Some("system_prompt") => "System prompt",
+        Some("system_tools" | "system_tools_deferred") => "Built-in tools",
+        Some("mcp_tools" | "mcp_tools_deferred") => "MCP tools",
+        Some("mcp_instructions") => "MCP server instructions",
+        Some("custom_agents") => "Custom agents",
+        Some("memory_files") => "Memory files (CLAUDE.md)",
+        Some("skills") => "Skills",
+        Some("messages") => "Conversation",
+        Some("autocompact_buffer") => "Reserved for auto-compact",
+        Some("compact_buffer") => "Reserved for compacting",
+        Some("free_space") => "Free space",
+        _ => &category.name,
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn format_tokens(tokens: u64) -> String {
+    match tokens {
+        0..1_000 => tokens.to_string(),
+        1_000..99_950 => format!("{:.1}k", tokens as f64 / 1_000.0),
+        99_950..999_500 => format!("{:.0}k", tokens as f64 / 1_000.0),
+        _ => format!("{:.1}M", tokens as f64 / 1_000_000.0),
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn format_context(context: &ContextBreakdown) -> Text<'static> {
+    let share = |tokens: u64| {
+        let percent = tokens as f64 * 100.0 / context.max_tokens.max(1) as f64;
+        if tokens > 0 && percent < 1.0 { "<1%".to_owned() } else { format!("{percent:.0}%") }
+    };
+    let row = |category: &ContextCategory, share: String| {
+        let line = format!(
+            "  {:<26}{:>7}{share:>6}",
+            context_label(category),
+            format_tokens(category.tokens)
+        );
+        let style = if category.kind == ContextCategoryKind::Used {
+            Style::default()
+        } else {
+            Style::default().fg(theme::DIM)
+        };
+        Line::styled(line, style)
+    };
+    let (deferred, in_window): (Vec<_>, Vec<_>) = context
+        .categories
+        .iter()
+        .filter(|category| category.tokens > 0)
+        .partition(|category| category.kind == ContextCategoryKind::Deferred);
+    let mut rows = vec![Line::styled(
+        format!(
+            "{} of {} tokens used ({})",
+            format_tokens(context.total_tokens),
+            format_tokens(context.max_tokens),
+            share(context.total_tokens)
+        ),
+        Style::default().add_modifier(Modifier::BOLD),
+    )];
+    rows.extend(in_window.into_iter().map(|category| row(category, share(category.tokens))));
+    if !deferred.is_empty() {
+        rows.push(Line::default());
+        rows.push(Line::styled(
+            "Loaded only when needed, not counted above",
+            Style::default().add_modifier(Modifier::BOLD),
+        ));
+        rows.extend(deferred.into_iter().map(|category| row(category, String::new())));
+    }
+    Text::from(rows)
 }
 
 fn format_activity(activity: &UsageActivitySummary) -> Text<'static> {
@@ -504,6 +606,62 @@ mod tests {
             last_attempted_source: None,
         };
         app
+    }
+
+    #[test]
+    fn context_card_uses_readable_labels_and_separates_tools_outside_the_window() {
+        let category = |id: Option<&str>, name: &str, tokens, kind| ContextCategory {
+            id: id.map(str::to_owned),
+            name: name.to_owned(),
+            tokens,
+            kind,
+        };
+        let mut app = usage_app();
+        app.session_runtime.session_usage.context_breakdown = Some(ContextBreakdown {
+            total_tokens: 37_403,
+            max_tokens: 200_000,
+            categories: vec![
+                category(Some("system_prompt"), "raw prompt", 140, ContextCategoryKind::Used),
+                category(Some("messages"), "raw messages", 7_485, ContextCategoryKind::Used),
+                category(Some("custom_agents"), "raw agents", 0, ContextCategoryKind::Used),
+                category(Some("future_id"), "Future row", 2_460, ContextCategoryKind::Used),
+                category(None, "Older row", 3_694, ContextCategoryKind::Used),
+                category(
+                    Some("mcp_tools_deferred"),
+                    "raw deferred",
+                    98_413,
+                    ContextCategoryKind::Deferred,
+                ),
+                category(Some("free_space"), "raw free", 129_597, ContextCategoryKind::Free),
+            ],
+        });
+        // The card needs no quota snapshot, and a failed quota refresh must stay visible with it.
+        app.usage.last_error = Some("quota unavailable".to_owned());
+        let rows = render_usage_rows(&app, 80, 30);
+        let position = |text: &str| {
+            rows.iter()
+                .position(|row| row.contains(text))
+                .unwrap_or_else(|| panic!("missing {text}: {rows:?}"))
+        };
+        position("Context window");
+        position("37.4k of 200k tokens used (19%)");
+        position("quota unavailable");
+        for (label, tokens, share) in [
+            ("System prompt", "140", "<1%"),
+            ("Conversation", "7.5k", "4%"),
+            ("Future row", "2.5k", "1%"),
+            ("Older row", "3.7k", "2%"),
+            ("Free space", "130k", "65%"),
+        ] {
+            let row = &rows[position(label)];
+            assert!(row.contains(tokens) && row.contains(share), "{row}");
+        }
+        let heading = position("Loaded only when needed");
+        assert!(position("Free space") < heading);
+        let deferred = &rows[heading + 1];
+        assert!(deferred.contains("MCP tools") && deferred.contains("98.4k"), "{deferred}");
+        assert!(!deferred.contains('%'), "{deferred}");
+        assert!(!rows.iter().any(|row| row.contains("raw ") || row.contains("Custom agents")));
     }
 
     #[test]

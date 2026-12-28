@@ -43,7 +43,6 @@ test("host restrictions preserve user settings and inbound policy precedence wit
         settings: {
           ...row.flag,
           spinnerTipsEnabled: false,
-          feedbackDrafts: "on",
           custom: { token: "keep", list: [1, "two"] },
         },
       }),
@@ -54,7 +53,6 @@ test("host restrictions preserve user settings and inbound policy precedence wit
     const before = structuredClone({ launch: decoded.launch_settings, saved });
     assert.deepEqual(buildFlagSettings(decoded.launch_settings, saved), {
       spinnerTipsEnabled: false,
-      feedbackDrafts: "off",
       custom: { token: "keep", list: [1, "two"] },
       ...row.expected,
     });

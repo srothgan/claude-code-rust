@@ -1,4 +1,5 @@
 import { restoreResumedToolState } from "./history.js";
+import { trackClaudeCodeProcess } from "./open_elsewhere.js";
 import { PromptDelivery } from "./prompt_delivery.js";
 import { sessionPluginFolders } from "./plugin_inventory.js";
 import { randomUUID } from "node:crypto";
@@ -1270,6 +1271,7 @@ export function buildQueryOptions(params: QueryOptionsBuilderParams) {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
+      trackClaudeCodeProcess(child);
       logSdkProcessSpawned(sessionIdForLogs() || undefined, child, options.cwd);
       child.on("error", (error) => {
         const sessionId = sessionIdForLogs();

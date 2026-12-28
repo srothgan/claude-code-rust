@@ -32,7 +32,7 @@ In the `/` menu, each description uses up to 60 terminal columns and shortens to
 | `/mcp` | `/mcp` | Open MCP status and authorization. |
 | `/plugins` | `/plugins` | Manage installed plugins, marketplaces and session-only local folders. |
 | `/status` | `/status` | Open session and account status. |
-| `/usage` | `/usage` | Open quota and usage information. |
+| `/usage` | `/usage` | Open context window, quota and usage information. |
 | `/agents` | `/agents` | Open this session's subagents with their live status and saved transcripts. |
 | `/login` | `/login` | Run Claude CLI authentication and reconnect the session. |
 | `/logout` | `/logout` | Run Claude CLI logout and clear the active authenticated session. |

@@ -37,7 +37,7 @@ pub(crate) fn refresh_runtime_tabs_for_session_change(app: &mut App) {
     refresh_status_tab(app);
     if app.config.active_tab == ConfigTab::Usage {
         app.config.read_only.reset();
-        crate::app::usage::request_refresh_if_needed(app);
+        request_usage_tab_data(app);
     }
     if app.config.active_tab == ConfigTab::Plugins {
         crate::app::plugins::request_inventory_refresh_if_needed(app);
@@ -112,6 +112,7 @@ fn handle_tab_action(app: &mut App, key: KeyEvent) {
                 && (modifiers.is_empty() || modifiers == KeyModifiers::SHIFT) =>
         {
             crate::app::usage::request_refresh(app);
+            crate::app::session::runtime::request_context_usage_refresh(app);
         }
         (KeyCode::Enter | KeyCode::Esc, KeyModifiers::NONE) => {
             close(app);
@@ -314,6 +315,15 @@ pub fn handle_paste(app: &mut App, text: &str) -> bool {
     false
 }
 
+fn request_usage_tab_data(app: &mut App) {
+    crate::app::usage::request_refresh_if_needed(app);
+    // Turns keep the breakdown current; only a session that has not run one yet lacks it.
+    let context = &app.session_runtime.session_usage;
+    if context.context_breakdown.is_none() && context.pending.is_none() {
+        crate::app::session::runtime::request_context_usage_refresh(app);
+    }
+}
+
 fn request_active_tab_side_effects(app: &mut App) {
     if app.config.active_tab == ConfigTab::Settings {
         super::service::request_settings(app);
@@ -321,7 +331,7 @@ fn request_active_tab_side_effects(app: &mut App) {
     refresh_status_tab(app);
     mcp::refresh_mcp_snapshot_if_needed(app);
     if app.config.active_tab == ConfigTab::Usage {
-        crate::app::usage::request_refresh_if_needed(app);
+        request_usage_tab_data(app);
     }
     if app.config.active_tab == ConfigTab::Plugins {
         crate::app::plugins::request_inventory_refresh_if_needed(app);

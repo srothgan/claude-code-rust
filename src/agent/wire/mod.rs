@@ -674,6 +674,7 @@ pub enum BridgeEvent {
     ContextUsage {
         session_id: String,
         percentage: Option<u8>,
+        breakdown: Option<types::ContextBreakdown>,
     },
     UsageSnapshot {
         session_id: String,

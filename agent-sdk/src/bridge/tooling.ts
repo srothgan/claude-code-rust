@@ -1432,16 +1432,33 @@ function truncateList(values: string[], limit: number): { visible: string[]; hid
   return { visible: values.slice(0, limit), hidden: values.length - limit };
 }
 
+/** The SDK reports a search stopped by a new message as timed out too, so that flag alone cannot name the cause. */
+function searchInterruption(
+  record: Record<string, unknown>,
+): { before: string; notice: string } | undefined {
+  if (record.stoppedByMessage === true) {
+    return {
+      before: "before a new message stopped the search",
+      notice: "Search stopped by a new message; results may be incomplete.",
+    };
+  }
+  return record.timedOut === true
+    ? {
+        before: "before the search timed out",
+        notice: "Search timed out; results may be incomplete.",
+      }
+    : undefined;
+}
+
 function globResultText(record: Record<string, unknown>): string | undefined {
   const filenames = searchFilenames(record);
   const numFiles = recordNonNegativeInteger(record, "numFiles") ?? filenames.length;
   const truncated = record.truncated === true;
+  const interruption = searchInterruption(record);
   const lines: string[] = [];
 
   if (numFiles === 0 && filenames.length === 0) {
-    lines.push(
-      record.timedOut === true ? "No files found before the search timed out" : "No files found",
-    );
+    lines.push(interruption ? `No files found ${interruption.before}` : "No files found");
   } else {
     lines.push(
       `${numFiles} ${pluralize(numFiles, "file")} found${truncated ? " (truncated)" : ""}`,
@@ -1456,7 +1473,7 @@ function globResultText(record: Record<string, unknown>): string | undefined {
     }
   }
 
-  if (record.timedOut === true) lines.push("Search timed out; results may be incomplete.");
+  if (interruption) lines.push(interruption.notice);
 
   const durationMs = recordNumber(record, "durationMs");
   if (durationMs !== undefined) {
@@ -1482,6 +1499,7 @@ function grepResultText(record: Record<string, unknown>): string | undefined {
   const appliedLimit = recordNumber(record, "appliedLimit");
   const appliedOffset = recordNumber(record, "appliedOffset");
   const mode = searchModeLabel(record.mode) || "files";
+  const interruption = searchInterruption(record);
   const lines: string[] = [];
 
   if (content.trim().length > 0) {
@@ -1493,14 +1511,10 @@ function grepResultText(record: Record<string, unknown>): string | undefined {
       lines.push(`... ${hidden} more ${pluralize(hidden, "file")} hidden`);
     }
   } else {
-    lines.push(
-      record.timedOut === true
-        ? "No matches found before the search timed out"
-        : "No matches found",
-    );
+    lines.push(interruption ? `No matches found ${interruption.before}` : "No matches found");
   }
 
-  if (record.timedOut === true) lines.push("Search timed out; results may be incomplete.");
+  if (interruption) lines.push(interruption.notice);
 
   const summaryParts: string[] = [];
   if (numFiles !== undefined) {
