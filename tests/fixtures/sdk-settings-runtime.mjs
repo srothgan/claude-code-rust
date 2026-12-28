@@ -150,7 +150,9 @@ try {
     const result = await nativeTurn(async (q, input) => {
       await q.initializationResult();
       const settings = await q.getSettings();
-      const usage = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET();
+      const usage = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+        skipBehaviors: true,
+      });
       const context = await q.getContextUsage({ detail: "summary" });
       input.enqueue({
         type: "user", session_id: "", parent_tool_use_id: null,

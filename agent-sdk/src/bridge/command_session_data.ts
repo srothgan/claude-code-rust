@@ -6,14 +6,10 @@ import type {
   ContextBreakdown,
   ContextCategory,
   RewindTarget,
-  StructuredActivityWindow,
   StructuredExtraUsage,
-  StructuredBehaviorAttribution,
   StructuredModelUsageWindow,
-  StructuredNamedAttribution,
   StructuredSessionUsage,
   StructuredUsageSnapshot,
-  StructuredUsageRecommendation,
   StructuredUsageWindow,
 } from "../types.js";
 import { asRecordOrNull } from "./shared.js";
@@ -365,82 +361,9 @@ function structuredSessionUsage(value: unknown): StructuredSessionUsage | undefi
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
 
-function structuredActivityWindow(value: unknown): StructuredActivityWindow | undefined {
-  const record = asRecordOrNull(value);
-  const requestCount = finiteNumber(record, "request_count");
-  const sessionCount = finiteNumber(record, "session_count");
-  if (
-    requestCount === undefined ||
-    sessionCount === undefined ||
-    requestCount < 0 ||
-    sessionCount < 0
-  ) {
-    return undefined;
-  }
-  const recommendations = structuredUsageRecommendations(record?.recommendations);
-  return {
-    request_count: Math.trunc(requestCount),
-    session_count: Math.trunc(sessionCount),
-    ...(recommendations !== undefined ? { recommendations } : {}),
-    behaviors: structuredBehaviorAttributions(record?.behaviors),
-    agents: structuredNamedAttributions(record?.agents),
-    skills: structuredNamedAttributions(record?.skills),
-    plugins: structuredNamedAttributions(record?.plugins),
-    mcp_servers: structuredNamedAttributions(record?.mcp_servers),
-  };
-}
-
-function structuredUsageRecommendations(
-  value: unknown,
-): StructuredUsageRecommendation[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  return value.flatMap((entry) => {
-    const record = asRecordOrNull(entry);
-    const key = typeof record?.key === "string" ? record.key.trim() : "";
-    const title = typeof record?.title === "string" ? record.title.trim() : "";
-    const pct = finiteNumber(record, "pct");
-    if (!key || !title || pct === undefined) {
-      return [];
-    }
-    const detail = typeof record?.detail === "string" ? record.detail.trim() : "";
-    return [{ key, title, pct: Math.max(0, Math.min(100, pct)), ...(detail ? { detail } : {}) }];
-  });
-}
-
-function structuredBehaviorAttributions(value: unknown): StructuredBehaviorAttribution[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.flatMap((entry) => {
-    const record = asRecordOrNull(entry);
-    const key = typeof record?.key === "string" ? record.key.trim() : "";
-    const pct = finiteNumber(record, "pct");
-    const count = finiteNumber(record, "count");
-    if (!key || pct === undefined || count === undefined || count < 0) {
-      return [];
-    }
-    return [{ key, pct: Math.max(0, Math.min(100, pct)), count: Math.trunc(count) }];
-  });
-}
-
-function structuredNamedAttributions(value: unknown): StructuredNamedAttribution[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.flatMap((entry) => {
-    const record = asRecordOrNull(entry);
-    const name = typeof record?.name === "string" ? record.name.trim() : "";
-    const pct = finiteNumber(record, "pct");
-    return name && pct !== undefined ? [{ name, pct: Math.max(0, Math.min(100, pct)) }] : [];
-  });
-}
-
 export function normalizeStructuredUsage(value: unknown): StructuredUsageSnapshot {
   const root = asRecordOrNull(value);
   const limits = asRecordOrNull(root?.rate_limits);
-  const behaviors = asRecordOrNull(root?.behaviors);
   const fiveHour = structuredUsageWindow(limits?.five_hour);
   const sevenDay = structuredUsageWindow(limits?.seven_day);
   const sevenDayOauthApps = structuredUsageWindow(limits?.seven_day_oauth_apps);
@@ -449,8 +372,6 @@ export function normalizeStructuredUsage(value: unknown): StructuredUsageSnapsho
   const modelScoped = structuredModelUsageWindows(limits?.model_scoped);
   const extraUsage = structuredExtraUsage(limits?.extra_usage);
   const session = structuredSessionUsage(root?.session);
-  const activityDay = structuredActivityWindow(behaviors?.day);
-  const activityWeek = structuredActivityWindow(behaviors?.week);
   return {
     ...(typeof root?.subscription_type === "string" && root.subscription_type.trim()
       ? { subscription_type: root.subscription_type.trim() }
@@ -466,8 +387,6 @@ export function normalizeStructuredUsage(value: unknown): StructuredUsageSnapsho
     ...(modelScoped.length > 0 ? { model_scoped: modelScoped } : {}),
     ...(extraUsage ? { extra_usage: extraUsage } : {}),
     ...(session ? { session } : {}),
-    ...(activityDay ? { activity_day: activityDay } : {}),
-    ...(activityWeek ? { activity_week: activityWeek } : {}),
   };
 }
 
@@ -490,13 +409,18 @@ async function getUsage(
   try {
     const usageMethod = (
       session.query as Query & {
-        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: () => Promise<unknown>;
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: (opts: {
+          skipBehaviors: boolean;
+        }) => Promise<unknown>;
       }
     ).usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
     if (typeof usageMethod !== "function") {
       throw new Error("structured SDK usage is unavailable in this runtime");
     }
-    const snapshot = normalizeStructuredUsage(await usageMethod.call(session.query));
+    // The behaviors section is not shown, and producing it reads a week of local transcripts.
+    const snapshot = normalizeStructuredUsage(
+      await usageMethod.call(session.query, { skipBehaviors: true }),
+    );
     if (Object.keys(snapshot).length === 0) {
       throw new Error("structured SDK usage returned an incompatible empty payload");
     }

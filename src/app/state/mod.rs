@@ -60,9 +60,8 @@ pub use types::{
     AppStatus, ExtraUsage, HistoryRetentionPolicy, HistoryRetentionStats, LoginHint, McpState,
     MessageUsage, ModeInfo, ModeState, PasteSessionState, PostExitAction, RecentSessionInfo,
     SelectionPoint, SessionPickerState, SessionUsageState, SessionUsageSummary, ShutdownState,
-    ToolCallScope, UpdatePromptAction, UpdatePromptState, UsageActivitySummary,
-    UsageActivityWindow, UsageBehaviorAttribution, UsageNamedAttribution, UsageSnapshot,
-    UsageSourceKind, UsageState, UsageWindow,
+    ToolCallScope, UpdatePromptAction, UpdatePromptState, UsageSnapshot, UsageSourceKind,
+    UsageState, UsageWindow,
 };
 pub(crate) use types::{ComposerBlockReason, ContextRequest, UsageRequest};
 

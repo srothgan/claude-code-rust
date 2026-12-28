@@ -109,48 +109,6 @@ pub struct StructuredSessionUsage {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StructuredActivityWindow {
-    pub request_count: u64,
-    pub session_count: u64,
-    /// None means unavailable; an empty list means the SDK returned no recommendations.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recommendations: Option<Vec<StructuredUsageRecommendation>>,
-    #[serde(default)]
-    pub behaviors: Vec<StructuredBehaviorAttribution>,
-    #[serde(default)]
-    pub agents: Vec<StructuredNamedAttribution>,
-    #[serde(default)]
-    pub skills: Vec<StructuredNamedAttribution>,
-    #[serde(default)]
-    pub plugins: Vec<StructuredNamedAttribution>,
-    #[serde(default)]
-    pub mcp_servers: Vec<StructuredNamedAttribution>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StructuredUsageRecommendation {
-    pub key: String,
-    /// Share of weighted local usage affected, not projected savings.
-    pub pct: f64,
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StructuredBehaviorAttribution {
-    pub key: String,
-    pub pct: f64,
-    pub count: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StructuredNamedAttribution {
-    pub name: String,
-    pub pct: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructuredUsageSnapshot {
     pub subscription_type: Option<String>,
     pub rate_limits_available: Option<bool>,
@@ -163,8 +121,6 @@ pub struct StructuredUsageSnapshot {
     pub model_scoped: Vec<StructuredModelUsageWindow>,
     pub extra_usage: Option<StructuredExtraUsage>,
     pub session: Option<StructuredSessionUsage>,
-    pub activity_day: Option<StructuredActivityWindow>,
-    pub activity_week: Option<StructuredActivityWindow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

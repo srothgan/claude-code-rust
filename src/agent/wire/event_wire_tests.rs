@@ -461,8 +461,7 @@ fn partial_usage_snapshot_preserves_supplied_values_and_unknown_sections() {
     let envelope = decode(
         json!({"request_id":"usage-operation","event":"usage_snapshot","session_id":"usage-session",
         "snapshot":{"rate_limits_available":true,"five_hour":{"utilization":42.0,"utilization_precise":41.9,"resets_at":"2026-08-12T10:00:00Z"},
-            "session":{"total_cost_usd":0.125,"total_lines_added":12.0,"model_count":2},
-            "activity_day":{"request_count":4,"session_count":2}}}),
+            "session":{"total_cost_usd":0.125,"total_lines_added":12.0,"model_count":2}}}),
     );
     assert_eq!(envelope.request_id.as_deref(), Some("usage-operation"));
     let BridgeEvent::UsageSnapshot { session_id, snapshot: Some(snapshot), error } = envelope.event
@@ -491,15 +490,12 @@ fn partial_usage_snapshot_preserves_supplied_values_and_unknown_sections() {
             total_lines_removed: None
         })
     );
-    let activity = snapshot.activity_day.unwrap();
-    assert_eq!((activity.request_count, activity.session_count), (4, 2));
     assert_eq!(snapshot.subscription_type, None);
     assert_eq!(snapshot.seven_day, None);
     assert_eq!(snapshot.seven_day_oauth_apps, None);
     assert_eq!(snapshot.seven_day_opus, None);
     assert_eq!(snapshot.seven_day_sonnet, None);
     assert_eq!(snapshot.extra_usage, None);
-    assert_eq!(snapshot.activity_week, None);
     assert!(snapshot.model_scoped.is_empty());
 }
 

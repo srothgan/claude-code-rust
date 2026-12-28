@@ -163,7 +163,6 @@ fn decode_usage_payload(body: &[u8]) -> Result<UsageSnapshot, OauthFetchError> {
         model_scoped: Vec::new(),
         extra_usage: map_extra_usage(payload.extra_usage),
         session: None,
-        activity: None,
     })
 }
 

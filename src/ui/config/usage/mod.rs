@@ -3,9 +3,7 @@ use super::common::{message, wrapped_height};
 use super::theme;
 use crate::agent::types::{ContextBreakdown, ContextCategory, ContextCategoryKind};
 use crate::app::usage;
-use crate::app::{
-    App, ExtraUsage, SessionUsageSummary, UsageActivitySummary, UsageActivityWindow, UsageWindow,
-};
+use crate::app::{App, ExtraUsage, SessionUsageSummary, UsageWindow};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
@@ -62,16 +60,6 @@ fn content(app: &App, width: u16) -> Buffer {
     }
 
     let mut section_index = 1usize;
-    if let Some(breakdown) = breakdown {
-        render_detail_card(
-            buffer,
-            sections[section_index],
-            "Context window",
-            format_context(breakdown),
-        );
-        render_spacer(buffer, sections[section_index + 1]);
-        section_index += 2;
-    }
     for window in &windows {
         render_window(buffer, sections[section_index], window);
         render_spacer(buffer, sections[section_index + 1]);
@@ -90,8 +78,13 @@ fn content(app: &App, width: u16) -> Buffer {
         section_index += 2;
     }
 
-    if let Some(activity) = snapshot.and_then(|snapshot| snapshot.activity.as_ref()) {
-        render_activity(buffer, sections[section_index], activity);
+    if let Some(breakdown) = breakdown {
+        render_detail_card(
+            buffer,
+            sections[section_index],
+            "Context window",
+            format_context(breakdown),
+        );
         render_spacer(buffer, sections[section_index + 1]);
         section_index += 2;
     }
@@ -105,11 +98,11 @@ fn content(app: &App, width: u16) -> Buffer {
 fn has_content(app: &App, windows: &[&UsageWindow]) -> bool {
     !windows.is_empty()
         || app.session_runtime.session_usage.context_breakdown.is_some()
-        || app.usage.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot.extra_usage.is_some()
-                || snapshot.session.is_some()
-                || snapshot.activity.is_some()
-        })
+        || app
+            .usage
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.extra_usage.is_some() || snapshot.session.is_some())
 }
 
 fn section_constraints(app: &App, windows: &[&UsageWindow], width: u16) -> Vec<Constraint> {
@@ -117,11 +110,6 @@ fn section_constraints(app: &App, windows: &[&UsageWindow], width: u16) -> Vec<C
     let snapshot = app.usage.snapshot.as_ref();
     let breakdown = app.session_runtime.session_usage.context_breakdown.as_ref();
     if has_content(app, windows) {
-        if let Some(breakdown) = breakdown {
-            constraints
-                .push(Constraint::Length(detail_card_height(format_context(breakdown), width)));
-            constraints.push(Constraint::Length(1));
-        }
         for window in windows {
             constraints.push(Constraint::Length(window_height(window, width)));
             constraints.push(Constraint::Length(1));
@@ -134,8 +122,9 @@ fn section_constraints(app: &App, windows: &[&UsageWindow], width: u16) -> Vec<C
             constraints.push(Constraint::Length(session_usage_height(session, width)));
             constraints.push(Constraint::Length(1));
         }
-        if let Some(activity) = snapshot.and_then(|snapshot| snapshot.activity.as_ref()) {
-            constraints.push(Constraint::Length(activity_height(activity, width)));
+        if let Some(breakdown) = breakdown {
+            constraints
+                .push(Constraint::Length(detail_card_height(format_context(breakdown), width)));
             constraints.push(Constraint::Length(1));
         }
         if let Some(error) = app.usage.last_error.as_deref() {
@@ -239,10 +228,6 @@ fn render_session_usage(buffer: &mut Buffer, area: Rect, session: &SessionUsageS
         "Current session totals",
         Text::from(format_session_usage(session)),
     );
-}
-
-fn render_activity(buffer: &mut Buffer, area: Rect, activity: &UsageActivitySummary) {
-    render_detail_card(buffer, area, "Approximate local activity", format_activity(activity));
 }
 
 fn render_detail_card(buffer: &mut Buffer, area: Rect, title: &str, detail: Text<'_>) {
@@ -411,123 +396,6 @@ fn format_context(context: &ContextBreakdown) -> Text<'static> {
     Text::from(rows)
 }
 
-fn format_activity(activity: &UsageActivitySummary) -> Text<'static> {
-    let mut rows = Vec::new();
-    if let Some(day) = activity.day.as_ref() {
-        rows.extend(format_activity_window("Last 24 hours", day));
-    }
-    if let Some(week) = activity.week.as_ref() {
-        if !rows.is_empty() {
-            rows.push(Line::default());
-        }
-        rows.extend(format_activity_window("Last 7 days", week));
-    }
-    rows.push(Line::default());
-    rows.push(Line::styled(
-        "Recommendation percentages show local usage affected, not estimated savings.",
-        Style::default().fg(theme::DIM),
-    ));
-    rows.push(Line::styled(
-        "Local transcript scan; approximate, behavior categories overlap, and data excludes other devices and claude.ai."
-            .to_owned(),
-        Style::default().fg(theme::DIM),
-    ));
-    Text::from(rows)
-}
-
-fn format_activity_window(label: &str, window: &UsageActivityWindow) -> Vec<Line<'static>> {
-    let bold = Style::default().add_modifier(Modifier::BOLD);
-    let mut rows = vec![
-        Line::styled(label.to_owned(), bold),
-        activity_field(
-            "Activity",
-            format!(
-                "{} {} across {} {}",
-                window.request_count,
-                if window.request_count == 1 { "request" } else { "requests" },
-                window.session_count,
-                if window.session_count == 1 { "session" } else { "sessions" }
-            ),
-        ),
-    ];
-    for (index, item) in window.behaviors.iter().take(5).enumerate() {
-        rows.push(activity_field(
-            if index == 0 { "Behaviors" } else { "" },
-            format!(
-                "{} {:.0}% ({} {})",
-                item.key.replace('_', " "),
-                item.pct,
-                item.count,
-                if item.count == 1 { "request" } else { "requests" }
-            ),
-        ));
-    }
-    append_named_attributions(&mut rows, "Agents", &window.agents);
-    append_named_attributions(&mut rows, "Skills", &window.skills);
-    append_named_attributions(&mut rows, "Plugins", &window.plugins);
-    append_named_attributions(&mut rows, "MCP servers", &window.mcp_servers);
-    rows.push(Line::default());
-    rows.push(Line::styled("Recommendations", bold));
-    match &window.recommendations {
-        None => rows.push(Line::styled(
-            "  Recommendations unavailable for this period.",
-            Style::default().fg(theme::DIM),
-        )),
-        Some(items) if items.is_empty() => {
-            rows.push(Line::styled(
-                "  No recommendations for this period.",
-                Style::default().fg(theme::DIM),
-            ));
-        }
-        Some(items) => {
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    rows.push(Line::default());
-                }
-                rows.push(Line::from(vec![
-                    Span::raw("  - "),
-                    Span::styled(item.title.clone(), bold),
-                    Span::raw(format!(" ({:.0}%)", item.pct)),
-                ]));
-                if let Some(detail) = &item.detail {
-                    rows.extend(detail.lines().map(|line| {
-                        Line::styled(format!("    {line}"), Style::default().fg(theme::DIM))
-                    }));
-                }
-            }
-        }
-    }
-    rows
-}
-
-fn activity_field(label: &str, value: String) -> Line<'static> {
-    Line::from(vec![
-        Span::raw("  "),
-        Span::styled(format!("{label:<11}"), Style::default().add_modifier(Modifier::BOLD)),
-        Span::raw("  "),
-        Span::raw(value),
-    ])
-}
-
-fn append_named_attributions(
-    rows: &mut Vec<Line<'static>>,
-    label: &str,
-    items: &[crate::app::UsageNamedAttribution],
-) {
-    if items.is_empty() {
-        return;
-    }
-    rows.push(activity_field(
-        label,
-        items
-            .iter()
-            .take(5)
-            .map(|item| format!("{} {:.0}%", item.name, item.pct))
-            .collect::<Vec<_>>()
-            .join(", "),
-    ));
-}
-
 fn window_height(window: &UsageWindow, width: u16) -> u16 {
     let label_line = Line::from(vec![
         Span::styled(window.label.clone(), Style::default().add_modifier(Modifier::BOLD)),
@@ -556,10 +424,6 @@ fn extra_usage_height(extra_usage: &ExtraUsage, width: u16) -> u16 {
 
 fn session_usage_height(session: &SessionUsageSummary, width: u16) -> u16 {
     detail_card_height(Text::from(format_session_usage(session)), width)
-}
-
-fn activity_height(activity: &UsageActivitySummary, width: u16) -> u16 {
-    detail_card_height(format_activity(activity), width)
 }
 
 fn detail_card_height(detail: Text<'_>, width: u16) -> u16 {
@@ -663,72 +527,4 @@ mod tests {
         assert!(!deferred.contains('%'), "{deferred}");
         assert!(!rows.iter().any(|row| row.contains("raw ") || row.contains("Custom agents")));
     }
-
-    #[test]
-    fn sdk_behavior_labels_keep_their_values_in_their_rendered_activity_window() {
-        let raw: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/sdk-usage-attribution.json"
-        ))
-        .expect("SDK fixture");
-        let snapshot = serde_json::from_value(serde_json::json!({
-            "rate_limits_available":false,
-            "activity_day":raw["behaviors"]["day"], "activity_week":raw["behaviors"]["week"]
-        }))
-        .expect("wire snapshot");
-        let mut app = usage_app();
-        app.usage.pending = Some(crate::app::UsageRequest::Sdk("test".into()));
-        crate::app::usage::apply_structured_sdk_result(
-            &mut app,
-            "test".into(),
-            Some(snapshot),
-            None,
-        );
-        for width in [80, 120] {
-            let rows = render_usage_rows(&app, width, 40);
-            let day =
-                rows.iter().position(|row| row.contains("Last 24 hours")).expect("day heading");
-            let week =
-                rows.iter().position(|row| row.contains("Last 7 days")).expect("week heading");
-            let end = rows
-                .iter()
-                .position(|row| row.contains("Local transcript scan"))
-                .expect("activity explanation");
-            assert!(day < week && week < end);
-            let day_rows = rows[day + 1..week].join(" ");
-            let week_rows = rows[week + 1..end].join(" ");
-            // Remove the card gutter and wrapping whitespace, keeping label/value association.
-            let compact = |text: &str| {
-                text.chars()
-                    .filter(|ch| !ch.is_whitespace() && *ch != '\u{2502}')
-                    .collect::<String>()
-            };
-            let day_rows = compact(&day_rows);
-            let week_rows = compact(&week_rows);
-            assert!(day_rows.contains(&compact("20 requests across 2 sessions")));
-            assert!(week_rows.contains(&compact("100 requests across 9 sessions")));
-            for (day_value, week_value) in [
-                ("max effort 71% (7 requests)", "max effort 81% (17 requests)"),
-                ("workflow 62% (6 requests)", "workflow 72% (16 requests)"),
-                ("always on context 53% (5 requests)", "always on context 63% (15 requests)"),
-                ("large tool results 44% (4 requests)", "large tool results 54% (14 requests)"),
-                ("future behavior 35% (3 requests)", "future behavior 45% (13 requests)"),
-            ] {
-                assert!(day_rows.contains(&compact(day_value)), "{day_rows}");
-                assert!(!week_rows.contains(&compact(day_value)));
-                assert!(week_rows.contains(&compact(week_value)), "{week_rows}");
-                assert!(!day_rows.contains(&compact(week_value)));
-            }
-            // The existing display bound does not discard the sixth entry from state.
-            assert!(!rows.iter().any(|row| row.contains("sixth")));
-            let activity = app.usage.snapshot.as_ref().unwrap().activity.as_ref().unwrap();
-            assert_eq!(
-                activity.day.as_ref().unwrap().behaviors.last().unwrap().key,
-                "sixth_behavior"
-            );
-            assert_eq!(activity.week.as_ref().unwrap().behaviors.last().unwrap().count, 12);
-        }
-    }
 }
-
-#[cfg(test)]
-mod recommendation_tests;

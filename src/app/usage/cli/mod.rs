@@ -123,7 +123,6 @@ fn parse_usage_output(text: &str) -> Result<UsageSnapshot, String> {
         model_scoped: Vec::new(),
         extra_usage: None,
         session: None,
-        activity: None,
     })
 }
 

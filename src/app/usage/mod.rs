@@ -6,8 +6,7 @@ use crate::agent::events::ClientEvent;
 use crate::agent::types::{StructuredUsageSnapshot, StructuredUsageWindow};
 use crate::app::state::UsageRequest;
 use crate::app::{
-    App, ExtraUsage, SessionUsageSummary, UsageActivitySummary, UsageActivityWindow,
-    UsageBehaviorAttribution, UsageNamedAttribution, UsageSnapshot, UsageSourceKind, UsageWindow,
+    App, ExtraUsage, SessionUsageSummary, UsageSnapshot, UsageSourceKind, UsageWindow,
 };
 use std::time::{Duration, SystemTime};
 
@@ -140,11 +139,6 @@ fn map_structured_sdk_snapshot(snapshot: StructuredUsageSnapshot) -> UsageSnapsh
         total_lines_removed: nonnegative_number(session.total_lines_removed),
         model_count: session.model_count,
     });
-    let activity = UsageActivitySummary {
-        day: snapshot.activity_day.map(map_activity_window),
-        week: snapshot.activity_week.map(map_activity_window),
-    };
-    let activity = (activity.day.is_some() || activity.week.is_some()).then_some(activity);
 
     UsageSnapshot {
         source: UsageSourceKind::Sdk,
@@ -158,40 +152,7 @@ fn map_structured_sdk_snapshot(snapshot: StructuredUsageSnapshot) -> UsageSnapsh
         model_scoped,
         extra_usage,
         session,
-        activity,
     }
-}
-
-fn map_activity_window(
-    window: crate::agent::types::StructuredActivityWindow,
-) -> UsageActivityWindow {
-    UsageActivityWindow {
-        request_count: window.request_count,
-        session_count: window.session_count,
-        recommendations: window.recommendations,
-        behaviors: window
-            .behaviors
-            .into_iter()
-            .map(|item| UsageBehaviorAttribution {
-                key: item.key,
-                pct: item.pct.clamp(0.0, 100.0),
-                count: item.count,
-            })
-            .collect(),
-        agents: map_named_attributions(window.agents),
-        skills: map_named_attributions(window.skills),
-        plugins: map_named_attributions(window.plugins),
-        mcp_servers: map_named_attributions(window.mcp_servers),
-    }
-}
-
-fn map_named_attributions(
-    items: Vec<crate::agent::types::StructuredNamedAttribution>,
-) -> Vec<UsageNamedAttribution> {
-    items
-        .into_iter()
-        .map(|item| UsageNamedAttribution { name: item.name, pct: item.pct.clamp(0.0, 100.0) })
-        .collect()
 }
 
 fn nonnegative_number(value: Option<f64>) -> Option<f64> {
@@ -325,9 +286,6 @@ async fn refresh_snapshot_auto(
         }),
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 mod test_support;

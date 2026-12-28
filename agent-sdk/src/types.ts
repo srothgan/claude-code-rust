@@ -824,35 +824,6 @@ export interface StructuredSessionUsage {
   model_count?: number;
 }
 
-export interface StructuredActivityWindow {
-  request_count: number;
-  session_count: number;
-  recommendations?: StructuredUsageRecommendation[];
-  behaviors: StructuredBehaviorAttribution[];
-  agents: StructuredNamedAttribution[];
-  skills: StructuredNamedAttribution[];
-  plugins: StructuredNamedAttribution[];
-  mcp_servers: StructuredNamedAttribution[];
-}
-
-export interface StructuredUsageRecommendation {
-  key: string;
-  pct: number;
-  title: string;
-  detail?: string;
-}
-
-export interface StructuredBehaviorAttribution {
-  key: string;
-  pct: number;
-  count: number;
-}
-
-export interface StructuredNamedAttribution {
-  name: string;
-  pct: number;
-}
-
 export interface StructuredUsageSnapshot {
   subscription_type?: string;
   rate_limits_available?: boolean;
@@ -864,8 +835,6 @@ export interface StructuredUsageSnapshot {
   model_scoped?: StructuredModelUsageWindow[];
   extra_usage?: StructuredExtraUsage;
   session?: StructuredSessionUsage;
-  activity_day?: StructuredActivityWindow;
-  activity_week?: StructuredActivityWindow;
 }
 
 export type RewindRestoreMode = "both" | "conversation" | "code";

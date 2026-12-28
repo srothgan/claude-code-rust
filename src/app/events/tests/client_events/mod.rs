@@ -167,7 +167,6 @@ fn session_reset_fixture() -> (App, crate::agent::client::CommandReceiver) {
         model_scoped: Vec::new(),
         extra_usage: None,
         session: None,
-        activity: None,
     });
     app.session_runtime.account_info = Some(crate::agent::model::AccountInfo {
         email: Some("old@example.com".into()),

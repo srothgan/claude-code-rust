@@ -28,7 +28,6 @@ fn selected_panel_values_ignore_context_noise_and_keep_each_model_reset() {
         assert!(
             snapshot.extra_usage.is_none()
                 && snapshot.session.is_none()
-                && snapshot.activity.is_none()
                 && snapshot.seven_day_oauth_apps.is_none()
                 && snapshot.model_scoped.is_empty()
         );
