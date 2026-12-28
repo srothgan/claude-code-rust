@@ -74,7 +74,7 @@ impl SessionConfigArgs {
             additional_directories: self
                 .add_dirs
                 .iter()
-                .map(|dir| existing_directory(base, dir))
+                .map(|dir| existing_directory(base, dir, "--add-dir"))
                 .collect::<Result<_, _>>()?,
             settings: self
                 .settings
@@ -124,19 +124,21 @@ fn parse_prompt_text(value: &str) -> Result<String, String> {
     Ok(value.to_owned())
 }
 
-fn absolute(base: &Path, path: &Path, flag: &str) -> Result<PathBuf, String> {
+fn absolute(base: &Path, path: &Path, source: &str) -> Result<PathBuf, String> {
     std::path::absolute(base.join(path))
-        .map_err(|error| format!("{flag}: cannot resolve {}: {error}", path.display()))
+        .map_err(|error| format!("{source}: cannot resolve {}: {error}", path.display()))
 }
 
-fn existing_directory(base: &Path, dir: &Path) -> Result<String, String> {
-    let path = absolute(base, dir, "--add-dir")?;
+/// The absolute path of a directory that exists. Errors start with `source`, the flag or
+/// command that named it.
+pub(crate) fn existing_directory(base: &Path, dir: &Path, source: &str) -> Result<String, String> {
+    let path = absolute(base, dir, source)?;
     if !path.is_dir() {
-        return Err(format!("--add-dir: {} is not an existing directory", path.display()));
+        return Err(format!("{source}: {} is not an existing directory", path.display()));
     }
     path.into_os_string()
         .into_string()
-        .map_err(|path| format!("--add-dir: {} is not valid UTF-8", path.to_string_lossy()))
+        .map_err(|path| format!("{source}: {} is not valid UTF-8", path.to_string_lossy()))
 }
 
 fn read_text(path: &Path, flag: &str) -> Result<String, String> {

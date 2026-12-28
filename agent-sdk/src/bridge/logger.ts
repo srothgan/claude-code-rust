@@ -140,6 +140,7 @@ function commandSessionId(command: BridgeCommand): string | undefined {
     case "set_mode":
     case "set_effort":
     case "set_thinking":
+    case "add_directory":
     case "set_agent":
     case "set_ultracode":
     case "refresh_ultracode":
@@ -198,6 +199,7 @@ function commandToolCallId(command: BridgeCommand): string | undefined {
     case "set_mode":
     case "set_effort":
     case "set_thinking":
+    case "add_directory":
     case "set_agent":
     case "set_ultracode":
     case "refresh_ultracode":

@@ -2,6 +2,20 @@
 
 use super::super::{App, session, turn};
 use crate::agent::events::ClientEvent;
+use crate::app::SystemSeverity;
+use crate::app::state::PendingCommand;
+
+fn settle_control(app: &mut App, request_id: &str) {
+    let settled = app.pending_command.take_if(|command| {
+        matches!(command, PendingCommand::Control { .. } | PendingCommand::AddDirectory { .. })
+            && command.matches_request(request_id)
+    });
+    if let Some(PendingCommand::AddDirectory { path, .. }) = settled {
+        let message = format!("Claude can now work in {path} until you exit.");
+        app.startup.add_directory(path);
+        super::super::push_submission_feedback(app, SystemSeverity::Info, &message);
+    }
+}
 
 pub(super) fn handle(app: &mut App, event: ClientEvent) {
     match event {
@@ -86,10 +100,7 @@ pub(super) fn handle(app: &mut App, event: ClientEvent) {
             );
         }
         ClientEvent::ControlSettled { request_id, .. } => {
-            if matches!(&app.pending_command, Some(crate::app::state::PendingCommand::Control { request_id: id, .. }) if *id == request_id)
-            {
-                app.pending_command = None;
-            }
+            settle_control(app, &request_id);
         }
         ClientEvent::SlashCommandError { request_id, message, .. } => {
             if let Some(id) = request_id {

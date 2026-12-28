@@ -162,6 +162,10 @@ pub enum BridgeCommand {
         session_id: String,
         enabled: Option<bool>,
     },
+    AddDirectory {
+        session_id: String,
+        path: String,
+    },
     SetAgent {
         session_id: String,
         agent: Option<String>,
@@ -309,6 +313,7 @@ impl BridgeCommand {
             Self::SetMode { .. } => "set_mode",
             Self::SetEffort { .. } => "set_effort",
             Self::SetThinking { .. } => "set_thinking",
+            Self::AddDirectory { .. } => "add_directory",
             Self::SetAgent { .. } => "set_agent",
             Self::SetUltracode { .. } => "set_ultracode",
             Self::RefreshUltracode { .. } => "refresh_ultracode",
@@ -357,6 +362,7 @@ impl BridgeCommand {
             | Self::SetMode { session_id, .. }
             | Self::SetEffort { session_id, .. }
             | Self::SetThinking { session_id, .. }
+            | Self::AddDirectory { session_id, .. }
             | Self::SetAgent { session_id, .. }
             | Self::SetUltracode { session_id, .. }
             | Self::RefreshUltracode { session_id }
@@ -413,6 +419,7 @@ impl BridgeCommand {
             | Self::SetMode { .. }
             | Self::SetEffort { .. }
             | Self::SetThinking { .. }
+            | Self::AddDirectory { .. }
             | Self::SetAgent { .. }
             | Self::SetUltracode { .. }
             | Self::RefreshUltracode { .. }

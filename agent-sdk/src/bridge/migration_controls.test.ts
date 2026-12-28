@@ -98,3 +98,42 @@ test("closing and replaced sessions cannot publish a mode command completion", a
     assert.deepEqual(events, []);
   }
 });
+
+for (const failure of [undefined, "directory refused"]) {
+  test(`adding a directory reports ${failure ?? "acceptance"} to its own request`, async () => {
+    const events: Event[] = [];
+    const applied: unknown[] = [];
+    const session = {
+      sessionId: "directory-session",
+      connected: true,
+      query: {
+        applyFlagSettings: async (settings: unknown) => {
+          applied.push(settings);
+          if (failure) throw new Error(failure);
+        },
+      },
+    } as unknown as SessionState;
+    sessions.set(session.sessionId, session);
+    const restore = replaceProtocolEventWriter((line) => events.push(JSON.parse(line)));
+    try {
+      await handleSessionControlCommand(
+        { command: "add_directory", session_id: session.sessionId, path: "/shared docs" },
+        "directory-request",
+        unusedDeps,
+      );
+    } finally {
+      sessions.clear();
+      restore();
+    }
+    assert.deepEqual(applied, [{ permissions: { additionalDirectories: ["/shared docs"] } }]);
+    assert.equal(events.length, 1);
+    const [event] = events;
+    assert.equal(event?.request_id, "directory-request");
+    if (failure) {
+      assert.ok(event?.event === "slash_error");
+      assert.match(event.message, /directory refused/);
+    } else {
+      assert.equal(event?.event, "control_settled");
+    }
+  });
+}

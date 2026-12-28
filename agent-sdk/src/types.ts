@@ -1028,6 +1028,11 @@ export type BridgeCommand =
       enabled: boolean | null;
     }
   | {
+      command: "add_directory";
+      session_id: string;
+      path: string;
+    }
+  | {
       command: "set_agent";
       session_id: string;
       agent: string | null;

@@ -703,6 +703,10 @@ impl AgentConnection {
         self.request(BridgeCommand::SetThinking { session_id, enabled })
     }
 
+    pub fn add_directory(&self, session_id: String, path: String) -> anyhow::Result<String> {
+        self.request(BridgeCommand::AddDirectory { session_id, path })
+    }
+
     pub fn set_agent(&self, session_id: String, agent: Option<String>) -> anyhow::Result<String> {
         self.request(BridgeCommand::SetAgent { session_id, agent })
     }

@@ -4,6 +4,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AppSlashCommand {
+    AddDir,
     Btw,
     Cancel,
     Compact,
@@ -86,6 +87,14 @@ pub(crate) const DOCS_TOPICS: &[SlashArgSpec] = &[
 ];
 
 pub(crate) const APP_SLASH_COMMANDS: &[AppSlashCommandSpec] = &[
+    AppSlashCommandSpec {
+        command: AppSlashCommand::AddDir,
+        name: "/add-dir",
+        usage: "Usage: /add-dir <path>",
+        short_description: "Give Claude access to another directory",
+        long_description: "Add a directory beyond the working directory until you exit. Relative paths start at the session directory. Use /permissions for saved directories.",
+        args: NO_ARGS,
+    },
     AppSlashCommandSpec {
         command: AppSlashCommand::Btw,
         name: "/btw",
@@ -354,6 +363,7 @@ impl AppSlashCommand {
 
     pub(crate) fn name(self) -> &'static str {
         match self {
+            Self::AddDir => "/add-dir",
             Self::Btw => "/btw",
             Self::Cancel => "/cancel",
             Self::Compact => "/compact",
@@ -395,7 +405,7 @@ impl AppSlashCommand {
 
     pub(crate) fn submission_class(self, args: &[&str]) -> SubmissionClass {
         match self {
-            Self::Btw if args.is_empty() => SubmissionClass::Invalid,
+            Self::AddDir | Self::Btw if args.is_empty() => SubmissionClass::Invalid,
             Self::Btw => SubmissionClass::Informational,
             Self::Cancel => {
                 if args.is_empty() {
@@ -488,8 +498,8 @@ impl AppSlashCommand {
                     SubmissionClass::Invalid
                 }
             }
-            // The optional path is read from the raw text, so any number of words is valid.
-            Self::Export => SubmissionClass::TurnExclusive,
+            // The path is read from the raw text, so any number of words is valid.
+            Self::AddDir | Self::Export => SubmissionClass::TurnExclusive,
         }
     }
 }

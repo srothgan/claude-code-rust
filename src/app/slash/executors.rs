@@ -36,6 +36,7 @@ pub(crate) fn try_handle_submission(app: &mut App, submission: &ResolvedSubmissi
     }
 
     match command {
+        AppSlashCommand::AddDir => handle_add_dir_submit(app, text),
         AppSlashCommand::Btw => handle_btw_submit(app, text),
         AppSlashCommand::Cancel => handle_cancel_submit(app),
         AppSlashCommand::Compact => handle_compact_submit(app),
@@ -78,6 +79,41 @@ pub(crate) fn try_handle_submission(app: &mut App, submission: &ResolvedSubmissi
         AppSlashCommand::Reload => handle_reload_submit(app),
         AppSlashCommand::Export => handle_export_submit(app, text),
     }
+}
+
+fn handle_add_dir_submit(app: &mut App, text: &str) -> bool {
+    // Everything after the command is one path, so spaces in it are kept, quoted or not.
+    let requested = text.trim_start().strip_prefix("/add-dir").map(str::trim).unwrap_or_default();
+    let requested = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| requested.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(requested);
+    let Some((conn, sid)) = require_active_session(
+        app,
+        "Cannot add a directory: not connected yet.",
+        "Cannot add a directory: no active session.",
+    ) else {
+        return true;
+    };
+    let path = match crate::env::session_config::existing_directory(
+        Path::new(&app.cwd_raw),
+        &crate::app::export::expand_home(requested, dirs::home_dir().as_deref()),
+        "/add-dir",
+    ) {
+        Ok(path) => path,
+        Err(message) => {
+            push_system_message(app, message);
+            return true;
+        }
+    };
+    match conn.add_directory(sid.to_string(), path.clone()) {
+        Ok(request_id) => {
+            app.pending_command =
+                Some(crate::app::state::PendingCommand::AddDirectory { request_id, path });
+        }
+        Err(error) => push_system_message(app, format!("Failed to run /add-dir: {error}")),
+    }
+    true
 }
 
 fn handle_btw_submit(app: &mut App, text: &str) -> bool {

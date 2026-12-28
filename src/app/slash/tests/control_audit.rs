@@ -582,3 +582,104 @@ fn rewind_submissions_use_the_session_owned_target_restore_mode_and_launch_setti
         block_second_submission(&mut app, &mut commands);
     }
 }
+
+fn feedback(app: &App) -> Vec<String> {
+    app.transcript
+        .messages()
+        .iter()
+        .filter(|message| matches!(message.role, MessageRole::System(_)))
+        .flat_map(|message| &message.blocks)
+        .filter_map(|block| match block {
+            MessageBlock::Text(text) => Some(text.text.clone()),
+            MessageBlock::Notice(notice) => Some(notice.text.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn add_dir_refusal_keeps_nothing_and_releases_the_composer() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    let shared = root.path().join("shared docs");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&shared).unwrap();
+    let shared = shared.to_str().unwrap().to_owned();
+    let (mut app, mut commands) = fixture();
+    app.cwd_raw = project.to_str().unwrap().to_owned();
+
+    submit(&mut app, &format!("/add-dir {shared}"));
+    assert_eq!(
+        commands.try_recv().unwrap().command,
+        BridgeCommand::AddDirectory { session_id: "control-session".into(), path: shared }
+    );
+    block_second_submission(&mut app, &mut commands);
+    let request_id = crate::app::test_support::command_request(&app);
+    crate::app::handle_client_event(
+        &mut app,
+        ClientEvent::SlashCommandError {
+            session_id: Some("control-session".into()),
+            request_id: Some(request_id),
+            message: "directory refused".into(),
+        },
+    );
+    assert_eq!(app.status(), AppStatus::Ready);
+    assert!(app.startup.session_config().additional_directories.is_empty());
+    assert!(feedback(&app).iter().any(|text| text.contains("directory refused")));
+}
+
+#[test]
+fn add_dir_accepts_relative_and_quoted_paths_once() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(project.join("shared docs")).unwrap();
+    let expected = project.join("shared docs").to_str().unwrap().to_owned();
+    let (mut app, mut commands) = fixture();
+    app.cwd_raw = project.to_str().unwrap().to_owned();
+    for input in ["shared docs", "\"shared docs\"", "'shared docs'", &expected] {
+        submit(&mut app, &format!("/add-dir {input}"));
+        assert_eq!(
+            commands.try_recv().unwrap().command,
+            BridgeCommand::AddDirectory {
+                session_id: "control-session".into(),
+                path: expected.clone()
+            },
+            "{input}"
+        );
+        crate::app::handle_client_event(
+            &mut app,
+            ClientEvent::ControlSettled {
+                session_id: "control-session".into(),
+                request_id: "another-request".into(),
+            },
+        );
+        assert_eq!(app.status(), AppStatus::CommandPending, "{input}");
+        crate::app::test_support::acknowledge_control(&mut app);
+        assert_eq!(app.status(), AppStatus::Ready, "{input}");
+        assert_eq!(
+            app.startup.session_config().additional_directories,
+            std::slice::from_ref(&expected),
+            "{input}"
+        );
+        assert!(feedback(&app).last().unwrap().contains(&expected), "{input}");
+    }
+}
+
+#[test]
+fn add_dir_rejects_paths_that_are_not_existing_directories_without_a_request() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("notes.txt"), "notes").unwrap();
+    let (mut app, mut commands) = fixture();
+    app.cwd_raw = project.path().to_str().unwrap().to_owned();
+    for target in ["absent", "notes.txt"] {
+        submit(&mut app, &format!("/add-dir {target}"));
+        no_command(&mut commands);
+        assert_eq!(app.status(), AppStatus::Ready);
+        let message = feedback(&app).pop().unwrap();
+        assert!(message.contains(target) && message.contains("not an existing directory"));
+    }
+    submit(&mut app, "/add-dir ");
+    no_command(&mut commands);
+    assert!(app.startup.session_config().additional_directories.is_empty());
+}
