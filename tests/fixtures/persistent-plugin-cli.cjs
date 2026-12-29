@@ -51,5 +51,14 @@ if (JSON.stringify(argv) === JSON.stringify(['plugin', 'list', '--json'])) {
     }
   }
   fs.writeFileSync(file + '.next', JSON.stringify(state));
-  fs.renameSync(file + '.next', file);
+  // Windows refuses to replace a file while the polling test has it open.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      fs.renameSync(file + '.next', file);
+      break;
+    } catch (error) {
+      if (attempt === 100 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
 }
