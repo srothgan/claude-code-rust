@@ -358,6 +358,7 @@ pub fn apply_match_result(app: &mut App, result: file_index::MentionMatchResult)
     }
 
     let result_count = result.candidates.len();
+    app.file_index.remember_match(&result.query, &result.candidates);
     mention.candidates = result.candidates;
     mention.pending_match = None;
     let needs_follow_up = mention.refresh_after_pending_match
@@ -414,6 +415,11 @@ fn refresh_query_state(app: &mut App) {
         mention.search_status = MentionSearchStatus::WaitingForIndex;
         sync_focus(app);
         return;
+    }
+    // A mention reopened with the same text shows its last rows while the
+    // matcher confirms them.
+    if mention.candidates.is_empty() {
+        mention.candidates = app.file_index.recall_match(&mention.query);
     }
     request_match_for_active_mention(app, MatchRequestMode::UserQuery);
 }
@@ -1438,6 +1444,7 @@ mod tests {
         let held = file_index::test_support::HeldMatcher::install(&mut app);
         update_query(&mut app);
         let stale = held.request();
+        drop(held);
         std::fs::remove_file(tmp.path().join("old.rs")).unwrap();
         std::fs::write(tmp.path().join("new.rs"), "").unwrap();
         // Rescans are throttled after the session scan; this one is due now.
@@ -1451,6 +1458,36 @@ mod tests {
         select_path(&mut app, "new.rs");
         confirm_selection(&mut app);
         assert_eq!(app.input.text(), "@'new.rs' ");
+    }
+    #[test]
+    fn a_reopened_mention_shows_its_last_rows_that_still_exist() {
+        let mut app = App::test_default();
+        index_paths(&mut app, &["seed-a.rs", "seed-b.rs", "other.rs"]);
+        let held = file_index::test_support::HeldMatcher::install(&mut app);
+        app.input.set_text("@seed");
+        activate(&mut app);
+        let first = held.request();
+        current_match(&mut app, &first, &["seed-a.rs", "seed-b.rs"]);
+        deactivate(&mut app);
+        app.file_index.entries.remove("seed-b.rs");
+
+        activate(&mut app);
+        assert_eq!(search_paths(&app), ["seed-a.rs"]);
+        assert_eq!(app.focus_owner(), crate::app::FocusOwner::Mention);
+        let fresh = held.request();
+        current_match(&mut app, &fresh, &["seed-a.rs", "seed-c.rs"]);
+        assert_eq!(search_paths(&app), ["seed-a.rs", "seed-c.rs"]);
+
+        deactivate(&mut app);
+        app.input.set_text("@other");
+        activate(&mut app);
+        assert!(search_paths(&app).is_empty(), "rows belong to the text they were found for");
+        deactivate(&mut app);
+        file_index::reset(&mut app);
+        index_paths(&mut app, &["seed-a.rs"]);
+        app.input.set_text("@seed");
+        activate(&mut app);
+        assert!(search_paths(&app).is_empty(), "a new session starts without old rows");
     }
     #[test]
     fn scan_batches_preserve_a_live_partial_result_then_deliver_new_candidates() {

@@ -190,7 +190,7 @@ pub(crate) fn apply_settings_result(
         crate::app::presentation::invalidate_tool_clocks(app);
     }
     if previous_gitignore != app.config.respect_gitignore_effective() {
-        crate::app::input::file_index::restart(app);
+        crate::app::input::file_index::ignore_policy_changed(app);
     }
     if !previous_fast_mode && app.config.fast_mode_effective() {
         crate::app::events::maybe_emit_fast_mode_disabled_notice(app, None);

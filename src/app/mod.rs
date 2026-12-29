@@ -327,6 +327,10 @@ async fn run_tui_loop(
             finish_shutdown_render(app, terminal_runtime, &mut events).await?;
             break;
         }
+
+        // After the draw, so the frame that ends the welcome animation is out first.
+        let welcome_animating = crate::ui::ferris_hello_live(app, now);
+        input::file_index::start_when_due(app, welcome_animating);
     }
 
     Ok(())
