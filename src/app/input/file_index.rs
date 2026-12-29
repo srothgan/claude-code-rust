@@ -1103,6 +1103,7 @@ impl FileIndexMatcherRuntime {
 
     fn handle_query(&mut self, request: MentionMatchRequest) -> bool {
         let coalesced = self.coalesce_query(request);
+        self.catch_up_with(coalesced.request.generation);
         if coalesced.request.generation != self.generation {
             tracing::debug!(
                 target: crate::logging::targets::APP_FILE_INDEX,
@@ -1117,6 +1118,15 @@ impl FileIndexMatcherRuntime {
             return true;
         }
         self.complete_query(coalesced)
+    }
+
+    /// Queries overtake index commands. The command that starts a generation is
+    /// sent before that generation's first query, so it is already queued here.
+    fn catch_up_with(&mut self, generation: u64) {
+        while self.generation < generation {
+            let Ok(command) = self.index_rx.try_recv() else { return };
+            self.apply_index_command(command);
+        }
     }
 
     fn coalesce_query(&mut self, mut latest: MentionMatchRequest) -> CoalescedQuery {
@@ -1327,17 +1337,7 @@ impl FileIndexMatcherRuntime {
         }
         let request = coalesced.request;
         if request.generation != self.generation {
-            tracing::debug!(
-                target: crate::logging::targets::APP_FILE_INDEX,
-                event_name = "file_index_matcher_query_rejected",
-                message = "file index matcher rejected stale mention query after nucleo work",
-                matcher_generation = self.generation,
-                request_generation = request.generation,
-                sequence = request.sequence,
-                query_chars = request.query.chars().count(),
-                replaced_queries = coalesced.replaced_queries,
-            );
-            return true;
+            return self.handle_query(request);
         }
         let candidates = self.matcher.candidates(MAX_CANDIDATES);
         let duration_ms = elapsed_ms(started_at);
@@ -3315,6 +3315,42 @@ mod tests {
         drain_events(&mut app);
         assert_eq!(app.file_index.generation, second);
         query_paths(&mut app, "rs", &["keep.rs"]);
+    }
+    #[test]
+    fn a_query_read_before_its_rescan_command_is_still_answered() {
+        for replaces_a_running_query in [false, true] {
+            let (index_tx, index_rx) = mpsc::sync_channel(MATCHER_INDEX_QUEUE_CAPACITY);
+            let (_query_tx, query_rx) = mpsc::channel();
+            let (event_tx, event_rx) = event_channel();
+            let mut matcher = FileIndexMatcherRuntime::new(1, index_rx, query_rx, event_tx);
+            matcher.reset(1, 1, vec![candidate("keep.rs")], FileIndexStatus::Complete);
+            index_tx
+                .send(FileIndexMatcherCommand::Rescan { generation: 2, index_version: 2 })
+                .unwrap();
+            let request = |generation, sequence| MentionMatchRequest {
+                generation,
+                index_version: 2,
+                sequence,
+                query: "keep".to_owned(),
+            };
+            if replaces_a_running_query {
+                matcher
+                    .complete_query(CoalescedQuery { request: request(2, 7), replaced_queries: 1 });
+            } else {
+                matcher.handle_query(request(2, 7));
+            }
+            let Ok(FileIndexEvent::MatchResult(result)) = event_rx.try_recv() else {
+                panic!("the query was dropped");
+            };
+            assert_eq!((result.generation, result.sequence), (2, 7));
+            assert_eq!(result.candidates.len(), 1);
+
+            matcher.handle_query(request(1, 8));
+            assert!(
+                event_rx.try_recv().is_err(),
+                "a query of an ended generation stays unanswered"
+            );
+        }
     }
     #[test]
     fn watcher_overload_rebuilds_searchable_contents_and_rejects_old_events() {
