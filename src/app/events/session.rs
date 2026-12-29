@@ -857,6 +857,7 @@ mod tests {
     fn select_root_candidate(app: &mut App, query: &str, expected: &str) {
         app.input.set_text(query);
         crate::app::input::mention::sync_with_cursor(app);
+        crate::app::input::file_index::start_when_due(app, true);
         wait_for(app, Duration::from_secs(5), |app| {
             app.mention
                 .as_ref()

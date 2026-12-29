@@ -36,7 +36,7 @@ dirs = "7.0.0"
 fastrand = "2.4.1"
 fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 futures = "0.3.31"
-ignore = "0.4.25"
+ignore = "0.4.35"
 libc = "0.2"
 notify = "8.2.0"
 notify-rust = "4.19.1"

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::app::App;
-use ignore::Match;
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ignore::{IncrementalIgnore, WalkBuilder};
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config as NucleoConfig, Injector, Nucleo, Utf32String};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
@@ -74,6 +73,8 @@ pub struct FileIndexState {
     pub scan: Option<FileIndexScanHandle>,
     pub watch: Option<FileIndexWatchHandle>,
     pub matcher: Option<FileIndexMatcherHandle>,
+    /// A session was installed and its index has not started yet.
+    start_pending: bool,
     /// The watcher lost events and a rescan is owed once throttling allows it.
     rebuild_pending: bool,
     pub(crate) last_scan_started_at: Option<Instant>,
@@ -229,7 +230,32 @@ pub fn reset(app: &mut App) {
     app.file_index.scan = None;
     app.file_index.watch = None;
     app.file_index.matcher = None;
+    app.file_index.start_pending = false;
     app.file_index.rebuild_pending = false;
+}
+
+/// Drops the index of the previous session and owes the installed one a fresh
+/// index, which `start_when_due` starts.
+pub(crate) fn request_start(app: &mut App) {
+    reset(app);
+    app.file_index.start_pending = true;
+}
+
+/// Starts an owed index unless the welcome animation is still playing. Indexing
+/// a huge folder competes with the UI for the disk and drops frames, so it
+/// waits for the animation, but never for longer than the first mention.
+pub(crate) fn start_when_due(app: &mut App, animation_live: bool) {
+    if app.file_index.start_pending && (!animation_live || app.mention.is_some()) {
+        restart(app);
+    }
+}
+
+/// Reindexes under a changed ignore policy. An index that is still owed reads
+/// the policy when it starts.
+pub(crate) fn ignore_policy_changed(app: &mut App) {
+    if !app.file_index.start_pending {
+        restart(app);
+    }
 }
 
 /// Sends file index events from worker threads and wakes the UI loop, which would otherwise
@@ -1774,23 +1800,31 @@ fn collect_path_changes(
     structural_paths: &[PathBuf],
 ) -> Vec<FileIndexChange> {
     let mut changes = Vec::new();
+    // Built per batch, so it always reads the current ignore files.
+    let mut visibility = PathVisibility::new(root, respect_gitignore);
+    // A created or renamed directory brings its whole subtree.
+    let subtrees: HashSet<&Path> =
+        structural_paths.iter().map(PathBuf::as_path).filter(|path| path.is_dir()).collect();
     for path in paths {
         let Some(rel_path) = normalize_relative_path(root, path) else {
             continue;
         };
+        if path.ancestors().skip(1).any(|dir| subtrees.contains(dir)) {
+            continue;
+        }
         if path.is_dir() {
-            if structural_paths.contains(path) {
-                // A created or renamed directory brings its whole subtree and
-                // replaces any file that held the same path.
+            if subtrees.contains(path.as_path()) {
+                // The subtree replaces any file that held the same path.
                 changes.push(FileIndexChange::RemoveExact { rel_path: rel_path.clone() });
                 changes.push(FileIndexChange::RemovePrefix {
                     rel_prefix: ensure_dir_suffix(rel_path),
                 });
-                changes.extend(
-                    scan_subtree(root, path, respect_gitignore)
-                        .into_iter()
-                        .map(FileIndexChange::Upsert),
-                );
+                if visibility.is_visible(path, true) {
+                    for_each_candidate(root, path, respect_gitignore, None, &mut |candidate| {
+                        changes.push(FileIndexChange::Upsert(candidate));
+                        true
+                    });
+                }
             }
             continue;
         }
@@ -1800,7 +1834,8 @@ fn collect_path_changes(
             rel_prefix: ensure_dir_suffix(rel_path.clone()),
         });
         if path.is_file()
-            && let Some(candidate) = scan_subtree(root, path, respect_gitignore).pop()
+            && visibility.is_visible(path, false)
+            && let Some(candidate) = candidate_from_path(root, path, false)
         {
             changes.push(FileIndexChange::Upsert(candidate));
         } else {
@@ -1810,153 +1845,133 @@ fn collect_path_changes(
     changes
 }
 
+/// Decides whether a full scan would index a path, without walking to it.
+struct PathVisibility {
+    root: PathBuf,
+    /// `None` when the file system cannot resolve paths, which leaves nothing
+    /// to compare a path with.
+    resolved_root: Option<PathBuf>,
+    rules: IgnoreRules,
+}
+
+impl PathVisibility {
+    fn new(root: &Path, respect_gitignore: bool) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            resolved_root: root.canonicalize().ok(),
+            rules: IgnoreRules::new(root, respect_gitignore),
+        }
+    }
+
+    fn is_visible(&mut self, path: &Path, is_dir: bool) -> bool {
+        !self.rules.is_ignored(path, is_dir) && self.is_scan_spelling(path)
+    }
+
+    /// The scan does not follow links and lists every path under its real name.
+    /// A notification may name a path through a link or by a Windows short name.
+    fn is_scan_spelling(&self, path: &Path) -> bool {
+        let Some(resolved_root) = &self.resolved_root else {
+            return true;
+        };
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return false;
+        };
+        path.canonicalize().is_ok_and(|resolved| resolved == resolved_root.join(rel))
+    }
+}
+
 /// Drops watcher notifications for paths the scan never indexes, such as build
-/// output and Git internals, so they cannot flood the watcher. It errs toward
-/// keeping a path: a kept ignored path only reconciles to a no-op removal.
+/// output and Git internals, so they cannot flood the watcher. A deleted
+/// directory no longer matches directory-only rules and is kept: it only
+/// reconciles to a no-op removal.
 struct WatchPathFilter {
     root: PathBuf,
     respect_gitignore: bool,
-    git_rules: bool,
-    repo_root: Option<PathBuf>,
-    exclude: Option<Gitignore>,
-    global: Option<Gitignore>,
-    dirs: HashMap<PathBuf, DirIgnoreRules>,
-}
-
-#[derive(Default)]
-struct DirIgnoreRules {
-    ignore: Option<Gitignore>,
-    gitignore: Option<Gitignore>,
+    rules: IgnoreRules,
 }
 
 impl WatchPathFilter {
     fn new(root: &Path, respect_gitignore: bool) -> Self {
-        let mut filter = Self {
+        Self {
             root: root.to_path_buf(),
             respect_gitignore,
-            git_rules: false,
-            repo_root: None,
-            exclude: None,
-            global: None,
-            dirs: HashMap::new(),
-        };
-        filter.reload();
-        filter
-    }
-
-    fn reload(&mut self) {
-        self.dirs.clear();
-        self.repo_root =
-            self.root.ancestors().find(|dir| dir.join(".git").exists()).map(Path::to_path_buf);
-        // Matches the walker, which applies Git rules only inside a repository.
-        self.git_rules = self.respect_gitignore && self.repo_root.is_some();
-        self.exclude = None;
-        self.global = None;
-        if self.git_rules {
-            if let Some(repo) = &self.repo_root {
-                self.exclude = load_ignore_file(repo, &repo.join(".git/info/exclude"));
-            }
-            self.global = Some(Gitignore::global().0).filter(|rules| !rules.is_empty());
+            rules: IgnoreRules::new(root, respect_gitignore),
         }
     }
 
     fn admit(&mut self, mut event: notify::Event) -> Option<notify::Event> {
         if self.changes_rules(&event.paths) {
-            self.reload();
+            self.rules = IgnoreRules::new(&self.root, self.respect_gitignore);
             return Some(event);
         }
         if event.paths.is_empty() {
             return Some(event);
         }
-        let paths = std::mem::take(&mut event.paths);
-        event.paths = paths.into_iter().filter(|path| !self.is_ignored(path)).collect();
+        event.paths.retain(|path| !self.rules.is_ignored(path, path.is_dir()));
         (!event.paths.is_empty()).then_some(event)
     }
 
     fn changes_rules(&mut self, paths: &[PathBuf]) -> bool {
-        let git_dir = self.root.join(".git");
         paths.iter().any(|path| {
+            // The directory the rules apply to: the repository for its exclude
+            // file, otherwise the one that holds the ignore file.
+            let scope = path
+                .ancestors()
+                .find(|dir| dir.file_name().is_some_and(|name| name == ".git"))
+                .unwrap_or(path)
+                .parent();
             matches_ignore_semantics_change(&self.root, std::slice::from_ref(path))
-                && (path.starts_with(&git_dir)
-                    || !path.parent().is_some_and(|dir| self.is_ignored(dir)))
+                && !scope.is_some_and(|dir| self.rules.is_ignored(dir, true))
         })
     }
+}
 
-    fn is_ignored(&mut self, path: &Path) -> bool {
+/// The scan's ignore rules, applied to single paths. Ignore files are read once
+/// per directory; build new rules to see later edits.
+struct IgnoreRules {
+    root: PathBuf,
+    matcher: Option<IncrementalIgnore>,
+}
+
+impl IgnoreRules {
+    fn new(root: &Path, respect_gitignore: bool) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            matcher: index_walker(root, respect_gitignore).build_matchers().pop(),
+        }
+    }
+
+    /// Whether the scan skips `path` or one of its parent directories. Paths
+    /// outside the root have no rules here.
+    fn is_ignored(&mut self, path: &Path, is_dir: bool) -> bool {
         let Ok(rel) = path.strip_prefix(&self.root) else {
             return false;
         };
-        let Some(first) = rel.components().next() else {
-            return false;
-        };
-        if first.as_os_str() == ".git" {
-            return true;
-        }
-        let is_dir = path.is_dir();
-        let dirs: Vec<PathBuf> = path
-            .ancestors()
-            .skip(1)
-            .take_while(|dir| dir.starts_with(&self.root))
-            .map(Path::to_path_buf)
-            .collect();
-        for dir in &dirs {
-            if !self.dirs.contains_key(dir) {
-                let rules = DirIgnoreRules {
-                    ignore: load_ignore_file(dir, &dir.join(".ignore")),
-                    gitignore: if self.git_rules {
-                        load_ignore_file(dir, &dir.join(".gitignore"))
-                    } else {
-                        None
-                    },
-                };
-                self.dirs.insert(dir.clone(), rules);
-            }
-        }
-        // Same precedence as the walker: `.ignore`, then `.gitignore`, deeper
-        // directories first, then the repository exclude file and global rules.
-        for use_gitignore in [false, true] {
-            for dir in &dirs {
-                let rules = self.dirs.get(dir).and_then(|rules| {
-                    if use_gitignore { rules.gitignore.as_ref() } else { rules.ignore.as_ref() }
-                });
-                if let Some(rules) = rules
-                    && let Some(ignored) = ignore_verdict(rules, path, is_dir)
-                {
-                    return ignored;
-                }
-            }
-        }
-        if let (Some(rules), Some(repo)) = (&self.exclude, &self.repo_root)
-            && path.starts_with(repo)
-            && let Some(ignored) = ignore_verdict(rules, path, is_dir)
-        {
-            return ignored;
-        }
-        self.global.as_ref().and_then(|rules| ignore_verdict(rules, rel, is_dir)).unwrap_or(false)
+        rel.iter().any(is_git_internals)
+            || self.matcher.as_mut().is_some_and(|matcher| matcher.matched(rel, is_dir).is_ignore())
     }
 }
 
-fn load_ignore_file(dir: &Path, file: &Path) -> Option<Gitignore> {
-    if !file.is_file() {
-        return None;
-    }
-    let mut builder = GitignoreBuilder::new(dir);
-    let _ = builder.add(file);
-    builder.build().ok().filter(|rules| !rules.is_empty())
+/// Git internals change on every Git command and are never useful mention
+/// targets, so both the scan and the watcher drop them.
+fn is_git_internals(name: &std::ffi::OsStr) -> bool {
+    name == ".git"
 }
 
-fn ignore_verdict(rules: &Gitignore, path: &Path, is_dir: bool) -> Option<bool> {
-    match rules.matched_path_or_any_parents(path, is_dir) {
-        Match::None => None,
-        Match::Ignore(_) => Some(true),
-        Match::Whitelist(_) => Some(false),
-    }
+/// The one definition of which ignore rules apply to the index.
+fn index_walker(path: &Path, respect_gitignore: bool) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(path);
+    builder
+        .hidden(false)
+        .git_ignore(respect_gitignore)
+        .git_global(respect_gitignore)
+        .git_exclude(respect_gitignore);
+    builder
 }
 
-fn scan_subtree(root: &Path, path: &Path, respect_gitignore: bool) -> Vec<FileCandidate> {
-    collect_candidates(root, path, respect_gitignore, None)
-}
-
+/// Emits everything the index holds at and below `walk_root`, which must be the
+/// index root or a visible directory: the walk applies the rules of its parent
+/// directories but does not check `walk_root` itself.
 fn for_each_candidate(
     root: &Path,
     walk_root: &Path,
@@ -1964,32 +1979,23 @@ fn for_each_candidate(
     cancel: Option<&Arc<AtomicBool>>,
     emit: &mut (impl FnMut(FileCandidate) -> bool + ?Sized),
 ) -> bool {
-    // Start at the index root so incremental scans inherit the same ignore
-    // rules as a full scan; explicit walker roots bypass their own exclusion.
-    let requested = walk_root.to_path_buf();
-    let mut builder = ignore::WalkBuilder::new(root);
+    let mut builder = index_walker(walk_root, respect_gitignore);
     builder
-        .hidden(false)
-        .git_ignore(respect_gitignore)
-        .git_global(respect_gitignore)
-        .git_exclude(respect_gitignore)
         .sort_by_file_path(std::cmp::Ord::cmp)
-        .filter_entry(move |entry| {
-            // Git internals change on every Git command and are never useful
-            // mention targets; the watcher drops them too.
-            entry.file_name() != ".git"
-                && (requested.starts_with(entry.path()) || entry.path().starts_with(&requested))
-        });
+        .filter_entry(|entry| !is_git_internals(entry.file_name()));
 
     for result in builder.build() {
         if cancel.is_some_and(|flag| flag.load(AtomicOrdering::Relaxed)) {
             return false;
         }
         let Ok(entry) = result else { continue };
-        if !entry.path().starts_with(walk_root) {
+        let Some(file_type) = entry.file_type() else { continue };
+        if !file_type.is_dir() && !file_type.is_file() {
             continue;
         }
-        let Some(candidate) = candidate_from_entry(root, &entry) else { continue };
+        let Some(candidate) = candidate_from_path(root, entry.path(), file_type.is_dir()) else {
+            continue;
+        };
         if !emit(candidate) {
             return false;
         }
@@ -1998,37 +2004,10 @@ fn for_each_candidate(
     true
 }
 
-fn collect_candidates(
-    root: &Path,
-    walk_root: &Path,
-    respect_gitignore: bool,
-    cancel: Option<&Arc<AtomicBool>>,
-) -> Vec<FileCandidate> {
-    let mut candidates = Vec::new();
-    let _ = for_each_candidate(root, walk_root, respect_gitignore, cancel, &mut |candidate| {
-        candidates.push(candidate);
-        true
-    });
-    candidates
-}
-
-fn candidate_from_entry(root: &Path, entry: &ignore::DirEntry) -> Option<FileCandidate> {
-    let ft = entry.file_type()?;
-    let is_dir = ft.is_dir();
-    let is_file = ft.is_file();
-    if !is_dir && !is_file {
-        return None;
-    }
-
-    let path = entry.path();
-    let rel = path.strip_prefix(root).ok()?;
-    let rel_str = rel.to_string_lossy().replace('\\', "/");
-    if rel_str.is_empty() {
-        return None;
-    }
-
+fn candidate_from_path(root: &Path, path: &Path, is_dir: bool) -> Option<FileCandidate> {
+    let rel_str = normalize_relative_path(root, path)?;
     let depth = rel_str.matches('/').count();
-    let rel_path = if is_dir { format!("{rel_str}/") } else { rel_str };
+    let rel_path = if is_dir { ensure_dir_suffix(rel_str) } else { rel_str };
     let rel_path_lower = rel_path.to_lowercase();
     let basename_lower = candidate_basename(&rel_path).to_lowercase();
 
@@ -2189,6 +2168,177 @@ mod tests {
         assert!(paths.iter().any(|path| path == "src/visible.rs"));
         assert!(!paths.iter().any(|path| path == "ignored.rs"), "paths: {paths:?}");
         assert!(!paths.iter().any(|path| path == "src/hidden.rs"), "paths: {paths:?}");
+    }
+
+    fn paths_on_disk(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                paths_on_disk(&path, found);
+            }
+            found.push(path);
+        }
+    }
+
+    fn scanned_paths(root: &Path, walk_root: &Path, respect_gitignore: bool) -> BTreeSet<String> {
+        let mut paths = BTreeSet::new();
+        for_each_candidate(root, walk_root, respect_gitignore, None, &mut |candidate| {
+            paths.insert(candidate.rel_path);
+            true
+        });
+        paths
+    }
+
+    /// The watcher checks single paths and walks subtrees, so both must agree
+    /// with the full scan or live updates would add or lose rows.
+    #[test]
+    fn single_path_checks_and_subtree_walks_agree_with_the_full_scan() {
+        let (app, _tmp) = app_with_temp_files(&[
+            ".git/info/exclude",
+            "work/top.rs",
+            "work/parent-ignored.rs",
+            "work/excluded.rs",
+            "work/target/out.o",
+            "work/target/kept.rs",
+            "work/src/target/out.o",
+            "work/src/a.log",
+            "work/src/keep.log",
+            "work/src/deep/a.log",
+            "work/src/deep/anchored.rs",
+            "work/anchored.rs",
+            "work/plain/dot-ignored.rs",
+            "work/plain/ok file.rs",
+            "work/nested/.git/HEAD",
+            "work/nested/lib.rs",
+            "work/nested/top.rs",
+            "work/nested/gen/out.rs",
+        ]);
+        let repo = PathBuf::from(app.cwd_raw);
+        let root = repo.join("work");
+        for (file, rules) in [
+            (".gitignore", "parent-ignored.rs\nwork/nested/top.rs\n"),
+            (".git/info/exclude", "excluded.rs\n"),
+            ("work/.gitignore", "target/\n*.log\n/anchored.rs\n"),
+            ("work/src/.gitignore", "!keep.log\n"),
+            ("work/plain/.ignore", "dot-ignored.rs\n"),
+            ("work/nested/.gitignore", "gen/\n"),
+        ] {
+            std::fs::write(repo.join(file), rules).unwrap();
+        }
+        let mut on_disk = Vec::new();
+        paths_on_disk(&root, &mut on_disk);
+
+        for respect_gitignore in [true, false] {
+            let scanned = scanned_paths(&root, &root, respect_gitignore);
+            assert!(scanned.contains("src/deep/anchored.rs"));
+            assert!(scanned.contains("src/keep.log"));
+            assert!(!scanned.contains("plain/dot-ignored.rs"));
+            for ignored in ["target/kept.rs", "src/a.log", "anchored.rs", "excluded.rs"] {
+                assert_eq!(scanned.contains(ignored), !respect_gitignore, "{ignored}");
+            }
+            let mut visibility = PathVisibility::new(&root, respect_gitignore);
+            for path in &on_disk {
+                let is_dir = path.is_dir();
+                let rel_path = candidate_from_path(&root, path, is_dir).unwrap().rel_path;
+                let visible = visibility.is_visible(path, is_dir);
+                assert_eq!(visible, scanned.contains(&rel_path), "{respect_gitignore} {rel_path}");
+                if visible && is_dir {
+                    let below =
+                        scanned.iter().filter(|scanned| scanned.starts_with(&rel_path)).cloned();
+                    assert_eq!(
+                        scanned_paths(&root, path, respect_gitignore),
+                        below.collect::<BTreeSet<_>>(),
+                        "{respect_gitignore} {rel_path}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn notifications_through_links_add_no_rows() {
+        use notify::event::{CreateKind, EventKind};
+        let (mut app, _tmp) = app_with_temp_files(&["real/file.rs", "keep.rs"]);
+        let root = PathBuf::from(&app.cwd_raw);
+        load_fixture_index(&mut app, false);
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+        std::os::unix::fs::symlink(root.join("keep.rs"), root.join("alias.rs")).unwrap();
+        for path in ["link", "link/file.rs", "alias.rs"] {
+            apply_notifications(
+                &mut app,
+                vec![watch_event(EventKind::Create(CreateKind::Any), &[root.join(path)])],
+            );
+        }
+        query_paths(&mut app, "rs", &["keep.rs", "real/file.rs"]);
+    }
+
+    #[test]
+    fn directories_created_together_are_walked_once() {
+        use notify::event::{CreateKind, EventKind};
+        let (app, _tmp) = app_with_temp_files(&["fresh/deep/deeper/new.rs"]);
+        let root = PathBuf::from(&app.cwd_raw);
+        let paths = ["fresh/deep/deeper/new.rs", "fresh/deep", "fresh", "fresh/deep/deeper"]
+            .map(|p| root.join(p));
+        let events = normalize_watch_events(
+            &root,
+            1,
+            false,
+            paths.map(|path| Ok(watch_event(EventKind::Create(CreateKind::Any), &[path]))),
+        );
+        let added = events
+            .into_iter()
+            .flat_map(|event| match event {
+                FileIndexEvent::FsBatch { changes, .. } => changes,
+                _ => panic!("a created directory needs no rebuild"),
+            })
+            .filter_map(|change| match change {
+                FileIndexChange::Upsert(candidate) => Some(candidate.rel_path),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            added,
+            ["fresh/", "fresh/deep/", "fresh/deep/deeper/", "fresh/deep/deeper/new.rs"]
+        );
+    }
+
+    #[test]
+    fn a_new_session_is_indexed_once_the_welcome_animation_ends() {
+        let connected = Instant::now();
+        let (mut app, _) =
+            crate::app::test_support::welcome_lifecycle_app(connected, true, Some(false));
+        let (files, _tmp) = app_with_temp_files(&["ready.rs"]);
+        app.cwd_raw = files.cwd_raw;
+        request_start(&mut app);
+        let at = |app: &mut App, millis| {
+            let now = connected + Duration::from_millis(millis);
+            let live = crate::ui::ferris_hello_live(app, now);
+            start_when_due(app, live);
+            app.file_index.status
+        };
+        for millis in [0, 600, 1_199] {
+            assert_eq!(at(&mut app, millis), FileIndexStatus::NotStarted);
+        }
+        ignore_policy_changed(&mut app);
+        assert_eq!(at(&mut app, 1_199), FileIndexStatus::NotStarted, "a setting starts nothing");
+        assert_eq!(at(&mut app, 1_200), FileIndexStatus::Scanning);
+        let generation = app.file_index.generation;
+        at(&mut app, 1_300);
+        assert_eq!(app.file_index.generation, generation, "the index starts once");
+        query_paths(&mut app, "ready", &["ready.rs"]);
+    }
+
+    #[test]
+    fn a_mention_starts_the_index_during_the_welcome_animation() {
+        let (mut app, _tmp) = app_with_temp_files(&["ready.rs"]);
+        request_start(&mut app);
+        start_when_due(&mut app, true);
+        assert_eq!(app.file_index.status, FileIndexStatus::NotStarted);
+        app.input.set_text("@ready");
+        mention::activate(&mut app);
+        start_when_due(&mut app, true);
+        wait_for(&mut app, Duration::from_secs(10), |app| visible_paths(app) == ["ready.rs"]);
     }
 
     #[test]
@@ -2399,14 +2549,20 @@ mod tests {
         let (app, tmp) = app_with_temp_files(&["root.rs", "docs/my folder/read me.md", "xyz.bin"]);
         let root = Path::new(&app.cwd_raw);
         let mut matcher = MentionMatcher::default();
-        matcher.upsert_scan_batch(collect_candidates(root, root, false, None));
+        let mut scanned = Vec::new();
+        for_each_candidate(root, root, false, None, &mut |candidate| {
+            scanned.push(candidate);
+            true
+        });
+        matcher.upsert_scan_batch(scanned);
         assert_eq!(mention_matcher_paths(&mut matcher, "root"), ["root.rs"]);
         let mut directories = mention_matcher_paths(&mut matcher, "docs");
         directories.sort();
         assert_eq!(directories, ["docs/", "docs/my folder/", "docs/my folder/read me.md"]);
         assert_eq!(mention_matcher_paths(&mut matcher, "read me"), ["docs/my folder/read me.md"]);
         std::fs::write(tmp.path().join("new.rs"), "").unwrap();
-        matcher.upsert_scan_batch(scan_subtree(root, &root.join("new.rs"), false));
+        let created = [root.join("new.rs")];
+        matcher.apply_change_batch(collect_path_changes(root, false, &created, &created));
         let mut paths = mention_matcher_paths(&mut matcher, "rs");
         paths.sort();
         assert_eq!(paths, ["new.rs", "root.rs"]);

@@ -56,7 +56,7 @@ pub(super) fn install_session(
     if let SessionStart::Replacement { restored_input: Some(text) } = &start {
         app.input.set_text(text);
     }
-    crate::app::input::file_index::restart(app);
+    crate::app::input::file_index::request_start(app);
     crate::app::config::refresh_runtime_tabs_for_session_change(app);
 
     let (event_name, message, restored_input) = match start {
