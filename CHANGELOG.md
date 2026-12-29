@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.17.1] - 2026-12-29 [Changes][v0.17.1]
+
+### Features
+
+- **Clickable links** (#591, @cambordas): Open URLs, local file paths and Markdown links directly in terminals that support OSC 8.
+- **Add directories** (#596, @srothgan): Use `/add-dir <path>` to give the running session access to another directory.
+- **Context usage** (#596, @srothgan): Show what fills the context window in the Usage tab.
+- **Resume warning** (#596, @srothgan): Warn when a resumed session appears to be open in another Claude Code process.
+- **Usage tab** (#596, @srothgan): Show plan quota first and remove the approximate local activity card.
+
+### Performance
+
+- **File mentions** (#600, @srothgan): Keep startup smooth in huge folders, find top-level folders first with `@`, and keep results searchable during rescans.
+
+### CI and Dependencies
+
+- **Dependencies** (#592, #593, #594, #595, #596, #601, @srothgan): Upgrade the Agent SDK from `0.3.346` to `0.3.358`, raise the minimum Rust version to `1.89.0`, resolve RUSTSEC-2026-0724 and update other Rust, npm and GitHub Actions dependencies.
+
 ## [0.17.0] - 2026-12-13 [Changes][v0.17.0]
 
 ### Features
@@ -1085,6 +1103,7 @@ Performance optimization was a major release theme across recent commits:
   - `PromptResponse.usage` is `None`
 - Session resume (`--resume`) is blocked on an upstream adapter release that contains a Windows path encoding fix
 
+[v0.17.1]: https://github.com/srothgan/claude-code-rust/compare/v0.17.0...v0.17.1
 [v0.17.0]: https://github.com/srothgan/claude-code-rust/compare/v0.16.4...v0.17.0
 [v0.16.4]: https://github.com/srothgan/claude-code-rust/compare/v0.16.3...v0.16.4
 [v0.16.3]: https://github.com/srothgan/claude-code-rust/compare/v0.16.2...v0.16.3
