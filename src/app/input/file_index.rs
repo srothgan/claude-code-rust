@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::app::App;
-use ignore::Match;
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ignore::{IncrementalIgnore, WalkBuilder};
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config as NucleoConfig, Injector, Nucleo, Utf32String};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
@@ -69,14 +68,81 @@ pub struct FileIndexState {
     pub generation: u64,
     pub index_version: u64,
     pub entries: BTreeMap<String, FileCandidate>,
+    /// Entries a running rescan has not found again yet. They stay searchable
+    /// until it ends and do not count towards `MAX_INDEX_ENTRIES`.
+    unconfirmed: HashSet<String>,
+    /// The newest match shown and the query it answers.
+    last_match: Option<(String, Vec<FileCandidate>)>,
     pub status: FileIndexStatus,
     scan_overrides: ScanOverrides,
     pub scan: Option<FileIndexScanHandle>,
     pub watch: Option<FileIndexWatchHandle>,
     pub matcher: Option<FileIndexMatcherHandle>,
+    /// A session was installed and its index has not started yet.
+    start_pending: bool,
     /// The watcher lost events and a rescan is owed once throttling allows it.
     rebuild_pending: bool,
     pub(crate) last_scan_started_at: Option<Instant>,
+}
+
+/// What became of a path offered to the index.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Admission {
+    Added,
+    Known,
+    Full,
+}
+
+impl FileIndexState {
+    fn admit(&mut self, candidate: &FileCandidate) -> Admission {
+        let known = self.entries.contains_key(&candidate.rel_path);
+        let unconfirmed = self.unconfirmed.contains(&candidate.rel_path);
+        if known && !unconfirmed {
+            return Admission::Known;
+        }
+        if self.entries.len() - self.unconfirmed.len() >= MAX_INDEX_ENTRIES {
+            return Admission::Full;
+        }
+        if known {
+            self.unconfirmed.remove(&candidate.rel_path);
+            return Admission::Known;
+        }
+        self.entries.insert(candidate.rel_path.clone(), candidate.clone());
+        Admission::Added
+    }
+
+    /// Applies a watcher change. Returns `false` when the index is full.
+    fn apply_change(&mut self, change: &FileIndexChange) -> bool {
+        match change {
+            FileIndexChange::Upsert(candidate) => {
+                return self.admit(candidate) != Admission::Full;
+            }
+            FileIndexChange::RemoveExact { rel_path } => {
+                self.entries.remove(rel_path);
+                self.unconfirmed.remove(rel_path);
+            }
+            FileIndexChange::RemovePrefix { rel_prefix } => {
+                self.entries.retain(|path, _| !path.starts_with(rel_prefix));
+                self.unconfirmed.retain(|path| !path.starts_with(rel_prefix));
+            }
+        }
+        true
+    }
+
+    pub(crate) fn remember_match(&mut self, query: &str, candidates: &[FileCandidate]) {
+        self.last_match = Some((query.to_owned(), candidates.to_vec()));
+    }
+
+    /// The rows last shown for `query` that are still indexed.
+    pub(crate) fn recall_match(&self, query: &str) -> Vec<FileCandidate> {
+        self.last_match
+            .iter()
+            .filter(|(last_query, _)| last_query == query)
+            .flat_map(|(_, candidates)| candidates)
+            .filter(|candidate| self.entries.contains_key(&candidate.rel_path))
+            .cloned()
+            .collect()
+    }
 }
 
 pub struct FileIndexScanHandle {
@@ -183,6 +249,11 @@ enum FileIndexMatcherCommand {
         entries: Vec<FileCandidate>,
         status: FileIndexStatus,
     },
+    /// Keeps the entries and accepts the changes of the rescan `generation`.
+    Rescan {
+        generation: u64,
+        index_version: u64,
+    },
     ScanBatch {
         generation: u64,
         index_version: u64,
@@ -224,12 +295,39 @@ pub fn reset(app: &mut App) {
     app.file_index.root = None;
     app.file_index.respect_gitignore = app.config.respect_gitignore_effective();
     app.file_index.entries.clear();
+    app.file_index.unconfirmed.clear();
+    app.file_index.last_match = None;
     app.file_index.status = FileIndexStatus::NotStarted;
     app.file_index.scan_overrides = ScanOverrides::default();
     app.file_index.scan = None;
     app.file_index.watch = None;
     app.file_index.matcher = None;
+    app.file_index.start_pending = false;
     app.file_index.rebuild_pending = false;
+}
+
+/// Drops the index of the previous session and owes the installed one a fresh
+/// index, which `start_when_due` starts.
+pub(crate) fn request_start(app: &mut App) {
+    reset(app);
+    app.file_index.start_pending = true;
+}
+
+/// Starts an owed index unless the welcome animation is still playing. Indexing
+/// a huge folder competes with the UI for the disk and drops frames, so it
+/// waits for the animation, but never for longer than the first mention.
+pub(crate) fn start_when_due(app: &mut App, animation_live: bool) {
+    if app.file_index.start_pending && (!animation_live || app.mention.is_some()) {
+        restart(app);
+    }
+}
+
+/// Reindexes under a changed ignore policy. An index that is still owed reads
+/// the policy when it starts.
+pub(crate) fn ignore_policy_changed(app: &mut App) {
+    if !app.file_index.start_pending {
+        restart(app);
+    }
 }
 
 /// Sends file index events from worker threads and wakes the UI loop, which would otherwise
@@ -314,46 +412,35 @@ pub fn restart(app: &mut App) {
         Some(spawn_watch(&root, generation, respect_gitignore, app.file_index_event_tx.clone()));
 }
 
-/// Rebuilds the index contents after the watcher lost events. The watcher and
-/// matcher keep running; only the scan starts over under a new generation.
+/// Rescans after the watcher lost events or the ignore rules changed. The
+/// watcher, the matcher and the current entries stay in use; `finish_index`
+/// drops the entries the scan did not find again.
 fn rescan(app: &mut App) {
-    let (Some(root), Some(watch)) = (app.file_index.root.clone(), app.file_index.watch.as_ref())
-    else {
-        restart(app);
+    app.file_index.rebuild_pending = false;
+    let Some(root) = app.file_index.root.clone() else {
         return;
     };
     let previous_generation = app.file_index.generation;
-    let previous_entries = app.file_index.entries.len();
     let generation = previous_generation.saturating_add(1);
-    watch.generation.store(generation, AtomicOrdering::Relaxed);
+    if let Some(watch) = app.file_index.watch.as_ref() {
+        watch.generation.store(generation, AtomicOrdering::Relaxed);
+    }
     app.file_index.generation = generation;
-    app.file_index.index_version = 0;
-    app.file_index.entries.clear();
+    app.file_index.unconfirmed = app.file_index.entries.keys().cloned().collect();
     app.file_index.status = FileIndexStatus::Scanning;
     app.file_index.scan_overrides = ScanOverrides::default();
-    app.file_index.rebuild_pending = false;
     app.file_index.last_scan_started_at = Some(Instant::now());
     tracing::info!(
         target: crate::logging::targets::APP_FILE_INDEX,
         event_name = "file_index_rescan",
-        message = "file index rescan started after lost watcher events",
+        message = "file index rescan started",
         previous_generation,
         generation,
         root = %root.display(),
-        previous_entries,
+        previous_entries = app.file_index.entries.len(),
     );
-    if app.file_index.matcher.is_none() {
-        app.file_index.matcher = Some(spawn_matcher(generation, app.file_index_event_tx.clone()));
-    }
-    send_matcher_command(
-        app,
-        FileIndexMatcherCommand::Reset {
-            generation,
-            index_version: 0,
-            entries: Vec::new(),
-            status: FileIndexStatus::Scanning,
-        },
-    );
+    let index_version = bump_index_version(app);
+    send_matcher_command(app, FileIndexMatcherCommand::Rescan { generation, index_version });
     let respect_gitignore = app.file_index.respect_gitignore;
     app.file_index.scan =
         Some(spawn_scan(root, generation, respect_gitignore, app.file_index_event_tx.clone()));
@@ -727,7 +814,8 @@ fn apply_event(app: &mut App, event: FileIndexEvent) -> EventApplyStats {
         }
         FileIndexEvent::FsBatch { generation, changes } => apply_fs_batch(app, generation, changes),
         FileIndexEvent::RebuildRequested { generation } => {
-            if generation != app.file_index.generation {
+            // Scanning a folder that exceeds the limit again only exceeds it again.
+            if generation != app.file_index.generation || app.file_index.status.is_limited() {
                 return EventApplyStats::default();
             }
             app.file_index.rebuild_pending = true;
@@ -755,35 +843,32 @@ fn apply_scan_batch(
         if app.file_index.scan_overrides.blocks(&entry.rel_path) {
             continue;
         }
-        if !app.file_index.entries.contains_key(&entry.rel_path)
-            && app.file_index.entries.len() >= MAX_INDEX_ENTRIES
-        {
-            limited = true;
-            break;
+        match app.file_index.admit(&entry) {
+            Admission::Added => matcher_entries.push(entry),
+            Admission::Known => {}
+            Admission::Full => {
+                limited = true;
+                break;
+            }
         }
-        matcher_entries.push(entry.clone());
-        app.file_index.entries.insert(entry.rel_path.clone(), entry);
+    }
+    let index_changed = limited || !matcher_entries.is_empty();
+    if !matcher_entries.is_empty() {
+        let index_version = bump_index_version(app);
+        send_matcher_command(
+            app,
+            FileIndexMatcherCommand::ScanBatch {
+                generation,
+                index_version,
+                entries: matcher_entries,
+            },
+        );
     }
     if limited {
-        mark_index_limited(app);
-    }
-    if matcher_entries.is_empty() {
-        return EventApplyStats {
-            scan_entries,
-            scan_finished: limited,
-            ..EventApplyStats::default()
-        };
-    }
-    let index_version = bump_index_version(app);
-    send_matcher_command(
-        app,
-        FileIndexMatcherCommand::ScanBatch { generation, index_version, entries: matcher_entries },
-    );
-    if limited {
-        send_limited_status_to_matcher(app, generation, index_version);
+        finish_index(app, FileIndexStatus::Limited);
     }
     EventApplyStats {
-        index_changed: true,
+        index_changed,
         scan_entries,
         scan_finished: limited,
         ..EventApplyStats::default()
@@ -791,27 +876,41 @@ fn apply_scan_batch(
 }
 
 fn apply_scan_finished(app: &mut App, generation: u64, limited: bool) -> EventApplyStats {
-    if generation != app.file_index.generation {
+    if generation != app.file_index.generation || app.file_index.status.is_limited() {
         return EventApplyStats::default();
     }
-    let limited = limited || app.file_index.status.is_limited();
-    app.file_index.status =
-        if limited { FileIndexStatus::Limited } else { FileIndexStatus::Complete };
-    app.file_index.scan_overrides = ScanOverrides::default();
-    app.file_index.scan = None;
-    if limited {
-        app.file_index.watch = None;
+    finish_index(app, if limited { FileIndexStatus::Limited } else { FileIndexStatus::Complete });
+    EventApplyStats { index_changed: true, scan_finished: true, ..EventApplyStats::default() }
+}
+
+/// Ends the scan and drops the entries a rescan did not find again. A limited
+/// index is final: it stops watching and forgets any rescan it still owed.
+fn finish_index(app: &mut App, status: FileIndexStatus) {
+    let index = &mut app.file_index;
+    index.status = status;
+    index.scan = None;
+    index.scan_overrides = ScanOverrides::default();
+    if status.is_limited() {
+        index.watch = None;
+        index.rebuild_pending = false;
     }
+    let mut changes = Vec::with_capacity(index.unconfirmed.len());
+    for rel_path in std::mem::take(&mut index.unconfirmed) {
+        index.entries.remove(&rel_path);
+        changes.push(FileIndexChange::RemoveExact { rel_path });
+    }
+    let generation = index.generation;
     let index_version = bump_index_version(app);
+    if !changes.is_empty() {
+        send_matcher_command(
+            app,
+            FileIndexMatcherCommand::FsBatch { generation, index_version, changes },
+        );
+    }
     send_matcher_command(
         app,
-        FileIndexMatcherCommand::ScanFinished {
-            generation,
-            index_version,
-            status: app.file_index.status,
-        },
+        FileIndexMatcherCommand::ScanFinished { generation, index_version, status },
     );
-    EventApplyStats { index_changed: true, scan_finished: true, ..EventApplyStats::default() }
 }
 
 fn apply_fs_batch(
@@ -829,7 +928,7 @@ fn apply_fs_batch(
         if !app.file_index.status.is_finished() {
             app.file_index.scan_overrides.record_change(&change);
         }
-        if apply_change(&mut app.file_index.entries, &change) {
+        if app.file_index.apply_change(&change) {
             matcher_changes.push(change);
         } else {
             limited = true;
@@ -839,11 +938,8 @@ fn apply_fs_batch(
     if matcher_changes.is_empty() && !limited {
         return EventApplyStats { fs_changes, ..EventApplyStats::default() };
     }
-    if limited {
-        mark_index_limited(app);
-    }
-    let index_version = bump_index_version(app);
     if !matcher_changes.is_empty() {
+        let index_version = bump_index_version(app);
         send_matcher_command(
             app,
             FileIndexMatcherCommand::FsBatch {
@@ -854,7 +950,7 @@ fn apply_fs_batch(
         );
     }
     if limited {
-        send_limited_status_to_matcher(app, generation, index_version);
+        finish_index(app, FileIndexStatus::Limited);
     }
     EventApplyStats {
         index_changed: true,
@@ -862,23 +958,6 @@ fn apply_fs_batch(
         scan_finished: limited,
         ..EventApplyStats::default()
     }
-}
-
-fn mark_index_limited(app: &mut App) {
-    app.file_index.status = FileIndexStatus::Limited;
-    app.file_index.scan = None;
-    app.file_index.watch = None;
-}
-
-fn send_limited_status_to_matcher(app: &mut App, generation: u64, index_version: u64) {
-    send_matcher_command(
-        app,
-        FileIndexMatcherCommand::ScanFinished {
-            generation,
-            index_version,
-            status: FileIndexStatus::Limited,
-        },
-    );
 }
 
 fn refresh_after_mutation(app: &mut App, stats: &EventApplyStats) {
@@ -894,24 +973,6 @@ fn refresh_after_mutation(app: &mut App, stats: &EventApplyStats) {
 fn bump_index_version(app: &mut App) -> u64 {
     app.file_index.index_version = app.file_index.index_version.saturating_add(1);
     app.file_index.index_version
-}
-
-fn apply_change(entries: &mut BTreeMap<String, FileCandidate>, change: &FileIndexChange) -> bool {
-    match change {
-        FileIndexChange::Upsert(candidate) => {
-            if !entries.contains_key(&candidate.rel_path) && entries.len() >= MAX_INDEX_ENTRIES {
-                return false;
-            }
-            entries.insert(candidate.rel_path.clone(), candidate.clone());
-        }
-        FileIndexChange::RemoveExact { rel_path } => {
-            entries.remove(rel_path);
-        }
-        FileIndexChange::RemovePrefix { rel_prefix } => {
-            entries.retain(|path, _| !path.starts_with(rel_prefix));
-        }
-    }
-    true
 }
 
 fn ensure_matcher(app: &mut App) {
@@ -1042,6 +1103,7 @@ impl FileIndexMatcherRuntime {
 
     fn handle_query(&mut self, request: MentionMatchRequest) -> bool {
         let coalesced = self.coalesce_query(request);
+        self.catch_up_with(coalesced.request.generation);
         if coalesced.request.generation != self.generation {
             tracing::debug!(
                 target: crate::logging::targets::APP_FILE_INDEX,
@@ -1056,6 +1118,15 @@ impl FileIndexMatcherRuntime {
             return true;
         }
         self.complete_query(coalesced)
+    }
+
+    /// Queries overtake index commands. The command that starts a generation is
+    /// sent before that generation's first query, so it is already queued here.
+    fn catch_up_with(&mut self, generation: u64) {
+        while self.generation < generation {
+            let Ok(command) = self.index_rx.try_recv() else { return };
+            self.apply_index_command(command);
+        }
     }
 
     fn coalesce_query(&mut self, mut latest: MentionMatchRequest) -> CoalescedQuery {
@@ -1077,6 +1148,11 @@ impl FileIndexMatcherRuntime {
         match command {
             FileIndexMatcherCommand::Reset { generation, index_version, entries, status } => {
                 self.reset(generation, index_version, entries, status);
+            }
+            FileIndexMatcherCommand::Rescan { generation, index_version } => {
+                self.generation = generation;
+                self.index_version = index_version;
+                self.status = FileIndexStatus::Scanning;
             }
             FileIndexMatcherCommand::ScanBatch { generation, index_version, entries: batch } => {
                 self.apply_scan_batch(generation, index_version, batch);
@@ -1261,17 +1337,7 @@ impl FileIndexMatcherRuntime {
         }
         let request = coalesced.request;
         if request.generation != self.generation {
-            tracing::debug!(
-                target: crate::logging::targets::APP_FILE_INDEX,
-                event_name = "file_index_matcher_query_rejected",
-                message = "file index matcher rejected stale mention query after nucleo work",
-                matcher_generation = self.generation,
-                request_generation = request.generation,
-                sequence = request.sequence,
-                query_chars = request.query.chars().count(),
-                replaced_queries = coalesced.replaced_queries,
-            );
-            return true;
+            return self.handle_query(request);
         }
         let candidates = self.matcher.candidates(MAX_CANDIDATES);
         let duration_ms = elapsed_ms(started_at);
@@ -1342,7 +1408,7 @@ fn run_scan_with_limit(
     max_entries: usize,
 ) {
     run_scan_from(root, generation, respect_gitignore, cancel, event_tx, max_entries, |emit| {
-        for_each_candidate(root, root, respect_gitignore, Some(cancel), emit)
+        for_each_candidate(&mut IgnoreRules::new(root, respect_gitignore), root, Some(cancel), emit)
     });
 }
 
@@ -1774,23 +1840,31 @@ fn collect_path_changes(
     structural_paths: &[PathBuf],
 ) -> Vec<FileIndexChange> {
     let mut changes = Vec::new();
+    // Built per batch, so it always reads the current ignore files.
+    let mut visibility = PathVisibility::new(root, respect_gitignore);
+    // A created or renamed directory brings its whole subtree.
+    let subtrees: HashSet<&Path> =
+        structural_paths.iter().map(PathBuf::as_path).filter(|path| path.is_dir()).collect();
     for path in paths {
         let Some(rel_path) = normalize_relative_path(root, path) else {
             continue;
         };
+        if path.ancestors().skip(1).any(|dir| subtrees.contains(dir)) {
+            continue;
+        }
         if path.is_dir() {
-            if structural_paths.contains(path) {
-                // A created or renamed directory brings its whole subtree and
-                // replaces any file that held the same path.
+            if subtrees.contains(path.as_path()) {
+                // The subtree replaces any file that held the same path.
                 changes.push(FileIndexChange::RemoveExact { rel_path: rel_path.clone() });
                 changes.push(FileIndexChange::RemovePrefix {
                     rel_prefix: ensure_dir_suffix(rel_path),
                 });
-                changes.extend(
-                    scan_subtree(root, path, respect_gitignore)
-                        .into_iter()
-                        .map(FileIndexChange::Upsert),
-                );
+                if visibility.is_visible(path, true) {
+                    for_each_candidate(&mut visibility.rules, path, None, &mut |candidate| {
+                        changes.push(FileIndexChange::Upsert(candidate));
+                        true
+                    });
+                }
             }
             continue;
         }
@@ -1800,7 +1874,8 @@ fn collect_path_changes(
             rel_prefix: ensure_dir_suffix(rel_path.clone()),
         });
         if path.is_file()
-            && let Some(candidate) = scan_subtree(root, path, respect_gitignore).pop()
+            && visibility.is_visible(path, false)
+            && let Some(candidate) = candidate_from_path(root, path, false)
         {
             changes.push(FileIndexChange::Upsert(candidate));
         } else {
@@ -1810,225 +1885,176 @@ fn collect_path_changes(
     changes
 }
 
+/// Decides whether a full scan would index a path, without walking to it.
+struct PathVisibility {
+    root: PathBuf,
+    /// `None` when the file system cannot resolve paths, which leaves nothing
+    /// to compare a path with.
+    resolved_root: Option<PathBuf>,
+    rules: IgnoreRules,
+}
+
+impl PathVisibility {
+    fn new(root: &Path, respect_gitignore: bool) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            resolved_root: root.canonicalize().ok(),
+            rules: IgnoreRules::new(root, respect_gitignore),
+        }
+    }
+
+    fn is_visible(&mut self, path: &Path, is_dir: bool) -> bool {
+        !self.rules.is_ignored(path, is_dir) && self.is_scan_spelling(path)
+    }
+
+    /// The scan does not follow links and lists every path under its real name.
+    /// A notification may name a path through a link or by a Windows short name.
+    fn is_scan_spelling(&self, path: &Path) -> bool {
+        let Some(resolved_root) = &self.resolved_root else {
+            return true;
+        };
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return false;
+        };
+        path.canonicalize().is_ok_and(|resolved| resolved == resolved_root.join(rel))
+    }
+}
+
 /// Drops watcher notifications for paths the scan never indexes, such as build
-/// output and Git internals, so they cannot flood the watcher. It errs toward
-/// keeping a path: a kept ignored path only reconciles to a no-op removal.
+/// output and Git internals, so they cannot flood the watcher. A deleted
+/// directory no longer matches directory-only rules and is kept: it only
+/// reconciles to a no-op removal.
 struct WatchPathFilter {
     root: PathBuf,
     respect_gitignore: bool,
-    git_rules: bool,
-    repo_root: Option<PathBuf>,
-    exclude: Option<Gitignore>,
-    global: Option<Gitignore>,
-    dirs: HashMap<PathBuf, DirIgnoreRules>,
-}
-
-#[derive(Default)]
-struct DirIgnoreRules {
-    ignore: Option<Gitignore>,
-    gitignore: Option<Gitignore>,
+    rules: IgnoreRules,
 }
 
 impl WatchPathFilter {
     fn new(root: &Path, respect_gitignore: bool) -> Self {
-        let mut filter = Self {
+        Self {
             root: root.to_path_buf(),
             respect_gitignore,
-            git_rules: false,
-            repo_root: None,
-            exclude: None,
-            global: None,
-            dirs: HashMap::new(),
-        };
-        filter.reload();
-        filter
-    }
-
-    fn reload(&mut self) {
-        self.dirs.clear();
-        self.repo_root =
-            self.root.ancestors().find(|dir| dir.join(".git").exists()).map(Path::to_path_buf);
-        // Matches the walker, which applies Git rules only inside a repository.
-        self.git_rules = self.respect_gitignore && self.repo_root.is_some();
-        self.exclude = None;
-        self.global = None;
-        if self.git_rules {
-            if let Some(repo) = &self.repo_root {
-                self.exclude = load_ignore_file(repo, &repo.join(".git/info/exclude"));
-            }
-            self.global = Some(Gitignore::global().0).filter(|rules| !rules.is_empty());
+            rules: IgnoreRules::new(root, respect_gitignore),
         }
     }
 
     fn admit(&mut self, mut event: notify::Event) -> Option<notify::Event> {
         if self.changes_rules(&event.paths) {
-            self.reload();
+            self.rules = IgnoreRules::new(&self.root, self.respect_gitignore);
             return Some(event);
         }
         if event.paths.is_empty() {
             return Some(event);
         }
-        let paths = std::mem::take(&mut event.paths);
-        event.paths = paths.into_iter().filter(|path| !self.is_ignored(path)).collect();
+        event.paths.retain(|path| !self.rules.is_ignored(path, path.is_dir()));
         (!event.paths.is_empty()).then_some(event)
     }
 
     fn changes_rules(&mut self, paths: &[PathBuf]) -> bool {
-        let git_dir = self.root.join(".git");
         paths.iter().any(|path| {
+            // The directory the rules apply to: the repository for its exclude
+            // file, otherwise the one that holds the ignore file.
+            let scope = path
+                .ancestors()
+                .find(|dir| dir.file_name().is_some_and(|name| name == ".git"))
+                .unwrap_or(path)
+                .parent();
             matches_ignore_semantics_change(&self.root, std::slice::from_ref(path))
-                && (path.starts_with(&git_dir)
-                    || !path.parent().is_some_and(|dir| self.is_ignored(dir)))
+                && !scope.is_some_and(|dir| self.rules.is_ignored(dir, true))
         })
     }
+}
 
-    fn is_ignored(&mut self, path: &Path) -> bool {
+/// The one definition of which paths the index leaves out. Ignore files are
+/// read once per directory; build new rules to see later edits.
+struct IgnoreRules {
+    root: PathBuf,
+    matcher: Option<IncrementalIgnore>,
+}
+
+impl IgnoreRules {
+    fn new(root: &Path, respect_gitignore: bool) -> Self {
+        let mut builder = WalkBuilder::new(root);
+        builder
+            .hidden(false)
+            .git_ignore(respect_gitignore)
+            .git_global(respect_gitignore)
+            .git_exclude(respect_gitignore);
+        Self { root: root.to_path_buf(), matcher: builder.build_matchers().pop() }
+    }
+
+    /// Whether the scan skips `path` or one of its parent directories. Paths
+    /// outside the root have no rules here.
+    fn is_ignored(&mut self, path: &Path, is_dir: bool) -> bool {
         let Ok(rel) = path.strip_prefix(&self.root) else {
             return false;
         };
-        let Some(first) = rel.components().next() else {
-            return false;
-        };
-        if first.as_os_str() == ".git" {
-            return true;
-        }
-        let is_dir = path.is_dir();
-        let dirs: Vec<PathBuf> = path
-            .ancestors()
-            .skip(1)
-            .take_while(|dir| dir.starts_with(&self.root))
-            .map(Path::to_path_buf)
-            .collect();
-        for dir in &dirs {
-            if !self.dirs.contains_key(dir) {
-                let rules = DirIgnoreRules {
-                    ignore: load_ignore_file(dir, &dir.join(".ignore")),
-                    gitignore: if self.git_rules {
-                        load_ignore_file(dir, &dir.join(".gitignore"))
-                    } else {
-                        None
-                    },
-                };
-                self.dirs.insert(dir.clone(), rules);
-            }
-        }
-        // Same precedence as the walker: `.ignore`, then `.gitignore`, deeper
-        // directories first, then the repository exclude file and global rules.
-        for use_gitignore in [false, true] {
-            for dir in &dirs {
-                let rules = self.dirs.get(dir).and_then(|rules| {
-                    if use_gitignore { rules.gitignore.as_ref() } else { rules.ignore.as_ref() }
-                });
-                if let Some(rules) = rules
-                    && let Some(ignored) = ignore_verdict(rules, path, is_dir)
-                {
-                    return ignored;
-                }
-            }
-        }
-        if let (Some(rules), Some(repo)) = (&self.exclude, &self.repo_root)
-            && path.starts_with(repo)
-            && let Some(ignored) = ignore_verdict(rules, path, is_dir)
-        {
-            return ignored;
-        }
-        self.global.as_ref().and_then(|rules| ignore_verdict(rules, rel, is_dir)).unwrap_or(false)
+        rel.iter().any(is_git_internals)
+            || self.matcher.as_mut().is_some_and(|matcher| matcher.matched(rel, is_dir).is_ignore())
     }
 }
 
-fn load_ignore_file(dir: &Path, file: &Path) -> Option<Gitignore> {
-    if !file.is_file() {
-        return None;
-    }
-    let mut builder = GitignoreBuilder::new(dir);
-    let _ = builder.add(file);
-    builder.build().ok().filter(|rules| !rules.is_empty())
+/// Git internals change on every Git command and are never useful mention
+/// targets, so both the scan and the watcher drop them.
+fn is_git_internals(name: &std::ffi::OsStr) -> bool {
+    name == ".git"
 }
 
-fn ignore_verdict(rules: &Gitignore, path: &Path, is_dir: bool) -> Option<bool> {
-    match rules.matched_path_or_any_parents(path, is_dir) {
-        Match::None => None,
-        Match::Ignore(_) => Some(true),
-        Match::Whitelist(_) => Some(false),
-    }
-}
-
-fn scan_subtree(root: &Path, path: &Path, respect_gitignore: bool) -> Vec<FileCandidate> {
-    collect_candidates(root, path, respect_gitignore, None)
-}
-
+/// Emits everything the index holds at and below `walk_root`, which must be the
+/// root of `rules` or a visible directory below it. Goes level by level, so an
+/// index that reaches its limit lacks the most deeply nested paths, not the
+/// folders that happen to sort last. Links are neither listed nor followed.
 fn for_each_candidate(
-    root: &Path,
+    rules: &mut IgnoreRules,
     walk_root: &Path,
-    respect_gitignore: bool,
     cancel: Option<&Arc<AtomicBool>>,
     emit: &mut (impl FnMut(FileCandidate) -> bool + ?Sized),
 ) -> bool {
-    // Start at the index root so incremental scans inherit the same ignore
-    // rules as a full scan; explicit walker roots bypass their own exclusion.
-    let requested = walk_root.to_path_buf();
-    let mut builder = ignore::WalkBuilder::new(root);
-    builder
-        .hidden(false)
-        .git_ignore(respect_gitignore)
-        .git_global(respect_gitignore)
-        .git_exclude(respect_gitignore)
-        .sort_by_file_path(std::cmp::Ord::cmp)
-        .filter_entry(move |entry| {
-            // Git internals change on every Git command and are never useful
-            // mention targets; the watcher drops them too.
-            entry.file_name() != ".git"
-                && (requested.starts_with(entry.path()) || entry.path().starts_with(&requested))
-        });
-
-    for result in builder.build() {
-        if cancel.is_some_and(|flag| flag.load(AtomicOrdering::Relaxed)) {
+    let cancelled = || cancel.is_some_and(|flag| flag.load(AtomicOrdering::Relaxed));
+    if let Some(candidate) = candidate_from_path(&rules.root, walk_root, true)
+        && !emit(candidate)
+    {
+        return false;
+    }
+    let mut directories = VecDeque::from([walk_root.to_path_buf()]);
+    while let Some(directory) = directories.pop_front() {
+        if cancelled() {
             return false;
         }
-        let Ok(entry) = result else { continue };
-        if !entry.path().starts_with(walk_root) {
-            continue;
-        }
-        let Some(candidate) = candidate_from_entry(root, &entry) else { continue };
-        if !emit(candidate) {
-            return false;
+        let Ok(children) = std::fs::read_dir(&directory) else { continue };
+        let mut children = children
+            .flatten()
+            .filter_map(|child| Some((child.file_name(), child.file_type().ok()?)))
+            .filter(|(_, file_type)| file_type.is_dir() || file_type.is_file())
+            .collect::<Vec<_>>();
+        children.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        for (name, file_type) in children {
+            if cancelled() {
+                return false;
+            }
+            let path = directory.join(name);
+            let is_dir = file_type.is_dir();
+            if rules.is_ignored(&path, is_dir) {
+                continue;
+            }
+            if let Some(candidate) = candidate_from_path(&rules.root, &path, is_dir)
+                && !emit(candidate)
+            {
+                return false;
+            }
+            if is_dir {
+                directories.push_back(path);
+            }
         }
     }
-
     true
 }
 
-fn collect_candidates(
-    root: &Path,
-    walk_root: &Path,
-    respect_gitignore: bool,
-    cancel: Option<&Arc<AtomicBool>>,
-) -> Vec<FileCandidate> {
-    let mut candidates = Vec::new();
-    let _ = for_each_candidate(root, walk_root, respect_gitignore, cancel, &mut |candidate| {
-        candidates.push(candidate);
-        true
-    });
-    candidates
-}
-
-fn candidate_from_entry(root: &Path, entry: &ignore::DirEntry) -> Option<FileCandidate> {
-    let ft = entry.file_type()?;
-    let is_dir = ft.is_dir();
-    let is_file = ft.is_file();
-    if !is_dir && !is_file {
-        return None;
-    }
-
-    let path = entry.path();
-    let rel = path.strip_prefix(root).ok()?;
-    let rel_str = rel.to_string_lossy().replace('\\', "/");
-    if rel_str.is_empty() {
-        return None;
-    }
-
+fn candidate_from_path(root: &Path, path: &Path, is_dir: bool) -> Option<FileCandidate> {
+    let rel_str = normalize_relative_path(root, path)?;
     let depth = rel_str.matches('/').count();
-    let rel_path = if is_dir { format!("{rel_str}/") } else { rel_str };
+    let rel_path = if is_dir { ensure_dir_suffix(rel_str) } else { rel_str };
     let rel_path_lower = rel_path.to_lowercase();
     let basename_lower = candidate_basename(&rel_path).to_lowercase();
 
@@ -2180,15 +2206,192 @@ mod tests {
         std::fs::write(root.join("src/.gitignore"), "hidden.rs\n").expect("write nested gitignore");
         let mut paths = Vec::new();
 
-        assert!(for_each_candidate(&root, &root, true, None, &mut |candidate| {
-            paths.push(candidate.rel_path);
-            true
-        },));
+        assert!(for_each_candidate(
+            &mut IgnoreRules::new(&root, true),
+            &root,
+            None,
+            &mut |candidate| {
+                paths.push(candidate.rel_path);
+                true
+            },
+        ));
 
         assert!(paths.iter().any(|path| path == "visible.rs"));
         assert!(paths.iter().any(|path| path == "src/visible.rs"));
         assert!(!paths.iter().any(|path| path == "ignored.rs"), "paths: {paths:?}");
         assert!(!paths.iter().any(|path| path == "src/hidden.rs"), "paths: {paths:?}");
+    }
+
+    fn paths_on_disk(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                paths_on_disk(&path, found);
+            }
+            found.push(path);
+        }
+    }
+
+    fn scanned_paths(root: &Path, walk_root: &Path, respect_gitignore: bool) -> BTreeSet<String> {
+        let mut paths = BTreeSet::new();
+        let mut rules = IgnoreRules::new(root, respect_gitignore);
+        for_each_candidate(&mut rules, walk_root, None, &mut |candidate| {
+            paths.insert(candidate.rel_path);
+            true
+        });
+        paths
+    }
+
+    /// The watcher checks single paths and walks subtrees, so both must agree
+    /// with the full scan or live updates would add or lose rows.
+    #[test]
+    fn single_path_checks_and_subtree_walks_agree_with_the_full_scan() {
+        let (app, _tmp) = app_with_temp_files(&[
+            ".git/info/exclude",
+            "work/top.rs",
+            "work/parent-ignored.rs",
+            "work/excluded.rs",
+            "work/target/out.o",
+            "work/target/kept.rs",
+            "work/src/target/out.o",
+            "work/src/a.log",
+            "work/src/keep.log",
+            "work/src/deep/a.log",
+            "work/src/deep/anchored.rs",
+            "work/anchored.rs",
+            "work/plain/dot-ignored.rs",
+            "work/plain/ok file.rs",
+            "work/nested/.git/HEAD",
+            "work/nested/lib.rs",
+            "work/nested/top.rs",
+            "work/nested/gen/out.rs",
+        ]);
+        let repo = PathBuf::from(app.cwd_raw);
+        let root = repo.join("work");
+        for (file, rules) in [
+            (".gitignore", "parent-ignored.rs\nwork/nested/top.rs\n"),
+            (".git/info/exclude", "excluded.rs\n"),
+            ("work/.gitignore", "target/\n*.log\n/anchored.rs\n"),
+            ("work/src/.gitignore", "!keep.log\n"),
+            ("work/plain/.ignore", "dot-ignored.rs\n"),
+            ("work/nested/.gitignore", "gen/\n"),
+        ] {
+            std::fs::write(repo.join(file), rules).unwrap();
+        }
+        let mut on_disk = Vec::new();
+        paths_on_disk(&root, &mut on_disk);
+
+        for respect_gitignore in [true, false] {
+            let scanned = scanned_paths(&root, &root, respect_gitignore);
+            assert!(scanned.contains("src/deep/anchored.rs"));
+            assert!(scanned.contains("src/keep.log"));
+            assert!(!scanned.contains("plain/dot-ignored.rs"));
+            for ignored in ["target/kept.rs", "src/a.log", "anchored.rs", "excluded.rs"] {
+                assert_eq!(scanned.contains(ignored), !respect_gitignore, "{ignored}");
+            }
+            let mut visibility = PathVisibility::new(&root, respect_gitignore);
+            for path in &on_disk {
+                let is_dir = path.is_dir();
+                let rel_path = candidate_from_path(&root, path, is_dir).unwrap().rel_path;
+                let visible = visibility.is_visible(path, is_dir);
+                assert_eq!(visible, scanned.contains(&rel_path), "{respect_gitignore} {rel_path}");
+                if visible && is_dir {
+                    let below =
+                        scanned.iter().filter(|scanned| scanned.starts_with(&rel_path)).cloned();
+                    assert_eq!(
+                        scanned_paths(&root, path, respect_gitignore),
+                        below.collect::<BTreeSet<_>>(),
+                        "{respect_gitignore} {rel_path}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn notifications_through_links_add_no_rows() {
+        use notify::event::{CreateKind, EventKind};
+        let (mut app, _tmp) = app_with_temp_files(&["real/file.rs", "keep.rs"]);
+        let root = PathBuf::from(&app.cwd_raw);
+        load_fixture_index(&mut app, false);
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+        std::os::unix::fs::symlink(root.join("keep.rs"), root.join("alias.rs")).unwrap();
+        for path in ["link", "link/file.rs", "alias.rs"] {
+            apply_notifications(
+                &mut app,
+                vec![watch_event(EventKind::Create(CreateKind::Any), &[root.join(path)])],
+            );
+        }
+        query_paths(&mut app, "rs", &["keep.rs", "real/file.rs"]);
+    }
+
+    #[test]
+    fn directories_created_together_are_walked_once() {
+        use notify::event::{CreateKind, EventKind};
+        let (app, _tmp) = app_with_temp_files(&["fresh/deep/deeper/new.rs"]);
+        let root = PathBuf::from(&app.cwd_raw);
+        let paths = ["fresh/deep/deeper/new.rs", "fresh/deep", "fresh", "fresh/deep/deeper"]
+            .map(|p| root.join(p));
+        let events = normalize_watch_events(
+            &root,
+            1,
+            false,
+            paths.map(|path| Ok(watch_event(EventKind::Create(CreateKind::Any), &[path]))),
+        );
+        let added = events
+            .into_iter()
+            .flat_map(|event| match event {
+                FileIndexEvent::FsBatch { changes, .. } => changes,
+                _ => panic!("a created directory needs no rebuild"),
+            })
+            .filter_map(|change| match change {
+                FileIndexChange::Upsert(candidate) => Some(candidate.rel_path),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            added,
+            ["fresh/", "fresh/deep/", "fresh/deep/deeper/", "fresh/deep/deeper/new.rs"]
+        );
+    }
+
+    #[test]
+    fn a_new_session_is_indexed_once_the_welcome_animation_ends() {
+        let connected = Instant::now();
+        let (mut app, _) =
+            crate::app::test_support::welcome_lifecycle_app(connected, true, Some(false));
+        let (files, _tmp) = app_with_temp_files(&["ready.rs"]);
+        app.cwd_raw = files.cwd_raw;
+        request_start(&mut app);
+        let at = |app: &mut App, millis| {
+            let now = connected + Duration::from_millis(millis);
+            let live = crate::ui::ferris_hello_live(app, now);
+            start_when_due(app, live);
+            app.file_index.status
+        };
+        for millis in [0, 600, 1_199] {
+            assert_eq!(at(&mut app, millis), FileIndexStatus::NotStarted);
+        }
+        ignore_policy_changed(&mut app);
+        assert_eq!(at(&mut app, 1_199), FileIndexStatus::NotStarted, "a setting starts nothing");
+        assert_eq!(at(&mut app, 1_200), FileIndexStatus::Scanning);
+        let generation = app.file_index.generation;
+        at(&mut app, 1_300);
+        assert_eq!(app.file_index.generation, generation, "the index starts once");
+        query_paths(&mut app, "ready", &["ready.rs"]);
+    }
+
+    #[test]
+    fn a_mention_starts_the_index_during_the_welcome_animation() {
+        let (mut app, _tmp) = app_with_temp_files(&["ready.rs"]);
+        request_start(&mut app);
+        start_when_due(&mut app, true);
+        assert_eq!(app.file_index.status, FileIndexStatus::NotStarted);
+        app.input.set_text("@ready");
+        mention::activate(&mut app);
+        start_when_due(&mut app, true);
+        wait_for(&mut app, Duration::from_secs(10), |app| visible_paths(app) == ["ready.rs"]);
     }
 
     #[test]
@@ -2399,14 +2602,20 @@ mod tests {
         let (app, tmp) = app_with_temp_files(&["root.rs", "docs/my folder/read me.md", "xyz.bin"]);
         let root = Path::new(&app.cwd_raw);
         let mut matcher = MentionMatcher::default();
-        matcher.upsert_scan_batch(collect_candidates(root, root, false, None));
+        let mut scanned = Vec::new();
+        for_each_candidate(&mut IgnoreRules::new(root, false), root, None, &mut |candidate| {
+            scanned.push(candidate);
+            true
+        });
+        matcher.upsert_scan_batch(scanned);
         assert_eq!(mention_matcher_paths(&mut matcher, "root"), ["root.rs"]);
         let mut directories = mention_matcher_paths(&mut matcher, "docs");
         directories.sort();
         assert_eq!(directories, ["docs/", "docs/my folder/", "docs/my folder/read me.md"]);
         assert_eq!(mention_matcher_paths(&mut matcher, "read me"), ["docs/my folder/read me.md"]);
         std::fs::write(tmp.path().join("new.rs"), "").unwrap();
-        matcher.upsert_scan_batch(scan_subtree(root, &root.join("new.rs"), false));
+        let created = [root.join("new.rs")];
+        matcher.apply_change_batch(collect_path_changes(root, false, &created, &created));
         let mut paths = mention_matcher_paths(&mut matcher, "rs");
         paths.sort();
         assert_eq!(paths, ["new.rs", "root.rs"]);
@@ -2519,15 +2728,20 @@ mod tests {
                 let cancel = Arc::new(AtomicBool::new(false));
                 let mut emitted = 0;
                 run_scan_from(scan_root, 91, false, &cancel, &tx, MAX_INDEX_ENTRIES, |emit| {
-                    for_each_candidate(scan_root, scan_root, false, None, &mut |c| {
-                        if emitted == SCAN_BATCH_SIZE
-                            && release_rx.recv_timeout(Duration::from_secs(5)).is_err()
-                        {
-                            return false;
-                        }
-                        emitted += 1;
-                        emit(c)
-                    })
+                    for_each_candidate(
+                        &mut IgnoreRules::new(scan_root, false),
+                        scan_root,
+                        None,
+                        &mut |c| {
+                            if emitted == SCAN_BATCH_SIZE
+                                && release_rx.recv_timeout(Duration::from_secs(5)).is_err()
+                            {
+                                return false;
+                            }
+                            emitted += 1;
+                            emit(c)
+                        },
+                    )
                 });
             });
             let first = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -2613,6 +2827,111 @@ mod tests {
             }
             query_paths(&mut app, "rs", expected);
         }
+    }
+
+    #[test]
+    fn a_limited_scan_keeps_every_shallow_path_and_drops_the_deepest() {
+        let (app, _tmp) =
+            app_with_temp_files(&["a/deep/deeper/one.rs", "a/deep/two.rs", "z/three.rs", "top.rs"]);
+        let levels: [&[&str]; 4] = [
+            &["a/", "top.rs", "z/"],
+            &["a/deep/", "z/three.rs"],
+            &["a/deep/deeper/", "a/deep/two.rs"],
+            &["a/deep/deeper/one.rs"],
+        ];
+        let all = levels.concat();
+        for limit in 1..=all.len() {
+            let (tx, rx) = event_channel();
+            run_scan_with_limit(
+                Path::new(&app.cwd_raw),
+                1,
+                false,
+                &Arc::new(AtomicBool::new(false)),
+                &tx,
+                limit,
+            );
+            drop(tx);
+            let scanned = rx
+                .into_iter()
+                .flat_map(|event| match event {
+                    FileIndexEvent::ScanBatch { entries, .. } => entries,
+                    _ => Vec::new(),
+                })
+                .map(|candidate| candidate.rel_path)
+                .collect::<Vec<_>>();
+            assert_eq!(scanned, all[..limit]);
+        }
+    }
+    /// Starts an owed rescan and returns its events instead of applying them.
+    fn start_held_rescan(app: &mut App) -> Receiver<FileIndexEvent> {
+        let (held_tx, held_rx) = event_channel();
+        let live_tx = std::mem::replace(&mut app.file_index_event_tx, held_tx);
+        let generation = app.file_index.generation;
+        live_tx.send(FileIndexEvent::RebuildRequested { generation }).unwrap();
+        drain_events(app);
+        app.file_index_event_tx = live_tx;
+        assert_eq!(app.file_index.status, FileIndexStatus::Scanning);
+        held_rx
+    }
+    #[test]
+    fn a_rescan_keeps_old_paths_searchable_until_it_ends() {
+        let (mut app, tmp) = app_with_temp_files(&["old.rs", "keep.rs", "gone/old.rs"]);
+        load_fixture_index(&mut app, false);
+        std::fs::remove_file(tmp.path().join("old.rs")).unwrap();
+        std::fs::write(tmp.path().join("new.rs"), "").unwrap();
+        let rescan = start_held_rescan(&mut app);
+        query_paths(&mut app, "rs", &["gone/old.rs", "keep.rs", "old.rs"]);
+        let generation = app.file_index.generation;
+        std::fs::remove_dir_all(tmp.path().join("gone")).unwrap();
+        send_index_events(
+            &mut app,
+            [FileIndexEvent::FsBatch {
+                generation,
+                changes: vec![
+                    FileIndexChange::RemovePrefix { rel_prefix: "gone/".into() },
+                    FileIndexChange::Upsert(candidate("live.rs")),
+                ],
+            }],
+        );
+        query_paths(&mut app, "rs", &["keep.rs", "live.rs", "old.rs"]);
+        send_index_events(&mut app, rescan);
+        query_paths(&mut app, "rs", &["keep.rs", "live.rs", "new.rs"]);
+        query_paths(&mut app, "old", &[]);
+    }
+    #[test]
+    fn paths_awaiting_a_rescan_do_not_use_up_the_limit() {
+        let (mut app, _tmp) = app_with_temp_files(&["one.rs", "two.rs"]);
+        load_fixture_index(&mut app, false);
+        app.file_index.entries = (0..MAX_INDEX_ENTRIES)
+            .map(|n| candidate(&format!("old-{n}")))
+            .map(|candidate| (candidate.rel_path.clone(), candidate))
+            .collect();
+        let rescan = start_held_rescan(&mut app);
+        send_index_events(&mut app, rescan);
+        assert_eq!(app.file_index.status, FileIndexStatus::Complete);
+        assert_eq!(app.file_index.entries.keys().collect::<Vec<_>>(), ["one.rs", "two.rs"]);
+    }
+    #[test]
+    fn reaching_the_limit_never_leads_to_another_scan() {
+        let (mut app, _tmp) = app_with_temp_files(&["one.rs"]);
+        load_fixture_index(&mut app, false);
+        let generation = app.file_index.generation;
+        app.file_index.last_scan_started_at = Some(Instant::now());
+        app.file_index.status = FileIndexStatus::Scanning;
+        send_index_events(
+            &mut app,
+            [
+                FileIndexEvent::RebuildRequested { generation },
+                FileIndexEvent::ScanFinished { generation, limited: true },
+                FileIndexEvent::RebuildRequested { generation },
+            ],
+        );
+        app.file_index.last_scan_started_at = None;
+        drain_events(&mut app);
+        assert_eq!(app.file_index.generation, generation);
+        assert_eq!(app.file_index.status, FileIndexStatus::Limited);
+        assert!(app.file_index.scan.is_none());
+        query_paths(&mut app, "rs", &["one.rs"]);
     }
 
     #[test]
@@ -2784,7 +3103,6 @@ mod tests {
                 if hidden { &["keep.rs", "new.rs"] } else { &["keep.rs", "new.rs", "target.rs"] },
             );
             confirm_path(&mut app, if hidden { "new.rs" } else { "target.rs" });
-            app.file_index.watch = None;
         }
     }
     #[test]
@@ -2997,6 +3315,42 @@ mod tests {
         drain_events(&mut app);
         assert_eq!(app.file_index.generation, second);
         query_paths(&mut app, "rs", &["keep.rs"]);
+    }
+    #[test]
+    fn a_query_read_before_its_rescan_command_is_still_answered() {
+        for replaces_a_running_query in [false, true] {
+            let (index_tx, index_rx) = mpsc::sync_channel(MATCHER_INDEX_QUEUE_CAPACITY);
+            let (_query_tx, query_rx) = mpsc::channel();
+            let (event_tx, event_rx) = event_channel();
+            let mut matcher = FileIndexMatcherRuntime::new(1, index_rx, query_rx, event_tx);
+            matcher.reset(1, 1, vec![candidate("keep.rs")], FileIndexStatus::Complete);
+            index_tx
+                .send(FileIndexMatcherCommand::Rescan { generation: 2, index_version: 2 })
+                .unwrap();
+            let request = |generation, sequence| MentionMatchRequest {
+                generation,
+                index_version: 2,
+                sequence,
+                query: "keep".to_owned(),
+            };
+            if replaces_a_running_query {
+                matcher
+                    .complete_query(CoalescedQuery { request: request(2, 7), replaced_queries: 1 });
+            } else {
+                matcher.handle_query(request(2, 7));
+            }
+            let Ok(FileIndexEvent::MatchResult(result)) = event_rx.try_recv() else {
+                panic!("the query was dropped");
+            };
+            assert_eq!((result.generation, result.sequence), (2, 7));
+            assert_eq!(result.candidates.len(), 1);
+
+            matcher.handle_query(request(1, 8));
+            assert!(
+                event_rx.try_recv().is_err(),
+                "a query of an ended generation stays unanswered"
+            );
+        }
     }
     #[test]
     fn watcher_overload_rebuilds_searchable_contents_and_rejects_old_events() {
