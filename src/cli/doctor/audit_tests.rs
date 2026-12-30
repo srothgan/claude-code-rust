@@ -260,7 +260,6 @@ fn runtime_candidates_show_the_selected_path_and_actual_file_states() {
 #[test]
 fn platform_selection_matches_published_packages_and_refuses_unsupported_hosts() {
     for (os, arch, libc, expected) in [
-        ("macos", "x86_64", None, "@srothgan/claude-code-rust-darwin-x64"),
         ("macos", "aarch64", None, "@srothgan/claude-code-rust-darwin-arm64"),
         ("windows", "x86_64", None, "@srothgan/claude-code-rust-win32-x64-msvc"),
         ("windows", "aarch64", None, "@srothgan/claude-code-rust-win32-arm64-msvc"),
@@ -272,6 +271,10 @@ fn platform_selection_matches_published_packages_and_refuses_unsupported_hosts()
             PlatformPackageSelection::Supported(expected)
         );
     }
+    assert_eq!(
+        platform_package_selection_for("macos", "x86_64", None),
+        PlatformPackageSelection::UnsupportedPlatform
+    );
     for arch in ["x86_64", "aarch64"] {
         for libc in [None, Some("musl")] {
             assert_eq!(

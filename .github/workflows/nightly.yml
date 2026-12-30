@@ -125,6 +125,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.get_version.outputs.version }}
+      platforms: ${{ steps.platforms.outputs.platforms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -132,6 +133,13 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
+
+      - name: Read release platforms
+        id: platforms
+        run: |
+          set -euo pipefail
+          platforms=$(node scripts/release/print-platform-matrix.mjs)
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
 
       - name: Get crate version
         id: get_version
@@ -158,37 +166,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            package_dir: linux-x64-gnu
-            exe: claude-rs
-            asset: claude-code-rust-x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            package_dir: linux-arm64-gnu
-            exe: claude-rs
-            asset: claude-code-rust-aarch64-unknown-linux-gnu
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            package_dir: win32-x64-msvc
-            exe: claude-rs.exe
-            asset: claude-code-rust-x86_64-pc-windows-msvc.exe
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            package_dir: win32-arm64-msvc
-            exe: claude-rs.exe
-            asset: claude-code-rust-aarch64-pc-windows-msvc.exe
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            package_dir: darwin-x64
-            exe: claude-rs
-            asset: claude-code-rust-x86_64-apple-darwin
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            package_dir: darwin-arm64
-            exe: claude-rs
-            asset: claude-code-rust-aarch64-apple-darwin
+        include: ${{ fromJSON(needs.verify-release-candidate.outputs.platforms) }}
     with:
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
@@ -276,16 +254,14 @@ jobs:
         run: node scripts/install/verify-install-archives.mjs --version "${{ needs.verify-release-candidate.outputs.version }}"
 
       - name: Pack npm tarballs
+        env:
+          PLATFORMS: ${{ needs.verify-release-candidate.outputs.platforms }}
         run: |
           set -euo pipefail
           mkdir -p dist-pack
-          npm pack ./dist-npm/darwin-arm64 --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/darwin-x64 --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/linux-arm64-gnu --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/linux-x64-gnu --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/win32-arm64-msvc --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/win32-x64-msvc --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/root --pack-destination ./dist-pack --json
+          for dir in $(jq -r '.[].package_dir' <<< "$PLATFORMS") root; do
+            npm pack "./dist-npm/$dir" --pack-destination ./dist-pack --json
+          done
 
       - name: Dry-run npm tarball publish
         run: node scripts/npm/dry-run-npm-publish.mjs --pack-dir dist-pack --version "${{ needs.verify-release-candidate.outputs.version }}"
@@ -328,19 +304,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-latest
-            package_dir: linux-x64-gnu
-          - runner: ubuntu-24.04-arm
-            package_dir: linux-arm64-gnu
-          - runner: windows-latest
-            package_dir: win32-x64-msvc
-          - runner: windows-11-arm
-            package_dir: win32-arm64-msvc
-          - runner: macos-15-intel
-            package_dir: darwin-x64
-          - runner: macos-15
-            package_dir: darwin-arm64
+        include: ${{ fromJSON(needs.verify-release-candidate.outputs.platforms) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

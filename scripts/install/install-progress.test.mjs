@@ -463,7 +463,7 @@ function unixPlatformPackage() {
   }
   const expectedDir =
     process.platform === "darwin"
-      ? `darwin-${process.arch === "arm64" ? "arm64" : "x64"}`
+      ? "darwin-arm64"
       : process.platform === "linux"
         ? `linux-${process.arch === "arm64" ? "arm64" : "x64"}-gnu`
         : undefined;

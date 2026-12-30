@@ -9,9 +9,11 @@ export const BUNDLED_BUN_RUNTIME_VERSION = "1.4.0";
 
 export const BUN_RUNTIME_MANIFEST_RELATIVE_PATH = "scripts/runtime/bun-runtime-manifest.json";
 
+// `runner` builds and smoke-tests the shipped package. It is pinned on purpose: the Linux image sets the minimum glibc users need.
 export const PLATFORM_PACKAGES = [
   {
     dir: "darwin-arm64",
+    runner: "macos-26",
     packageName: "@srothgan/claude-code-rust-darwin-arm64",
     os: ["darwin"],
     cpu: ["arm64"],
@@ -22,18 +24,8 @@ export const PLATFORM_PACKAGES = [
     rustTarget: "aarch64-apple-darwin"
   },
   {
-    dir: "darwin-x64",
-    packageName: "@srothgan/claude-code-rust-darwin-x64",
-    os: ["darwin"],
-    cpu: ["x64"],
-    binaryName: "claude-rs",
-    bundledRuntimeName: "claude-rs-bridge-bun",
-    bunAssetName: "bun-darwin-x64-baseline.zip",
-    bunArchiveBinaryPath: "bun-darwin-x64-baseline/bun",
-    rustTarget: "x86_64-apple-darwin"
-  },
-  {
     dir: "linux-x64-gnu",
+    runner: "ubuntu-22.04",
     packageName: "@srothgan/claude-code-rust-linux-x64-gnu",
     os: ["linux"],
     cpu: ["x64"],
@@ -46,6 +38,7 @@ export const PLATFORM_PACKAGES = [
   },
   {
     dir: "linux-arm64-gnu",
+    runner: "ubuntu-22.04-arm",
     packageName: "@srothgan/claude-code-rust-linux-arm64-gnu",
     os: ["linux"],
     cpu: ["arm64"],
@@ -58,6 +51,7 @@ export const PLATFORM_PACKAGES = [
   },
   {
     dir: "win32-x64-msvc",
+    runner: "windows-2025",
     packageName: "@srothgan/claude-code-rust-win32-x64-msvc",
     os: ["win32"],
     cpu: ["x64"],
@@ -69,6 +63,7 @@ export const PLATFORM_PACKAGES = [
   },
   {
     dir: "win32-arm64-msvc",
+    runner: "windows-11-arm",
     packageName: "@srothgan/claude-code-rust-win32-arm64-msvc",
     os: ["win32"],
     cpu: ["arm64"],

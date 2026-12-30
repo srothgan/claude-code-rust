@@ -787,9 +787,6 @@ fn platform_package_selection_for(
         ("macos", "aarch64") => {
             PlatformPackageSelection::Supported("@srothgan/claude-code-rust-darwin-arm64")
         }
-        ("macos", "x86_64") => {
-            PlatformPackageSelection::Supported("@srothgan/claude-code-rust-darwin-x64")
-        }
         ("linux", "x86_64") if linux_libc == Some("glibc") => {
             PlatformPackageSelection::Supported("@srothgan/claude-code-rust-linux-x64-gnu")
         }

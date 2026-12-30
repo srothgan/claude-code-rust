@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      platforms: ${{ steps.platforms.outputs.platforms }}
       tag: ${{ steps.version.outputs.tag }}
       should_release: ${{ steps.gate.outputs.should_release }}
     steps:
@@ -40,6 +41,13 @@ jobs:
             echo "::error::Release publishing is only allowed from refs/heads/main. Current ref: $GITHUB_REF"
             exit 1
           fi
+
+      - name: Read release platforms
+        id: platforms
+        run: |
+          set -euo pipefail
+          platforms=$(node scripts/release/print-platform-matrix.mjs)
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
 
       - name: Read crate version
         id: version
@@ -69,6 +77,8 @@ jobs:
 
       - name: Require new npm versions
         if: steps.gate.outputs.should_release == 'true'
+        env:
+          PLATFORMS: ${{ steps.platforms.outputs.platforms }}
         run: |
           set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
@@ -93,12 +103,9 @@ jobs:
           }
 
           check_recoverable "claude-code-rust"
-          check_recoverable "@srothgan/claude-code-rust-darwin-arm64"
-          check_recoverable "@srothgan/claude-code-rust-darwin-x64"
-          check_recoverable "@srothgan/claude-code-rust-linux-arm64-gnu"
-          check_recoverable "@srothgan/claude-code-rust-linux-x64-gnu"
-          check_recoverable "@srothgan/claude-code-rust-win32-arm64-msvc"
-          check_recoverable "@srothgan/claude-code-rust-win32-x64-msvc"
+          for package_name in $(jq -r '.[].package_name' <<< "$PLATFORMS"); do
+            check_recoverable "$package_name"
+          done
 
       - name: Validate Bun runtime manifest
         if: steps.gate.outputs.should_release == 'true'
@@ -123,37 +130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            package_dir: linux-x64-gnu
-            exe: claude-rs
-            asset: claude-code-rust-x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            package_dir: linux-arm64-gnu
-            exe: claude-rs
-            asset: claude-code-rust-aarch64-unknown-linux-gnu
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            package_dir: win32-x64-msvc
-            exe: claude-rs.exe
-            asset: claude-code-rust-x86_64-pc-windows-msvc.exe
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            package_dir: win32-arm64-msvc
-            exe: claude-rs.exe
-            asset: claude-code-rust-aarch64-pc-windows-msvc.exe
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            package_dir: darwin-x64
-            exe: claude-rs
-            asset: claude-code-rust-x86_64-apple-darwin
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            package_dir: darwin-arm64
-            exe: claude-rs
-            asset: claude-code-rust-aarch64-apple-darwin
+        include: ${{ fromJSON(needs.verify.outputs.platforms) }}
     with:
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
@@ -248,16 +225,14 @@ jobs:
         run: node scripts/install/verify-install-archives.mjs --version "${{ needs.verify.outputs.version }}"
 
       - name: Pack npm tarballs
+        env:
+          PLATFORMS: ${{ needs.verify.outputs.platforms }}
         run: |
           set -euo pipefail
           mkdir -p dist-pack
-          npm pack ./dist-npm/darwin-arm64 --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/darwin-x64 --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/linux-arm64-gnu --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/linux-x64-gnu --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/win32-arm64-msvc --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/win32-x64-msvc --pack-destination ./dist-pack --json
-          npm pack ./dist-npm/root --pack-destination ./dist-pack --json
+          for dir in $(jq -r '.[].package_dir' <<< "$PLATFORMS") root; do
+            npm pack "./dist-npm/$dir" --pack-destination ./dist-pack --json
+          done
 
       - name: Generate release bundle
         run: node scripts/release/generate-release-bundle.mjs --version "${{ needs.verify.outputs.version }}"
@@ -305,19 +280,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-latest
-            package_dir: linux-x64-gnu
-          - runner: ubuntu-24.04-arm
-            package_dir: linux-arm64-gnu
-          - runner: windows-latest
-            package_dir: win32-x64-msvc
-          - runner: windows-11-arm
-            package_dir: win32-arm64-msvc
-          - runner: macos-15-intel
-            package_dir: darwin-x64
-          - runner: macos-15
-            package_dir: darwin-arm64
+        include: ${{ fromJSON(needs.verify.outputs.platforms) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -359,39 +322,17 @@ jobs:
       - name: Verify build provenance attestations
         env:
           GH_TOKEN: ${{ github.token }}
+          PLATFORMS: ${{ needs.verify.outputs.platforms }}
         run: |
           set -euo pipefail
           signer_workflow="srothgan/claude-code-rust/.github/workflows/_release-build.yml@refs/heads/main"
-          gh attestation verify dist-assets/claude-code-rust-x86_64-unknown-linux-gnu \
-            --repo srothgan/claude-code-rust \
-            --signer-workflow "$signer_workflow" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners
-          gh attestation verify dist-assets/claude-code-rust-aarch64-unknown-linux-gnu \
-            --repo srothgan/claude-code-rust \
-            --signer-workflow "$signer_workflow" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners
-          gh attestation verify dist-assets/claude-code-rust-x86_64-pc-windows-msvc.exe \
-            --repo srothgan/claude-code-rust \
-            --signer-workflow "$signer_workflow" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners
-          gh attestation verify dist-assets/claude-code-rust-aarch64-pc-windows-msvc.exe \
-            --repo srothgan/claude-code-rust \
-            --signer-workflow "$signer_workflow" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners
-          gh attestation verify dist-assets/claude-code-rust-x86_64-apple-darwin \
-            --repo srothgan/claude-code-rust \
-            --signer-workflow "$signer_workflow" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners
-          gh attestation verify dist-assets/claude-code-rust-aarch64-apple-darwin \
-            --repo srothgan/claude-code-rust \
-            --signer-workflow "$signer_workflow" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners
+          for asset in $(jq -r '.[].asset' <<< "$PLATFORMS"); do
+            gh attestation verify "dist-assets/$asset" \
+              --repo srothgan/claude-code-rust \
+              --signer-workflow "$signer_workflow" \
+              --source-ref refs/heads/main \
+              --deny-self-hosted-runners
+          done
 
       - name: Verify public release asset attestations
         env:

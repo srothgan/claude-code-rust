@@ -4,9 +4,8 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 const ROOT_PACKAGE_NAME: &str = "claude-code-rust";
-const NPM_PLATFORM_PACKAGE_NAMES: [&str; 6] = [
+const NPM_PLATFORM_PACKAGE_NAMES: [&str; 5] = [
     "@srothgan/claude-code-rust-darwin-arm64",
-    "@srothgan/claude-code-rust-darwin-x64",
     "@srothgan/claude-code-rust-linux-arm64-gnu",
     "@srothgan/claude-code-rust-linux-x64-gnu",
     "@srothgan/claude-code-rust-win32-arm64-msvc",
