@@ -11,11 +11,6 @@ const TARGETS = {
     exe: "claude-rs",
     display: "darwin:arm64"
   },
-  "darwin:x64": {
-    packageName: "@srothgan/claude-code-rust-darwin-x64",
-    exe: "claude-rs",
-    display: "darwin:x64"
-  },
   "linux:x64": {
     packageName: "@srothgan/claude-code-rust-linux-x64-gnu",
     exe: "claude-rs",

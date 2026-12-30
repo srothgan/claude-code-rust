@@ -9,12 +9,6 @@
       "sha256": "c669e97f6164e1c96e0701748db98dfa77492908cbd8394c7557134a735de381",
       "binarySha256": "539598c775882420b9d8deb7dc14d845f20f7d26f5600c50ab067dde6ac3f3bf"
     },
-    "darwin-x64": {
-      "assetName": "bun-darwin-x64-baseline.zip",
-      "archiveBinaryPath": "bun-darwin-x64-baseline/bun",
-      "sha256": "da9b9f1b4ba766c6f299711f38dfaa98623e1ed9c40896aa53db803c52ec1fa0",
-      "binarySha256": "ca8a18d0116d7b6b19f53bb0d8c48e487c0757cab4dc3f4f8cc5e43a44cd75d8"
-    },
     "linux-x64-gnu": {
       "assetName": "bun-linux-x64-baseline.zip",
       "archiveBinaryPath": "bun-linux-x64-baseline/bun",

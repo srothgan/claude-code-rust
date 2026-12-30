@@ -6,7 +6,7 @@ Install the Claude Code CLI and keep `claude` on `PATH` for the account and mana
 
 The recommended script install includes the application and its runtime dependencies. It does not require a Rust toolchain, Node.js, npm, or a separate Bun installation.
 
-Script archives and npm payloads support Linux x64/arm64 with glibc, Windows x64/arm64, and macOS x64/arm64. Linux musl distributions need a [source build](development.md).
+Script archives and npm payloads support Linux x64/arm64 with glibc 2.35 or newer, Windows x64/arm64, and macOS arm64 (Apple Silicon). Intel Macs are not supported. Linux musl distributions need a [source build](development.md).
 
 ## Install Script
 

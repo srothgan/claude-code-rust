@@ -61,7 +61,6 @@ body:
       options:
         - Linux (x86_64)
         - Linux (aarch64)
-        - macOS (Intel)
         - macOS (Apple Silicon)
         - Windows (x86_64)
         - Windows (ARM64)

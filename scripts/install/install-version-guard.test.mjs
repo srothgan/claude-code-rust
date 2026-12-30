@@ -352,8 +352,8 @@ function escapeRegex(value) {
 }
 
 function unixPlatformDir() {
-  if (process.platform === "darwin" && ["arm64", "x64"].includes(process.arch)) {
-    return `darwin-${process.arch}`;
+  if (process.platform === "darwin" && process.arch === "arm64") {
+    return "darwin-arm64";
   }
   if (process.platform === "linux" && ["arm64", "x64"].includes(process.arch)) {
     return `linux-${process.arch}-gnu`;

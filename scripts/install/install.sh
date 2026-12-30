@@ -870,7 +870,7 @@ detect_target() {
       if command -v sysctl >/dev/null 2>&1 && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || printf 0)" = "1" ]; then
         printf '%s\n' "darwin-arm64"
       else
-        printf '%s\n' "darwin-x64"
+        die "unsupported platform: Intel Macs are not supported"
       fi
       ;;
     Linux:x86_64 | Linux:amd64)
@@ -904,7 +904,7 @@ archive_name_for_target() {
   target="$1"
   version="${tag#v}"
   case "$target" in
-    darwin-arm64 | darwin-x64 | linux-arm64-gnu | linux-x64-gnu)
+    darwin-arm64 | linux-arm64-gnu | linux-x64-gnu)
       printf '%s\n' "$root_package-$version-$target.tar.gz"
       ;;
     *)
@@ -1634,11 +1634,6 @@ target="$(detect_target)"
 case "$target" in
   darwin-arm64)
     target_label="macOS arm64"
-    binary_name="claude-rs"
-    runtime_name="claude-rs-bridge-bun"
-    ;;
-  darwin-x64)
-    target_label="macOS x64"
     binary_name="claude-rs"
     runtime_name="claude-rs-bridge-bun"
     ;;
