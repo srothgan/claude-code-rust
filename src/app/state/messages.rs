@@ -67,18 +67,59 @@ pub struct ChatMessage {
     pub role: MessageRole,
     pub blocks: Vec<MessageBlock>,
     pub usage: Option<MessageUsage>,
+    /// Reference link definitions of the whole message, for blocks that are laid out on their own.
+    ///
+    /// Derived from the text of `blocks`. Nothing else may write it.
+    link_definitions: crate::markdown::LinkDefinitions,
 }
 
 impl ChatMessage {
     #[must_use]
     pub fn new(role: MessageRole, blocks: Vec<MessageBlock>, usage: Option<MessageUsage>) -> Self {
-        Self {
+        let mut message = Self {
             id: ChatMessageId::new(),
             timing: crate::app::presentation::MessageTiming::observed(&role),
             role,
             blocks,
             usage,
+            link_definitions: crate::markdown::LinkDefinitions::default(),
+        };
+        message.refresh_link_definitions();
+        message
+    }
+
+    #[must_use]
+    pub(crate) fn link_definitions(&self) -> &crate::markdown::LinkDefinitions {
+        &self.link_definitions
+    }
+
+    /// Adds the reference link definitions written in `text`, reporting whether the set grew.
+    pub(crate) fn add_link_definitions(&mut self, text: &str) -> bool {
+        self.link_definitions.merge_from(text)
+    }
+
+    /// Collects the definitions of every text block, reporting whether that added any.
+    ///
+    /// A single text block resolves its own definitions as it is parsed. Streaming collects a
+    /// block when a split completes it, which leaves out the block a response ends on and any
+    /// block closed by a tool call. Collecting the whole message at turn end covers both.
+    pub(crate) fn refresh_link_definitions(&mut self) -> bool {
+        let texts = self
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                MessageBlock::Text(block) => Some(block.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if texts.len() < 2 {
+            return false;
         }
+        let mut added = false;
+        for text in texts {
+            added |= self.link_definitions.merge_from(text);
+        }
+        added
     }
 
     #[must_use]

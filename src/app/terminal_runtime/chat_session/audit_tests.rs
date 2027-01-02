@@ -1779,3 +1779,100 @@ fn live_link_collection_keeps_cached_and_drawn_urls_while_dropping_streaming_par
         "superseded streaming partial URL must be eligible for sweep"
     );
 }
+
+const RESOLVED_REFERENCE: &str = "Alpha (https://alpha.test/a)";
+const LITERAL_REFERENCE: &str = "[Alpha][alpha]";
+const LATE_DEFINITION_PARAGRAPHS: usize = 40;
+
+/// A long answer that opens with a reference link and only defines it in its last bytes.
+fn late_definition_response() -> String {
+    format!("[Alpha][alpha] opens the answer.\n\n{}[alpha]: https://alpha.test/a", marked_paragraphs())
+}
+
+/// Ordinary paragraphs, each named so scrollback shows which one a replay lost or repeated.
+fn marked_paragraphs() -> String {
+    use std::fmt::Write as _;
+    let mut source = String::new();
+    for paragraph in 0..LATE_DEFINITION_PARAGRAPHS {
+        let _ = write!(source, "PARA_{paragraph:03} body of an ordinary paragraph.\n\n");
+    }
+    source
+}
+
+/// Streams `source` in small chunks so paragraph splits happen mid-stream, then ends the turn.
+fn stream_in_chunks(f: &mut SessionFixture, source: &str) {
+    let mut start = 0;
+    while start < source.len() {
+        let mut end = (start + 24).min(source.len());
+        while !source.is_char_boundary(end) {
+            end += 1;
+        }
+        f.stream(&source[start..end]);
+        start = end;
+    }
+    f.complete_turn();
+    f.settle();
+}
+
+fn assert_every_paragraph_once(history: &[String]) {
+    for paragraph in 0..LATE_DEFINITION_PARAGRAPHS {
+        let marker = format!("PARA_{paragraph:03}");
+        assert_eq!(
+            occurrences(history, &marker),
+            1,
+            "{marker} must appear exactly once in scrollback"
+        );
+    }
+}
+
+#[test]
+fn the_late_definition_replay_neither_duplicates_nor_drops_rows() {
+    let mut f = SessionFixture::new(80, 20);
+    f.app.chat_render.scrollback_rows = crate::app::ScrollbackRows::new(1_000).unwrap();
+    stream_in_chunks(&mut f, &late_definition_response());
+
+    let history = f.history();
+    assert_every_paragraph_once(&history);
+    assert_eq!(
+        occurrences(&history, RESOLVED_REFERENCE),
+        1,
+        "the repaired reference link must be written exactly once: {history:?}"
+    );
+    assert_eq!(
+        occurrences(&history, LITERAL_REFERENCE),
+        0,
+        "no unresolved copy of the reference may survive the replay: {history:?}"
+    );
+    // A definition line renders nothing of its own, in scrollback as in a whole message.
+    assert_eq!(occurrences(&history, "[alpha]:"), 0, "{history:?}");
+}
+
+#[test]
+fn a_resize_after_a_late_definition_keeps_the_reference_resolved() {
+    let mut f = SessionFixture::new(80, 20);
+    f.app.chat_render.scrollback_rows = crate::app::ScrollbackRows::new(1_000).unwrap();
+    stream_in_chunks(&mut f, &late_definition_response());
+
+    f.resize(60, 20);
+
+    let history = f.history();
+    assert_every_paragraph_once(&history);
+    assert_eq!(
+        occurrences(&history, RESOLVED_REFERENCE),
+        1,
+        "a resize must lay the link out from the message's definitions again: {history:?}"
+    );
+    assert_eq!(occurrences(&history, LITERAL_REFERENCE), 0, "{history:?}");
+}
+
+#[test]
+fn a_turn_without_a_late_definition_writes_each_row_once() {
+    let mut f = SessionFixture::new(80, 20);
+    f.app.chat_render.scrollback_rows = crate::app::ScrollbackRows::new(1_000).unwrap();
+    let source = format!("{}A closing paragraph.", marked_paragraphs());
+    stream_in_chunks(&mut f, &source);
+
+    let history = f.history();
+    assert_every_paragraph_once(&history);
+    assert_eq!(occurrences(&history, "A closing paragraph."), 1, "{history:?}");
+}

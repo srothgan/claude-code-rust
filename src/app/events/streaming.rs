@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{
-    App, MessageBlock, TextBlock, TextBlockSpacing, TextSplitDecision, TextSplitKind,
+    App, ChatMessage, MessageBlock, TextBlock, TextBlockSpacing, TextSplitDecision, TextSplitKind,
     TranscriptUpdateSource, default_cache_split_policy, find_text_split,
 };
 use crate::agent::model;
@@ -30,39 +30,47 @@ pub(super) fn handle_agent_message_chunk(
         return;
     }
     let owner_idx = app.ensure_assistant_output_owner(source);
-    append_agent_stream_text(
-        &mut app.transcript.messages_mut()[owner_idx].blocks,
+    let late_definitions = append_agent_stream_text(
+        &mut app.transcript.messages_mut()[owner_idx],
         &text.text,
         chunk.source_message_uuid.as_deref(),
     );
+    if late_definitions {
+        // Earlier blocks are already committed, so only a replay shows their links resolved.
+        app.chat_render.mark_reference_purge_replay_after_turn();
+    }
     app.sync_after_message_blocks_changed(owner_idx);
 }
 
+/// Appends streamed text, reporting whether a reference link definition became known only after
+/// an earlier block of the same message was already laid out.
 pub(super) fn append_agent_stream_text(
-    blocks: &mut Vec<MessageBlock>,
+    message: &mut ChatMessage,
     chunk: &str,
     source_message_uuid: Option<&str>,
-) {
+) -> bool {
     if chunk.is_empty() {
-        return;
+        return false;
     }
-    if let Some(MessageBlock::Text(block)) = blocks.last_mut() {
+    if let Some(MessageBlock::Text(block)) = message.blocks.last_mut() {
         block.text.push_str(chunk);
         block.add_source_message_uuid(source_message_uuid);
         block.cache.invalidate();
     } else {
-        blocks.push(new_text_block(chunk.to_owned(), source_message_uuid));
+        message.blocks.push(new_text_block(chunk.to_owned(), source_message_uuid));
     }
 
-    split_tail_text_block(blocks);
+    split_tail_text_block(message)
 }
 
 fn new_text_block(text: String, source_message_uuid: Option<&str>) -> MessageBlock {
     MessageBlock::Text(TextBlock::new(text).with_source_message_uuid(source_message_uuid))
 }
 
-fn split_tail_text_block(blocks: &mut Vec<MessageBlock>) {
+fn split_tail_text_block(message: &mut ChatMessage) -> bool {
+    let mut late_definitions = false;
     loop {
+        let blocks = &mut message.blocks;
         let Some(tail_idx) = blocks.len().checked_sub(1) else {
             break;
         };
@@ -89,8 +97,16 @@ fn split_tail_text_block(blocks: &mut Vec<MessageBlock>) {
         tail.trailing_spacing = TextBlockSpacing::None;
         tail.cache.invalidate();
         let source_message_uuids = tail.source_message_uuids.clone();
-        blocks.insert(tail_idx, completed_text_block(completed, split, source_message_uuids));
+        // Every streamed byte passes through the tail before a split completes it, so collecting
+        // here reads each byte once per message instead of rescanning the growing tail per chunk.
+        // A definition in the first block still reaches every block after it, so only a later one
+        // needs the replay.
+        late_definitions |= message.add_link_definitions(&completed) && tail_idx > 0;
+        message
+            .blocks
+            .insert(tail_idx, completed_text_block(completed, split, source_message_uuids));
     }
+    late_definitions
 }
 
 fn completed_text_block(
@@ -150,21 +166,21 @@ mod tests {
 
     #[test]
     fn split_keeps_the_tail_block_and_advances_its_source_revision() {
-        let mut blocks = Vec::new();
-        super::append_agent_stream_text(&mut blocks, "abc", None);
-        let Some(MessageBlock::Text(tail)) = blocks.last() else { panic!("expected text") };
+        let mut message = ChatMessage::new(MessageRole::Assistant, Vec::new(), None);
+        super::append_agent_stream_text(&mut message, "abc", None);
+        let Some(MessageBlock::Text(tail)) = message.blocks.last() else { panic!("expected text") };
         let (id, revision) = (tail.id, tail.cache.source_revision());
 
         super::append_agent_stream_text(
-            &mut blocks,
+            &mut message,
             "
 
 xyz",
             None,
         );
 
-        assert_eq!(blocks.len(), 2);
-        let Some(MessageBlock::Text(tail)) = blocks.last() else { panic!("expected text") };
+        assert_eq!(message.blocks.len(), 2);
+        let Some(MessageBlock::Text(tail)) = message.blocks.last() else { panic!("expected text") };
         assert_eq!(tail.text, "xyz");
         assert_eq!(tail.id, id);
         // Layout caches name a block's text by (id, revision); the same text length must not
@@ -197,6 +213,78 @@ xyz",
         assert_eq!(block.text, "Hello!");
         assert!(block.has_source_message_uuid("assistant-part-1"));
         assert!(block.has_source_message_uuid("assistant-part-2"));
+    }
+
+    /// Streams `chunks` into one assistant message and reports whether the finished turn asks
+    /// for a replay because a reference link definition arrived late.
+    fn stream_assistant_text(chunks: &[&str]) -> App {
+        let mut app = App::test_default();
+        app.seed_status(crate::app::AppStatus::Thinking);
+        app.push_message_tracked(ChatMessage::new(MessageRole::Assistant, Vec::new(), None));
+        app.bind_active_turn_assistant(0);
+        for chunk in chunks {
+            handle_agent_message_chunk(
+                &mut app,
+                model::ContentChunk::new(model::ContentBlock::Text(model::TextContent::new(
+                    *chunk,
+                ))),
+                TranscriptUpdateSource::Live,
+            );
+        }
+        app
+    }
+
+    #[test]
+    fn a_definition_after_a_committed_block_asks_for_one_replay() {
+        let mut app = stream_assistant_text(&[
+            "[Alpha][alpha]\n\n",
+            "[alpha]: https://alpha.test/a\n\n",
+            "Tail paragraph.",
+        ]);
+
+        assert_eq!(
+            app.chat_render.take_purge_replay_reason_after_turn(),
+            Some(crate::app::ChatPurgeReplayReason::PostTurnReferenceLinks)
+        );
+        // Taking the reason clears it, so the turn cannot replay twice.
+        assert_eq!(app.chat_render.take_purge_replay_reason_after_turn(), None);
+    }
+
+    #[test]
+    fn a_definition_that_ends_a_response_is_collected_when_the_turn_ends() {
+        let mut app = stream_assistant_text(&[
+            "[Alpha][alpha]\n\n",
+            "Body paragraph.\n\n",
+            "[alpha]: https://alpha.test/a",
+        ]);
+        // The last block is never completed by a split, so nothing is known yet.
+        assert_eq!(app.chat_render.take_purge_replay_reason_after_turn(), None);
+
+        assert!(app.transcript.messages_mut()[0].refresh_link_definitions());
+    }
+
+    #[test]
+    fn a_definition_inside_a_code_fence_asks_for_no_replay() {
+        let mut app = stream_assistant_text(&[
+            "[Alpha][alpha]\n\n",
+            "```text\n[alpha]: https://alpha.test/a\n```\n\n",
+            "Tail paragraph.",
+        ]);
+
+        assert_eq!(app.chat_render.take_purge_replay_reason_after_turn(), None);
+        assert!(!app.transcript.messages_mut()[0].refresh_link_definitions());
+    }
+
+    #[test]
+    fn a_response_without_definitions_asks_for_no_replay() {
+        let mut app = stream_assistant_text(&[
+            "A plain paragraph.\n\n",
+            "Another one with [a link](https://link.test/l).\n\n",
+            "Tail paragraph.",
+        ]);
+
+        assert_eq!(app.chat_render.take_purge_replay_reason_after_turn(), None);
+        assert!(!app.transcript.messages_mut()[0].refresh_link_definitions());
     }
 
     fn assert_default_split(prefix: &str, suffix: &str, kind: super::TextSplitKind) {

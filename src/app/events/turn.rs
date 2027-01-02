@@ -552,6 +552,17 @@ fn begin_turn_exit(
     {
         app.transcript.messages_mut()[index].timing.finish();
     }
+    if let Some(index) = state.output_owner
+        && app
+            .transcript
+            .messages_mut()
+            .get_mut(index)
+            .is_some_and(ChatMessage::refresh_link_definitions)
+    {
+        // A definition streaming never completed with a split is only known now, after the rows
+        // that needed it reached scrollback.
+        app.chat_render.mark_reference_purge_replay_after_turn();
+    }
     compaction::finish_inferred(app, emit_manual_compaction_success && !state.aborted);
     app.turn.clear_cancel_state();
     state
@@ -596,7 +607,7 @@ pub(super) fn handle_turn_complete_event(
     let tool_status =
         if exit.aborted { model::ToolCallStatus::Failed } else { model::ToolCallStatus::Completed };
     finish_ready_turn_exit(app, exit, tool_status);
-    request_post_turn_resize_purge_replay_if_needed(app);
+    request_post_turn_purge_replay_if_needed(app);
     crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::refresh_session_transcript_if_shown(app);
     if turn_was_active && !exit.aborted {
@@ -635,7 +646,7 @@ pub(super) fn handle_turn_error_event(
         );
         app.pending_submit = None;
         finish_ready_turn_exit(app, exit, model::ToolCallStatus::Failed);
-        request_post_turn_resize_purge_replay_if_needed(app);
+        request_post_turn_purge_replay_if_needed(app);
         crate::app::session::runtime::request_context_usage_refresh(app);
         crate::app::config::refresh_session_transcript_if_shown(app);
         return;
@@ -666,7 +677,7 @@ pub(super) fn handle_turn_error_event(
     // that owner alive until the notice is attached, then release turn tracking.
     push_turn_error_message(app, msg, error_class);
     app.finish_execution(outcome);
-    request_post_turn_resize_purge_replay_if_needed(app);
+    request_post_turn_purge_replay_if_needed(app);
     crate::app::session::runtime::request_context_usage_refresh(app);
     crate::app::config::refresh_session_transcript_if_shown(app);
 }
@@ -917,17 +928,16 @@ fn apply_turn_error_class_side_effects(
     }
 }
 
-fn request_post_turn_resize_purge_replay_if_needed(app: &mut App) {
-    if !app.chat_render.take_resize_purge_replay_after_turn() {
+/// A turn that was both resized and given a late definition still redraws exactly once.
+fn request_post_turn_purge_replay_if_needed(app: &mut App) {
+    let Some(reason) = app.chat_render.take_purge_replay_reason_after_turn() else {
         return;
-    }
+    };
     if matches!(
         app.terminal_lifecycle,
         super::super::TerminalLifecycleState::Running(super::super::SurfaceMode::Chat)
     ) {
-        app.request_chat_purge_replay_rebuild(
-            super::super::ChatPurgeReplayOptions::post_turn_resize(),
-        );
+        app.request_chat_purge_replay_rebuild(super::super::ChatPurgeReplayOptions { reason });
     }
 }
 
