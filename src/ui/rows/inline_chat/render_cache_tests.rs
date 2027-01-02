@@ -24,6 +24,84 @@ fn rows(app: &mut App, width: u16) -> SerializedLiveRows {
     serialize_live_rows_now(app, width, &BTreeSet::new())
 }
 
+fn row_text(app: &mut App, width: u16) -> Vec<String> {
+    let rendered = rows(app, width);
+    rendered
+        .segments()
+        .iter()
+        .filter_map(|segment| rendered.segment_rows(segment))
+        .flatten()
+        .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>())
+        .collect()
+}
+
+/// Streaming splits at every paragraph break, so the block holding `[Alpha][alpha]` is parsed
+/// before the block defining `alpha` exists.
+#[test]
+fn a_reference_link_resolves_against_a_definition_in_a_later_block() {
+    let (mut app, _commands) = app_with_connection();
+    app.seed_status(AppStatus::Running);
+    for source in ["[Alpha][alpha]\n\n", "[alpha]: https://alpha.test/a\n\n", "Tail.\n"] {
+        chunk(&mut app, source);
+    }
+    app.seed_status(AppStatus::Ready);
+
+    let text_blocks = app
+        .transcript
+        .messages()
+        .last()
+        .map(|message| {
+            message.blocks.iter().filter(|block| matches!(block, MessageBlock::Text(_))).count()
+        })
+        .unwrap_or_default();
+    assert!(text_blocks > 1, "the stream must split into blocks, got {text_blocks}");
+
+    let rows = row_text(&mut app, 100);
+    assert!(
+        rows.iter().any(|row| row.contains("Alpha (https://alpha.test/a)")),
+        "the reference link is unresolved: {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|row| row.contains("[Alpha][alpha]")),
+        "the reference link source is still literal: {rows:?}"
+    );
+    // A definition renders nothing of its own, here as in a message laid out whole.
+    assert!(
+        !rows.iter().any(|row| row.contains("[alpha]:")),
+        "the definition must not render: {rows:?}"
+    );
+}
+
+/// A resumed session rebuilds an assistant message from stored blocks instead of streaming it,
+/// so its definitions have to be collected when the message is constructed.
+#[test]
+fn a_resumed_message_resolves_references_defined_in_a_later_block() {
+    let (mut app, _commands) = app_with_connection();
+    app.push_message_tracked(crate::app::ChatMessage::new(
+        crate::app::MessageRole::Assistant,
+        vec![
+            MessageBlock::Text(crate::app::TextBlock::from_complete("[Alpha][alpha]\n\n")),
+            MessageBlock::Text(crate::app::TextBlock::from_complete(
+                "[alpha]: https://alpha.test/a",
+            )),
+        ],
+        None,
+    ));
+    app.seed_status(AppStatus::Ready);
+
+    for width in [100, 48] {
+        let rows = row_text(&mut app, width);
+        assert!(
+            rows.iter().any(|row| row.contains("Alpha (https://alpha.test/a)")),
+            "width {width} left the reference unresolved: {rows:?}"
+        );
+        assert!(
+            !rows.iter().any(|row| row.contains("[Alpha][alpha]")),
+            "width {width} kept the reference literal: {rows:?}"
+        );
+    }
+}
+
 fn rows_with_empty_caches(app: &mut App, width: u16) -> SerializedLiveRows {
     let code_rows = std::mem::take(&mut app.code_rows_cache);
     let handoffs = std::mem::take(&mut app.assistant_handoff_memo);

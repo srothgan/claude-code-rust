@@ -1564,8 +1564,11 @@ fn render_assistant_item(
     let mut finished = true;
     let rendered = match &item.item {
         AssistantRenderItem::Text { text, .. } => {
-            let cursor = text_cursor
-                .get_or_insert_with(|| crate::ui::markdown::DocumentCursor::new(text, control));
+            // A reference link may be defined in another block, so this run alone is not enough.
+            let definitions = app.transcript.messages()[item.msg_idx].link_definitions();
+            let cursor = text_cursor.get_or_insert_with(|| {
+                crate::ui::markdown::DocumentCursor::new(text, definitions, control)
+            });
             let mut physical = Vec::new();
             loop {
                 let Some(crate::ui::markdown::DocumentRows { mut lines, mut wrapped, .. }) = cursor

@@ -162,6 +162,9 @@ fn append_resume_user_message_chunk(app: &mut App, chunk: &model::ContentChunk) 
                     .with_source_message_uuid(chunk.source_message_uuid.as_deref()),
             ));
         }
+        // Replayed text arrives whole rather than through the streaming split, so the message
+        // collects the definitions of its blocks here instead.
+        last.refresh_link_definitions();
         let last_idx = app.transcript.messages().len().saturating_sub(1);
         app.sync_after_message_blocks_changed(last_idx);
         return;

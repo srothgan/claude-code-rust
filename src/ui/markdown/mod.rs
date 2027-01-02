@@ -139,7 +139,14 @@ pub(super) fn render_markdown_with_control(
     control: &super::layout_control::LayoutControl<'_>,
 ) -> Vec<Line<'static>> {
     render_markdown_safe_with(text, bg, |text, bg| {
-        document::render(text, width, bg, preserve_newlines, control)
+        document::render(
+            text,
+            width,
+            bg,
+            preserve_newlines,
+            &crate::markdown::LinkDefinitions::default(),
+            control,
+        )
     })
 }
 
@@ -223,6 +230,14 @@ mod tests {
 
     fn rendered_text(lines: &[Line<'_>]) -> Vec<String> {
         lines.iter().map(line_text).collect()
+    }
+
+    /// A cursor over text that carries its own reference link definitions.
+    fn document_cursor(
+        source: &str,
+        control: &crate::ui::layout_control::LayoutControl<'_>,
+    ) -> DocumentCursor {
+        DocumentCursor::new(source, &crate::markdown::LinkDefinitions::default(), control)
     }
 
     fn url_for(lines: &[Line<'_>], text: &str) -> Option<String> {
@@ -605,7 +620,7 @@ mod tests {
             );
             let control = crate::ui::layout_control::LayoutControl::uninterrupted();
             let synchronous = render_markdown_at_width(&source, 100, None, false);
-            let mut cursor = DocumentCursor::new(&source, &control);
+            let mut cursor = document_cursor(&source, &control);
             let mut resumed = Vec::new();
             while let Some(lines) = cursor.next(&source, 100, None, false, &control) {
                 resumed.extend(lines);
@@ -638,7 +653,7 @@ mod tests {
         replayed: &std::cell::Cell<usize>,
     ) -> Vec<Vec<ratatui::text::Line<'static>>> {
         let control = crate::ui::layout_control::LayoutControl::uninterrupted();
-        let mut cursor = DocumentCursor::new(source, &control);
+        let mut cursor = document_cursor(source, &control);
         let mut rows = Vec::new();
         let wrap = |lines: &[ratatui::text::Line<'static>]| {
             super::super::wrap::wrap_lines_with_control(lines, width, &control)
@@ -708,7 +723,7 @@ mod tests {
         let source = format!("```rust\n{body}```\n");
         let mut cache = CodeRowsCache::default();
         // A replay step that yields inside the fence and is never resumed.
-        let mut stopped = DocumentCursor::new(&source, &control);
+        let mut stopped = document_cursor(&source, &control);
         for _ in 0..10 {
             stopped.next_rows(&source, 60, None, true, &control, &mut cache);
         }
@@ -743,7 +758,7 @@ mod tests {
         code_layout(&prefix, 40, Some(&mut cache), &unused);
         // The second fence binds to the entry holding the common lines and replays the first
         // one, then the first fence extends that entry before the second one lays out the rest.
-        let mut second_cursor = DocumentCursor::new(&second, &control);
+        let mut second_cursor = document_cursor(&second, &control);
         let mut rows = Vec::new();
         for _ in 0..2 {
             let chunk = second_cursor.next_rows(&second, 40, None, true, &control, &mut cache);

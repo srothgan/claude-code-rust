@@ -28,6 +28,8 @@ pub enum ChatPurgeReplayReason {
     Resize,
     ChatReturnAfterResize,
     PostTurnResize,
+    /// Rows written to scrollback before a reference link definition arrived need their links.
+    PostTurnReferenceLinks,
     SessionReplacement,
     TerminalHistoryOutOfSync,
 }
@@ -38,6 +40,7 @@ impl ChatPurgeReplayReason {
             Self::Resize => "resize",
             Self::ChatReturnAfterResize => "chat_return_after_resize",
             Self::PostTurnResize => "post_turn_resize",
+            Self::PostTurnReferenceLinks => "post_turn_reference_links",
             Self::SessionReplacement => "session_replacement",
             Self::TerminalHistoryOutOfSync => "terminal_history_out_of_sync",
         }

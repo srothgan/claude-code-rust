@@ -7,12 +7,34 @@ pub struct ChatRenderState {
     pub terminal_width: u16,
     pub terminal_height: u16,
     pub line_wrap_disabled: bool,
-    pub resize_purge_replay_after_turn: bool,
+    pub purge_replay_after_turn: PostTurnPurgeReplay,
     pub resize_purge_replay_on_chat_return: bool,
     /// Live rows shown by the last completed draw; one scroll step moves this far.
     pub live_rows_visible: u16,
     /// Committed rows a purge replay writes back to terminal scrollback.
     pub scrollback_rows: ScrollbackRows,
+}
+
+/// Why the finished turn has to rebuild scrollback.
+///
+/// One replay repairs every reason a turn collected, so they are taken together and resolved to
+/// the single reason the rebuild is attributed to.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PostTurnPurgeReplay {
+    resize: bool,
+    reference_links: bool,
+}
+
+impl PostTurnPurgeReplay {
+    fn reason(self) -> Option<crate::app::ChatPurgeReplayReason> {
+        if self.resize {
+            Some(crate::app::ChatPurgeReplayReason::PostTurnResize)
+        } else if self.reference_links {
+            Some(crate::app::ChatPurgeReplayReason::PostTurnReferenceLinks)
+        } else {
+            None
+        }
+    }
 }
 
 /// Rows of committed history a purge replay rebuilds in terminal scrollback. Replays on connect,
@@ -142,13 +164,18 @@ impl ChatRenderState {
     }
 
     pub fn mark_resize_purge_replay_during_turn(&mut self) {
-        self.resize_purge_replay_after_turn = true;
+        self.purge_replay_after_turn.resize = true;
     }
 
-    pub fn take_resize_purge_replay_after_turn(&mut self) -> bool {
-        let replay_needed = self.resize_purge_replay_after_turn;
-        self.resize_purge_replay_after_turn = false;
-        replay_needed
+    pub fn mark_reference_purge_replay_after_turn(&mut self) {
+        self.purge_replay_after_turn.reference_links = true;
+    }
+
+    /// Clears every reason the finished turn collected and names the one replay they share.
+    pub fn take_purge_replay_reason_after_turn(
+        &mut self,
+    ) -> Option<crate::app::ChatPurgeReplayReason> {
+        std::mem::take(&mut self.purge_replay_after_turn).reason()
     }
 
     pub fn mark_resize_purge_replay_on_chat_return(&mut self) {

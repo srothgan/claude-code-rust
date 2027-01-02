@@ -121,12 +121,16 @@ pub(super) fn render(
     width: u16,
     bg: Option<Color>,
     preserve_newlines: bool,
+    definitions: &crate::markdown::LinkDefinitions,
     control: &LayoutControl<'_>,
 ) -> Vec<Line<'static>> {
     if control.cancelled() {
         return Vec::new();
     }
-    let (nodes, _) = nodes(&mut crate::markdown::parser(source).into_offset_iter(), control);
+    let (nodes, _) = nodes(
+        &mut crate::markdown::parser_with_definitions(source, definitions).into_offset_iter(),
+        control,
+    );
     let mut out = Vec::new();
     render_document(&nodes, Layout { source, width, bg, preserve_newlines, control }, "", &mut out);
     out
@@ -164,8 +168,17 @@ impl DocumentRows {
 }
 
 impl DocumentCursor {
-    pub(crate) fn new(source: &str, control: &LayoutControl<'_>) -> Self {
-        let (parsed, _) = nodes(&mut crate::markdown::parser(source).into_offset_iter(), control);
+    /// `definitions` resolves reference links defined outside `source`, in another block of the
+    /// same message. Pass an empty set for text that is laid out whole.
+    pub(crate) fn new(
+        source: &str,
+        definitions: &crate::markdown::LinkDefinitions,
+        control: &LayoutControl<'_>,
+    ) -> Self {
+        let (parsed, _) = nodes(
+            &mut crate::markdown::parser_with_definitions(source, definitions).into_offset_iter(),
+            control,
+        );
         Self {
             nodes: parsed.into_iter().map(Node::into_owned).collect(),
             state: DocumentState::default(),
